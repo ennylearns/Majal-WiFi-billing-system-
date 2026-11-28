@@ -490,7 +490,7 @@ const CustomerPortal: React.FC = () => {
             </div>
             <a
               className="text-xs font-medium text-text-muted hover:text-text-primary transition-colors flex items-center gap-1"
-              href="tel:+254700000000"
+              href="tel:+2348000000000"
             >
               <span className="material-symbols-outlined text-sm">help_outline</span>
               <span className="hidden md:inline">Support</span>
@@ -655,7 +655,7 @@ const CustomerPortal: React.FC = () => {
             Fast WiFi in seconds
           </h1>
           <p className="text-base text-text-secondary leading-relaxed">
-            Select a pass, authorize payment instantly via M-Pesa or Card, and browse without voucher codes.
+            Select a pass, pay securely via Card or Bank Transfer with Bachs, and browse without voucher codes.
           </p>
         </section>
 
@@ -893,10 +893,10 @@ const CustomerPortal: React.FC = () => {
                 <span className="w-6 h-6 rounded-full bg-surface-dim border border-border-subtle text-text-primary font-mono text-xs font-semibold flex items-center justify-center">
                   2
                 </span>
-                <span className="text-sm font-semibold text-text-primary">Enter phone</span>
+                <span className="text-sm font-semibold text-text-primary">Enter details</span>
               </div>
               <p className="text-xs text-text-secondary leading-relaxed">
-                Provide M-Pesa mobile number or card checkout email.
+                Provide your phone number and email for your access receipt.
               </p>
             </div>
 
@@ -905,10 +905,10 @@ const CustomerPortal: React.FC = () => {
                 <span className="w-6 h-6 rounded-full bg-surface-dim border border-border-subtle text-text-primary font-mono text-xs font-semibold flex items-center justify-center">
                   3
                 </span>
-                <span className="text-sm font-semibold text-text-primary">Confirm prompt</span>
+                <span className="text-sm font-semibold text-text-primary">Complete payment</span>
               </div>
               <p className="text-xs text-text-secondary leading-relaxed">
-                Enter your M-Pesa PIN on your phone handset to authorize.
+                Pay securely via Card or Bank Transfer on the Bachs checkout page.
               </p>
             </div>
 
@@ -972,7 +972,7 @@ const CustomerPortal: React.FC = () => {
                   id="guest-phone"
                   name="phone"
                   type="tel"
-                  placeholder="e.g. 0712345678"
+                  placeholder="e.g. 08012345678"
                   value={guestPhone}
                   onChange={(e) => {
                     setGuestPhone(e.target.value)
@@ -1207,8 +1207,8 @@ const CustomerPortal: React.FC = () => {
             <span>© 2025 Majal Telecommunications Ltd.</span>
           </div>
           <div className="flex items-center gap-4 text-text-secondary">
-            <a className="hover:text-primary transition-colors font-mono tabular-nums" href="tel:+254700000000">
-              +254 700 000 000
+            <a className="hover:text-primary transition-colors font-mono tabular-nums" href="tel:+2348000000000">
+              +234 800 000 0000
             </a>
             <span className="text-border-subtle">•</span>
             <a className="hover:text-primary transition-colors" href="mailto:support@majalisp.com">

@@ -13,6 +13,10 @@ class SMSService {
   }
 
   async sendSMS(to: string, message: string): Promise<boolean> {
+    if (process.env.MOCK_SERVICES === 'true' || process.env.MOCK_SMS === 'true') {
+      console.log(`🧪 [Mock SMS] To ${to}: ${message}`);
+      return true;
+    }
     try {
       // Format phone number for Kenya
       const formattedPhone = this.formatPhoneNumber(to);

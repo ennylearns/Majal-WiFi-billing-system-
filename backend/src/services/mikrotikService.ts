@@ -46,7 +46,15 @@ export class MikrotikService {
     });
   }
 
+  private isMockMode(): boolean {
+    return process.env.MOCK_MIKROTIK === 'true';
+  }
+
   async connect(): Promise<void> {
+    if (this.isMockMode()) {
+      console.log(`🧪 [Mock MikroTik] Connected to ${this.host}:${this.port}`);
+      return;
+    }
     try {
       await this.api.connect();
       console.log('✅ Connected to MikroTik router');
@@ -57,6 +65,9 @@ export class MikrotikService {
   }
 
   async disconnect(): Promise<void> {
+    if (this.isMockMode()) {
+      return;
+    }
     try {
       await this.api.close();
     } catch (error) {
@@ -65,6 +76,10 @@ export class MikrotikService {
   }
 
   async createHotspotUser(username: string, password: string, profile: string = 'default'): Promise<void> {
+    if (this.isMockMode()) {
+      console.log(`🧪 [Mock MikroTik] Created hotspot user: ${username} (profile=${profile})`);
+      return;
+    }
     try {
       await this.connect();
       
@@ -85,6 +100,10 @@ export class MikrotikService {
   }
 
   async removeHotspotUser(username: string): Promise<void> {
+    if (this.isMockMode()) {
+      console.log(`🧪 [Mock MikroTik] Removed hotspot user: ${username}`);
+      return;
+    }
     try {
       await this.connect();
       
@@ -105,6 +124,9 @@ export class MikrotikService {
   }
 
   async getActiveUsers(): Promise<UserSession[]> {
+    if (this.isMockMode()) {
+      return [];
+    }
     try {
       await this.connect();
       
@@ -128,6 +150,10 @@ export class MikrotikService {
   }
 
   async disconnectUser(sessionId: string): Promise<void> {
+    if (this.isMockMode()) {
+      console.log(`🧪 [Mock MikroTik] Disconnected user session: ${sessionId}`);
+      return;
+    }
     try {
       await this.connect();
       
@@ -142,6 +168,10 @@ export class MikrotikService {
   }
 
   async createUserProfile(profileName: string, rateLimit: string, sessionTimeout: string): Promise<void> {
+    if (this.isMockMode()) {
+      console.log(`🧪 [Mock MikroTik] Created user profile: ${profileName} (${rateLimit}, ${sessionTimeout})`);
+      return;
+    }
     try {
       await this.connect();
       
@@ -163,6 +193,10 @@ export class MikrotikService {
   }
 
   async updateUserProfile(username: string, profile: string): Promise<void> {
+    if (this.isMockMode()) {
+      console.log(`🧪 [Mock MikroTik] Updated user profile for ${username} to ${profile}`);
+      return;
+    }
     try {
       await this.connect();
       
@@ -185,6 +219,10 @@ export class MikrotikService {
   }
 
   async updateActiveUserRateLimit(username: string, rateLimit: string): Promise<void> {
+    if (this.isMockMode()) {
+      console.log(`🧪 [Mock MikroTik] Updated active rate-limit for ${username} to ${rateLimit}`);
+      return;
+    }
     try {
       await this.connect();
 
@@ -206,6 +244,9 @@ export class MikrotikService {
   }
 
   async getUserUsage(username: string): Promise<{ bytesIn: number; bytesOut: number; uptime: string } | null> {
+    if (this.isMockMode()) {
+      return null;
+    }
     try {
       await this.connect();
       

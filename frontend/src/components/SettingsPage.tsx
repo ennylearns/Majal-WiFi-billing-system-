@@ -9,8 +9,8 @@ const SettingsPage: React.FC = () => {
     businessName: import.meta.env.VITE_BUSINESS_NAME || import.meta.env.VITE_SYSTEM_NAME || 'Majal ISP',
     companyName: import.meta.env.VITE_COMPANY_NAME || 'Majal ISP Ltd',
     supportEmail: import.meta.env.VITE_SUPPORT_EMAIL || 'support@majalisp.com',
-    supportPhone: import.meta.env.VITE_SUPPORT_PHONE || '+254700000000',
-    timezone: import.meta.env.VITE_TIMEZONE || 'Africa/Nairobi'
+    supportPhone: import.meta.env.VITE_SUPPORT_PHONE || '+2348000000000',
+    timezone: import.meta.env.VITE_TIMEZONE || 'Africa/Lagos'
   }
 
   const bachsConfig = {

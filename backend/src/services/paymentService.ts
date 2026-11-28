@@ -157,6 +157,7 @@ export class PaymentService {
         planId,
         amount,
         status: 'PENDING',
+        paymentMethod: 'BACHS',
         macAddress: normalizedMac || null,
       },
     });
