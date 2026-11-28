@@ -1,7 +1,8 @@
-import { describe, test, beforeEach } from 'node:test';
+import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'crypto';
 import { PaymentService } from '../paymentService';
-import { FakePaymentGateway } from '../paymentGateway';
+import { BachsGateway, FakePaymentGateway } from '../paymentGateway';
 
 // ---------------------------------------------------------------------------
 // In-memory Prisma stub
@@ -1624,6 +1625,198 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
     assert.equal(fakeSessionService.createdSessions.length, 1);
     assert.ok(result.sessionToken);
     assert.notEqual(result.sessionToken, 'trial_token_old');
+  });
+});
+
+describe('PaymentService.handleWebhook — Bachs events & timestamp verification', () => {
+  const webhookSecret = 'bachs_wh_secret_test';
+  let gateway: BachsGateway;
+  let prisma: any;
+  let fakeSession: FakeSessionService;
+  let fakeSms: FakeSmsService;
+  let service: PaymentService;
+  let user: FakeUser;
+  let plan: FakePlan;
+
+  function signBachsPayload(rawBody: string, timestamp: string): string {
+    return crypto
+      .createHmac('sha256', webhookSecret)
+      .update(`${timestamp}.${rawBody}`)
+      .digest('hex');
+  }
+
+  beforeEach(() => {
+    user = existingUser({ phone: '+254712345678', email: 'bachs@example.com' });
+    plan = activePlan({ duration: 2 });
+    gateway = new BachsGateway({
+      apiKey: 'sk_sandbox_test_key',
+      webhookSecret,
+    });
+    prisma = makeFakePrisma({ users: [user], plans: [plan] });
+    fakeSession = new FakeSessionService(prisma);
+    fakeSms = new FakeSmsService();
+    service = new PaymentService(prisma, gateway, fakeSession as any, fakeSms as any);
+  });
+
+  test('rejects missing or expired timestamp when verifying Bachs signature', async () => {
+    const rawBody = JSON.stringify({ event: 'collection.succeeded', data: { checkout_id: 'chk_1' } });
+    const expiredTs = String(Math.floor(Date.now() / 1000) - 400);
+    const expiredSig = signBachsPayload(rawBody, expiredTs);
+
+    await assert.rejects(
+      () => service.handleWebhook(rawBody, expiredSig, expiredTs),
+      { message: /invalid webhook signature/i }
+    );
+
+    await assert.rejects(
+      () => service.handleWebhook(rawBody, expiredSig),
+      { message: /invalid webhook signature/i }
+    );
+  });
+
+  test('processes collection.succeeded via data.checkout_id and deduplicates dual-fired checkout.completed', async () => {
+    const payment = await prisma.payment.create({
+      data: {
+        userId: user.id,
+        planId: plan.id,
+        amount: 200,
+        status: 'PENDING',
+        checkoutRequestId: 'chk_dual_001',
+      },
+    });
+
+    const ts = String(Math.floor(Date.now() / 1000));
+    const collectionBody = JSON.stringify({
+      event: 'collection.succeeded',
+      data: {
+        checkout_id: 'chk_dual_001',
+        metadata: { paymentId: payment.id },
+      },
+    });
+    const checkoutBody = JSON.stringify({
+      event: 'checkout.completed',
+      data: {
+        checkout_id: 'chk_dual_001',
+        metadata: { paymentId: payment.id },
+      },
+    });
+
+    await service.handleWebhook(collectionBody, signBachsPayload(collectionBody, ts), ts);
+    await service.handleWebhook(checkoutBody, signBachsPayload(checkoutBody, ts), ts);
+
+    const updated = prisma._payments.find((p: any) => p.id === payment.id);
+    assert.equal(updated.status, 'COMPLETED');
+    assert.equal(updated.paymentReference, 'chk_dual_001');
+    assert.equal(fakeSession.sessions.length, 1);
+    assert.equal(fakeSms.sentConfirmations.length, 1);
+  });
+
+  test('processes checkout.completed resolving payment via metadata.paymentId fallback', async () => {
+    const payment = await prisma.payment.create({
+      data: {
+        userId: user.id,
+        planId: plan.id,
+        amount: 200,
+        status: 'PENDING',
+        checkoutRequestId: 'chk_initial_old',
+      },
+    });
+
+    const ts = String(Math.floor(Date.now() / 1000));
+    const rawBody = JSON.stringify({
+      event: 'checkout.completed',
+      data: {
+        checkout_id: 'chk_new_ref_999',
+        metadata: { paymentId: payment.id },
+      },
+    });
+
+    await service.handleWebhook(rawBody, signBachsPayload(rawBody, ts), ts);
+
+    const updated = prisma._payments.find((p: any) => p.id === payment.id);
+    assert.equal(updated.status, 'COMPLETED');
+    assert.equal(updated.paymentReference, 'chk_new_ref_999');
+    assert.equal(fakeSession.sessions.length, 1);
+    assert.equal(fakeSms.sentConfirmations.length, 1);
+  });
+});
+
+describe('PaymentService — default gateway & lazy initialization', () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    delete process.env.BACHS_API_KEY;
+    delete process.env.MOCK_SERVICES;
+  });
+
+  test('defaults to BachsGateway when no gateway is injected and initializes lazily', () => {
+    // Construction without env vars should not throw at module load / instantiation time
+    const service = new PaymentService(makeFakePrisma() as any);
+
+    process.env.MOCK_SERVICES = 'true';
+    assert.ok((service as any).gateway instanceof BachsGateway);
+
+    process.env = originalEnv;
+  });
+});
+
+describe('PaymentService — mock mode 5s Bachs webhook simulation (MOCK_SERVICES=true)', () => {
+  const originalEnv = { ...process.env };
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    process.env = { ...originalEnv, MOCK_SERVICES: 'true' };
+    delete process.env.BACHS_API_KEY;
+    delete process.env.BACHS_WEBHOOK_SECRET;
+    globalThis.fetch = async () => {
+      throw new Error('fetch should not be called in MOCK_SERVICES=true mode');
+    };
+  });
+
+  afterEach(() => {
+    process.env = originalEnv;
+    globalThis.fetch = originalFetch;
+  });
+
+  test('schedules collection.succeeded webhook after 5s with valid signature and fulfills payment', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+
+    const user = existingUser({ phone: '+254712345678', email: 'mockflow@example.com' });
+    const plan = activePlan({ price: 500, duration: 2 });
+    const prisma = makeFakePrisma({ users: [user], plans: [plan] });
+    const fakeSession = new FakeSessionService(prisma);
+    const fakeSms = new FakeSmsService();
+    const service = new PaymentService(prisma, undefined, fakeSession as any, fakeSms as any);
+
+    const init = await service.initiatePayment({
+      planId: plan.id,
+      amount: plan.price,
+      phone: user.phone!,
+      email: user.email!,
+    });
+
+    assert.ok(init.reference.startsWith('chk_mock_'));
+
+    // Before 5s: still pending, no session provisioned
+    const beforePoll = await service.checkStatus(init.reference);
+    assert.equal(beforePoll.status, 'pending');
+    assert.equal(fakeSession.sessions.length, 0);
+
+    // Advance 5000ms and flush async microtasks from the timer callback
+    t.mock.timers.tick(5000);
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const updated = prisma._payments.find((p: any) => p.checkoutRequestId === init.reference);
+    assert.equal(updated.status, 'COMPLETED');
+    assert.equal(updated.paymentReference, init.reference);
+    assert.equal(fakeSession.sessions.length, 1);
+    assert.equal(fakeSms.sentConfirmations.length, 1);
+
+    const afterPoll = await service.checkStatus(init.reference);
+    assert.equal(afterPoll.status, 'completed');
+    assert.ok(afterPoll.sessionToken);
   });
 });
 

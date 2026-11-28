@@ -521,7 +521,7 @@ export class SessionService {
       });
       return sessions.map((s: any) => ({
         ...s,
-        dataUsed: Number(s.dataUsed),
+        ...(s.dataUsed != null ? { dataUsed: Number(s.dataUsed) } : {}),
       }));
     } catch (error) {
       console.error('Error getting user sessions:', error);
@@ -579,7 +579,7 @@ export const sessionCleanup = async (
             try {
               await smsService.sendSMS(
                 user.phone,
-                'Your internet session has expired. Purchase a new plan to continue browsing. - COLLOSPOT'
+                'Your internet session has expired. Purchase a new plan to continue browsing. - MAJAL ISP'
               );
             } catch (smsError) {
               console.warn(`Failed to send expiration SMS for session ${session.id}:`, smsError);
