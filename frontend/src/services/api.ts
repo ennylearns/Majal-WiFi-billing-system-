@@ -68,16 +68,7 @@ export const publicAPI = {
   getPlans: (params?: { routerId?: string; router?: string }): Promise<ApiResponse<Plan[]>> =>
     publicApi.get('/public/plans', { params }).then(res => res.data),
 
-  // User registration/login
-  // TODO (future): wire publicAPI.register to a UI entry point
-  register: (data: {
-    phone: string
-    email?: string
-    firstName?: string
-    lastName?: string
-  }): Promise<ApiResponse<{ user: User; token: string }>> =>
-    publicApi.post('/public/register', data).then(res => res.data),
-
+  // User login
   // TODO (future): wire publicAPI.login to a UI entry point
   login: (data: { phone: string }): Promise<ApiResponse<{ user: User; token: string }>> =>
     publicApi.post('/public/login', data).then(res => res.data),
