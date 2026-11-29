@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { RouterOSAPI } from 'node-routeros';
 import { SessionService, sessionCleanup } from '../sessionService';
 import { MikrotikService } from '../mikrotikService';
-import smsService from '../smsService';
 
 // ---------------------------------------------------------------------------
 // RouterOSAPI stubs (same pattern as mikrotikService.test.ts)
@@ -270,7 +269,6 @@ describe('SessionService.terminateSession - MikroTik timeout & resilience', () =
 describe('sessionCleanup - batch resilience', () => {
   test('continues processing remaining sessions even if one termination fails', async () => {
     const terminatedSessionIds: string[] = [];
-    const smsSentToPhones: string[] = [];
 
     const mockPrisma = {
       session: {
@@ -278,13 +276,6 @@ describe('sessionCleanup - batch resilience', () => {
           { id: 'sess-fail', userId: 'user-1' },
           { id: 'sess-ok', userId: 'user-2' },
         ],
-      },
-      user: {
-        findUnique: async ({ where }: any) => {
-          if (where.id === 'user-1') return { id: 'user-1', phone: '+254700000001' };
-          if (where.id === 'user-2') return { id: 'user-2', phone: '+254700000002' };
-          return null;
-        },
       },
     } as any;
 
@@ -297,20 +288,9 @@ describe('sessionCleanup - batch resilience', () => {
       },
     } as any;
 
-    const origSendSMS = smsService.sendSMS;
-    smsService.sendSMS = async (phone: string) => {
-      smsSentToPhones.push(phone);
-      return true;
-    };
+    await sessionCleanup(mockSessionService, mockPrisma);
 
-    try {
-      await sessionCleanup(mockSessionService, mockPrisma);
-
-      // sess-ok should have been processed despite sess-fail erroring
-      assert.deepEqual(terminatedSessionIds, ['sess-ok']);
-      assert.deepEqual(smsSentToPhones, ['+254700000002']);
-    } finally {
-      smsService.sendSMS = origSendSMS;
-    }
+    // sess-ok should have been processed despite sess-fail erroring
+    assert.deepEqual(terminatedSessionIds, ['sess-ok']);
   });
 });

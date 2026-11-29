@@ -624,7 +624,7 @@ describe('PaymentService.initiatePayment — inactive plan rejection', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fake Session and SMS collaborators for testing fulfillment
+// Fake Session collaborator for testing fulfillment
 // ---------------------------------------------------------------------------
 
 class FakeSessionService {
@@ -653,27 +653,17 @@ class FakeSessionService {
   }
 }
 
-class FakeSmsService {
-  public sentConfirmations: Array<{ phone: string; amount: number; receipt: string }> = [];
-  async sendPaymentConfirmation(phone: string, amount: number, receiptNumber: string) {
-    this.sentConfirmations.push({ phone, amount, receipt: receiptNumber });
-    return true;
-  }
-}
-
 describe('PaymentService.handleWebhook — signature verification & rejection', () => {
   let gateway: FakePaymentGateway;
   let prisma: any;
   let fakeSession: FakeSessionService;
-  let fakeSms: FakeSmsService;
   let service: PaymentService;
 
   beforeEach(() => {
     gateway = new FakePaymentGateway({ secretKey: 'webhook_test_secret' });
     prisma = makeFakePrisma();
     fakeSession = new FakeSessionService(prisma);
-    fakeSms = new FakeSmsService();
-    service = new PaymentService(prisma, gateway, fakeSession as any, fakeSms as any);
+    service = new PaymentService(prisma, gateway, fakeSession as any);
   });
 
   test('rejects unverified requests with invalid signature', async () => {
@@ -698,7 +688,6 @@ describe('PaymentService.handleWebhook & fulfillPayment — successful charge fu
   let gateway: FakePaymentGateway;
   let prisma: any;
   let fakeSession: FakeSessionService;
-  let fakeSms: FakeSmsService;
   let service: PaymentService;
   let user: FakeUser;
   let plan: FakePlan;
@@ -709,11 +698,10 @@ describe('PaymentService.handleWebhook & fulfillPayment — successful charge fu
     gateway = new FakePaymentGateway({ secretKey: 'secret_fulfill' });
     prisma = makeFakePrisma({ users: [user], plans: [plan] });
     fakeSession = new FakeSessionService(prisma);
-    fakeSms = new FakeSmsService();
-    service = new PaymentService(prisma, gateway, fakeSession as any, fakeSms as any);
+    service = new PaymentService(prisma, gateway, fakeSession as any);
   });
 
-  test('transitions pending payment to completed, activates network session, and sends SMS', async () => {
+  test('transitions pending payment to completed and activates network session', async () => {
     // 1. Create a pending payment
     const payment = await prisma.payment.create({
       data: {
@@ -747,12 +735,6 @@ describe('PaymentService.handleWebhook & fulfillPayment — successful charge fu
     assert.equal(fakeSession.sessions[0].userId, user.id);
     assert.equal(fakeSession.sessions[0].planId, plan.id);
     assert.ok(fakeSession.sessions[0].sessionToken);
-
-    // Verify SMS receipt sent to customer
-    assert.equal(fakeSms.sentConfirmations.length, 1);
-    assert.equal(fakeSms.sentConfirmations[0].phone, user.phone);
-    assert.equal(fakeSms.sentConfirmations[0].amount, 200);
-    assert.equal(fakeSms.sentConfirmations[0].receipt, 'checkout_ref_001');
   });
 
   test('stores customer phone and email on session record on fulfillment', async () => {
@@ -813,7 +795,6 @@ describe('PaymentService.handleWebhook & fulfillPayment — successful charge fu
     assert.equal(updatedPayment.status, 'COMPLETED');
     assert.equal(updatedPayment.paymentReference, 'external_gateway_ref_999');
     assert.equal(fakeSession.sessions.length, 1);
-    assert.equal(fakeSms.sentConfirmations.length, 1);
   });
 });
 
@@ -821,7 +802,6 @@ describe('PaymentService.checkStatus — polling & gateway verification', () => 
   let gateway: FakePaymentGateway;
   let prisma: any;
   let fakeSession: FakeSessionService;
-  let fakeSms: FakeSmsService;
   let service: PaymentService;
   let user: FakeUser;
   let plan: FakePlan;
@@ -832,8 +812,7 @@ describe('PaymentService.checkStatus — polling & gateway verification', () => 
     gateway = new FakePaymentGateway();
     prisma = makeFakePrisma({ users: [user], plans: [plan] });
     fakeSession = new FakeSessionService(prisma);
-    fakeSms = new FakeSmsService();
-    service = new PaymentService(prisma, gateway, fakeSession as any, fakeSms as any);
+    service = new PaymentService(prisma, gateway, fakeSession as any);
   });
 
   test('returns completed status and active session token when payment is already COMPLETED', async () => {
@@ -858,9 +837,8 @@ describe('PaymentService.checkStatus — polling & gateway verification', () => 
     const result = await service.checkStatus('poll_completed_ref');
     assert.equal(result.status, 'completed');
     assert.equal(result.sessionToken, 'token_existing_active');
-    // Did not create additional session or send duplicate SMS
+    // Did not create additional session
     assert.equal(fakeSession.sessions.length, 0);
-    assert.equal(fakeSms.sentConfirmations.length, 0);
   });
 
   test('triggers fulfillment when payment is PENDING and gateway confirms settlement', async () => {
@@ -889,7 +867,6 @@ describe('PaymentService.checkStatus — polling & gateway verification', () => 
     const updatedPayment = prisma._payments.find((p: any) => p.id === payment.id);
     assert.equal(updatedPayment.status, 'COMPLETED');
     assert.equal(fakeSession.sessions.length, 1);
-    assert.equal(fakeSms.sentConfirmations.length, 1);
   });
 
   test('returns pending status when payment is PENDING and gateway verification is not successful', async () => {
@@ -912,7 +889,6 @@ describe('PaymentService.checkStatus — polling & gateway verification', () => 
     assert.equal(result.status, 'pending');
     assert.equal(result.sessionToken, undefined);
     assert.equal(fakeSession.sessions.length, 0);
-    assert.equal(fakeSms.sentConfirmations.length, 0);
   });
 
   test('throws error when payment is not found', async () => {
@@ -927,7 +903,6 @@ describe('PaymentService — idempotent fulfillment & concurrency race safety', 
   let gateway: FakePaymentGateway;
   let prisma: any;
   let fakeSession: FakeSessionService;
-  let fakeSms: FakeSmsService;
   let service: PaymentService;
   let user: FakeUser;
   let plan: FakePlan;
@@ -938,8 +913,7 @@ describe('PaymentService — idempotent fulfillment & concurrency race safety', 
     gateway = new FakePaymentGateway({ secretKey: 'race_secret' });
     prisma = makeFakePrisma({ users: [user], plans: [plan] });
     fakeSession = new FakeSessionService(prisma);
-    fakeSms = new FakeSmsService();
-    service = new PaymentService(prisma, gateway, fakeSession as any, fakeSms as any);
+    service = new PaymentService(prisma, gateway, fakeSession as any);
   });
 
   test('repeated webhook calls for the same payment reference execute fulfillment exactly once', async () => {
@@ -965,10 +939,9 @@ describe('PaymentService — idempotent fulfillment & concurrency race safety', 
     await service.handleWebhook(payload, sig);
 
     assert.equal(fakeSession.sessions.length, 1, 'Only one session should be created');
-    assert.equal(fakeSms.sentConfirmations.length, 1, 'Only one SMS should be sent');
   });
 
-  test('concurrent webhook and polling requests execute exactly-once fulfillment without duplicated sessions or SMS', async () => {
+  test('concurrent webhook and polling requests execute exactly-once fulfillment without duplicated sessions', async () => {
     const payment = await prisma.payment.create({
       data: {
         userId: user.id,
@@ -1000,9 +973,8 @@ describe('PaymentService — idempotent fulfillment & concurrency race safety', 
       service.checkStatus('concurrent_ref_99'),
     ]);
 
-    // Check sessions and SMS
+    // Check sessions
     assert.equal(fakeSession.sessions.length, 1, 'Exactly one network session created');
-    assert.equal(fakeSms.sentConfirmations.length, 1, 'Exactly one confirmation SMS sent');
 
     // Status checks should all observe completed status
     const pollResults = [results[1], results[3], results[4]];
@@ -1435,7 +1407,6 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
   let fakePrisma: any;
   let fakeGateway: FakePaymentGateway;
   let fakeSessionService: any;
-  let fakeSmsService: any;
   let paymentService: PaymentService;
 
   let testUser: any;
@@ -1485,9 +1456,6 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
         return existing || { id: sessionId, sessionToken: 'trial_token_active' };
       },
     };
-    fakeSmsService = {
-      sendPaymentConfirmation: async () => true,
-    };
   });
 
   test('fulfilling payment upgrades active trial session matching client MAC address', async () => {
@@ -1512,7 +1480,7 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
       sessions: [trialSession],
     });
 
-    paymentService = new PaymentService(fakePrisma, fakeGateway, fakeSessionService, fakeSmsService);
+    paymentService = new PaymentService(fakePrisma, fakeGateway, fakeSessionService);
 
     const init = await paymentService.initiatePayment({
       planId: paidPlan.id,
@@ -1563,7 +1531,7 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
       sessions: [trialSession],
     });
 
-    paymentService = new PaymentService(fakePrisma, fakeGateway, fakeSessionService, fakeSmsService);
+    paymentService = new PaymentService(fakePrisma, fakeGateway, fakeSessionService);
 
     const init = await paymentService.initiatePayment({
       planId: paidPlan.id,
@@ -1609,7 +1577,7 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
       sessions: [expiredTrialSession],
     });
 
-    paymentService = new PaymentService(fakePrisma, fakeGateway, fakeSessionService, fakeSmsService);
+    paymentService = new PaymentService(fakePrisma, fakeGateway, fakeSessionService);
 
     const init = await paymentService.initiatePayment({
       planId: paidPlan.id,
@@ -1633,7 +1601,6 @@ describe('PaymentService.handleWebhook — Bachs events & timestamp verification
   let gateway: BachsGateway;
   let prisma: any;
   let fakeSession: FakeSessionService;
-  let fakeSms: FakeSmsService;
   let service: PaymentService;
   let user: FakeUser;
   let plan: FakePlan;
@@ -1654,8 +1621,7 @@ describe('PaymentService.handleWebhook — Bachs events & timestamp verification
     });
     prisma = makeFakePrisma({ users: [user], plans: [plan] });
     fakeSession = new FakeSessionService(prisma);
-    fakeSms = new FakeSmsService();
-    service = new PaymentService(prisma, gateway, fakeSession as any, fakeSms as any);
+    service = new PaymentService(prisma, gateway, fakeSession as any);
   });
 
   test('rejects missing or expired timestamp when verifying Bachs signature', async () => {
@@ -1708,7 +1674,6 @@ describe('PaymentService.handleWebhook — Bachs events & timestamp verification
     assert.equal(updated.status, 'COMPLETED');
     assert.equal(updated.paymentReference, 'chk_dual_001');
     assert.equal(fakeSession.sessions.length, 1);
-    assert.equal(fakeSms.sentConfirmations.length, 1);
   });
 
   test('processes checkout.completed resolving payment via metadata.paymentId fallback', async () => {
@@ -1737,7 +1702,6 @@ describe('PaymentService.handleWebhook — Bachs events & timestamp verification
     assert.equal(updated.status, 'COMPLETED');
     assert.equal(updated.paymentReference, 'chk_new_ref_999');
     assert.equal(fakeSession.sessions.length, 1);
-    assert.equal(fakeSms.sentConfirmations.length, 1);
   });
 });
 
@@ -1786,8 +1750,7 @@ describe('PaymentService — mock mode 5s Bachs webhook simulation (MOCK_SERVICE
     const plan = activePlan({ price: 500, duration: 2 });
     const prisma = makeFakePrisma({ users: [user], plans: [plan] });
     const fakeSession = new FakeSessionService(prisma);
-    const fakeSms = new FakeSmsService();
-    const service = new PaymentService(prisma, undefined, fakeSession as any, fakeSms as any);
+    const service = new PaymentService(prisma, undefined, fakeSession as any);
 
     const init = await service.initiatePayment({
       planId: plan.id,
@@ -1812,7 +1775,6 @@ describe('PaymentService — mock mode 5s Bachs webhook simulation (MOCK_SERVICE
     assert.equal(updated.status, 'COMPLETED');
     assert.equal(updated.paymentReference, init.reference);
     assert.equal(fakeSession.sessions.length, 1);
-    assert.equal(fakeSms.sentConfirmations.length, 1);
 
     const afterPoll = await service.checkStatus(init.reference);
     assert.equal(afterPoll.status, 'completed');

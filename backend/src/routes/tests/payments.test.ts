@@ -408,7 +408,6 @@ describe('POST /api/payments/webhook & reserved segments - Integration Tests', (
   const originalEnv = { ...process.env };
 
   let sessionCalls: any[] = [];
-  let smsCalls: any[] = [];
 
   function signBachs(rawBody: string, timestamp: string): string {
     return crypto
@@ -444,14 +443,7 @@ describe('POST /api/payments/webhook & reserved segments - Integration Tests', (
         });
       },
     };
-    const fakeSmsService = {
-      async sendPaymentConfirmation(phone: string, amount: number, receiptNumber: string) {
-        smsCalls.push({ phone, amount, receiptNumber });
-        return true;
-      },
-    };
-
-    const paymentService = new PaymentService(prisma, gateway, fakeSessionService, fakeSmsService);
+    const paymentService = new PaymentService(prisma, gateway, fakeSessionService);
 
     const app = express();
     app.use(
@@ -559,7 +551,6 @@ describe('POST /api/payments/webhook & reserved segments - Integration Tests', (
 
   test('POST /api/payments/webhook fulfills once across dual-fired collection.succeeded and checkout.completed', async () => {
     sessionCalls = [];
-    smsCalls = [];
 
     const payment = await prisma.payment.create({
       data: {
@@ -615,13 +606,11 @@ describe('POST /api/payments/webhook & reserved segments - Integration Tests', (
     assert.equal(updated?.status, 'COMPLETED');
     assert.equal(updated?.paymentReference, payment.checkoutRequestId);
     assert.equal(sessionCalls.length, 1);
-    assert.equal(smsCalls.length, 1);
   });
 
   test('end-to-end payment initiation, status polling fallback, and webhook fulfillment work offline in MOCK_SERVICES=true mode', async () => {
     await prisma.session.deleteMany({ where: { userId: customer.id } });
     sessionCalls = [];
-    smsCalls = [];
     const prevMock = process.env.MOCK_SERVICES;
     process.env.MOCK_SERVICES = 'true';
 
@@ -681,7 +670,6 @@ describe('POST /api/payments/webhook & reserved segments - Integration Tests', (
       assert.equal(pollAfterJson?.data?.status, 'completed');
       assert.ok(pollAfterJson?.data?.sessionToken);
       assert.equal(sessionCalls.length, 1);
-      assert.equal(smsCalls.length, 1);
     } finally {
       globalThis.fetch = realFetch;
       if (prevMock === undefined) {

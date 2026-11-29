@@ -2,7 +2,6 @@ import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { BachsGateway, PaymentGateway } from './paymentGateway';
 import sessionServiceInstance, { SessionService, isValidMac, normalizeMac } from './sessionService';
-import smsServiceInstance from './smsService';
 import { prisma as defaultPrisma } from '../database/db';
 
 // Minimal shape returned by Prisma user queries used inside this service.
@@ -81,10 +80,6 @@ export interface SessionServiceLike {
   upgradeTrialSession?(sessionId: string, planId: string, userId?: string, phone?: string, email?: string): Promise<any>;
 }
 
-export interface SmsServiceLike {
-  sendPaymentConfirmation(phone: string, amount: number, receiptNumber: string): Promise<boolean>;
-}
-
 // ---------------------------------------------------------------------------
 // PaymentService
 // ---------------------------------------------------------------------------
@@ -93,19 +88,16 @@ export class PaymentService {
   private prisma: PrismaClient;
   private gatewayInstance?: PaymentGateway;
   private sessionService: SessionServiceLike;
-  private smsService: SmsServiceLike;
   private inFlightFulfillments = new Map<string, Promise<FulfillPaymentResult>>();
 
   constructor(
     prismaClient: PrismaClient = defaultPrisma,
     gateway?: PaymentGateway,
-    sessionService: SessionServiceLike = sessionServiceInstance,
-    smsService: SmsServiceLike = smsServiceInstance
+    sessionService: SessionServiceLike = sessionServiceInstance
   ) {
     this.prisma = prismaClient;
     this.gatewayInstance = gateway;
     this.sessionService = sessionService;
-    this.smsService = smsService;
   }
 
   private get gateway(): PaymentGateway {
@@ -361,9 +353,8 @@ export class PaymentService {
    * Atomically and idempotently fulfill a payment.
    *
    * Uses in-flight deduplication and an atomic database check-and-set
-   * (PENDING -> COMPLETED). Exactly one execution provisions a network session
-   * and sends an SMS receipt. Concurrent and duplicate calls return the active
-   * session safely.
+   * (PENDING -> COMPLETED). Exactly one execution provisions a network session.
+   * Concurrent and duplicate calls return the active session safely.
    */
   async fulfillPayment(
     referenceOrId: string,
@@ -451,7 +442,7 @@ export class PaymentService {
       };
     }
 
-    // Winner of the transition: provision network session and dispatch receipt SMS
+    // Winner of the transition: provision network session
     let existingSession = await this.findActiveSession(payment.userId, payment.planId, payment.macAddress);
 
     // Resolve phone/email from customerInfo or payment's linked user record for session stamping
@@ -498,19 +489,6 @@ export class PaymentService {
           sessionPhone,
           sessionEmail
         );
-      }
-    }
-
-    const phone = payment.user?.phone;
-    if (phone && this.smsService?.sendPaymentConfirmation) {
-      try {
-        await this.smsService.sendPaymentConfirmation(
-          phone,
-          payment.amount,
-          finalReference
-        );
-      } catch (err) {
-        console.error('Failed to dispatch payment confirmation SMS:', err);
       }
     }
 

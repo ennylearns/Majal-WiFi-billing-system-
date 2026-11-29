@@ -5,14 +5,12 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { body, validationResult } from 'express-validator';
 import defaultSessionService, { SessionService, isValidMac, normalizeMac, TrialCooldownError } from '../services/sessionService';
-import defaultSmsService from '../services/smsService';
 import defaultPaymentsRouter, { createPaymentsRouter } from './payments';
 import { PaymentService } from '../services/paymentService';
 
 export interface PublicRouterDeps {
   prisma?: PrismaClient;
   sessionService?: SessionService;
-  smsService?: typeof defaultSmsService;
   paymentService?: PaymentService;
   paymentsRouter?: express.Router;
 }
@@ -20,13 +18,12 @@ export interface PublicRouterDeps {
 export function createPublicRouter(deps: PublicRouterDeps = {}) {
   const prisma = deps.prisma ?? defaultPrisma;
   const sessionService = deps.sessionService ?? defaultSessionService;
-  const smsService = deps.smsService ?? defaultSmsService;
   const paymentsRouter =
     deps.paymentsRouter ??
-    (deps.paymentService || deps.prisma || deps.sessionService || deps.smsService
+    (deps.paymentService || deps.prisma || deps.sessionService
       ? createPaymentsRouter({
           paymentService:
-            deps.paymentService ?? new PaymentService(prisma, undefined, sessionService, smsService),
+            deps.paymentService ?? new PaymentService(prisma, undefined, sessionService),
           prisma,
         })
       : defaultPaymentsRouter);
@@ -161,9 +158,6 @@ router.post('/register', [
       jwtSecret,
       { expiresIn: process.env.JWT_EXPIRES_IN || '7d' } as jwt.SignOptions
     );
-
-    // Send welcome SMS
-    await smsService.sendWelcomeMessage(phone, firstName);
 
     res.status(201).json({
       success: true,

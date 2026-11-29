@@ -13,5 +13,5 @@ An external payment processing adapter that processes customer funds and provide
 _Avoid_: Payment provider, billing aggregator
 
 **Fulfillment**:
-The automated process of activating network access (creating an active session and notifying the user) once payment settlement is confirmed.
+The automated process of activating network access (creating or upgrading an active session) once payment settlement is confirmed.
 _Avoid_: Activation, completion flow

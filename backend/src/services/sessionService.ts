@@ -1,7 +1,6 @@
 import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { MikrotikService } from './mikrotikService';
-import smsService from './smsService';
 import { prisma as defaultPrisma } from '../database/db';
 
 export type MikrotikRouterRecord = {
@@ -568,24 +567,6 @@ export const sessionCleanup = async (
     for (const session of expiredSessions) {
       try {
         await service.terminateSession(session.id);
-
-        // Send expiry notification
-        if (session.userId) {
-          const user = await prismaClient.user.findUnique({
-            where: { id: session.userId },
-          });
-
-          if (user) {
-            try {
-              await smsService.sendSMS(
-                user.phone,
-                'Your internet session has expired. Purchase a new plan to continue browsing. - MAJAL ISP'
-              );
-            } catch (smsError) {
-              console.warn(`Failed to send expiration SMS for session ${session.id}:`, smsError);
-            }
-          }
-        }
         cleanedCount++;
       } catch (sessionError) {
         console.error(`Failed to cleanup expired session ${session.id}:`, sessionError);
