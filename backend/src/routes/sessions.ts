@@ -5,7 +5,6 @@ import sessionService from '../services/sessionService';
 
 const router = express.Router();
 
-// Get user sessions
 router.get('/', authenticateToken, async (req: AuthRequest, res) => {
   try {
     const sessions = await sessionService.getUserActiveSessions(req.user!.id);
@@ -15,7 +14,6 @@ router.get('/', authenticateToken, async (req: AuthRequest, res) => {
   }
 });
 
-// Get session by token
 router.get('/token/:token', async (req, res) => {
   try {
     const { token } = req.params;

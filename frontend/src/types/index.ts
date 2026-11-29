@@ -14,7 +14,7 @@ export interface Plan {
   name: string
   description?: string
   price: number
-  duration: number // in hours
+  duration: number
   dataLimit: string
   speedLimit: string
   isActive: boolean

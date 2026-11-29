@@ -107,7 +107,6 @@ export class MikrotikService {
     try {
       await this.connect();
       
-      // Find user by name
       const users = await this.api.write('/ip/hotspot/user/print', [`?name=${username}`]);
       
       if (users.length > 0) {
@@ -226,7 +225,6 @@ export class MikrotikService {
     try {
       await this.connect();
 
-      // Check dynamic simple queues created by hotspot for the active user
       const queues = await this.api.write('/queue/simple/print', [`?name=<hotspot-${username}>`]);
       if (queues.length > 0) {
         const queueId = queues[0]['.id'];
@@ -270,13 +268,10 @@ export class MikrotikService {
     }
   }
 
-  // Helper method to convert speed to MikroTik format
   formatSpeedLimit(uploadSpeed: string, downloadSpeed: string): string {
-    // Format: upload/download (e.g., "1M/5M" for 1Mbps up, 5Mbps down)
     return `${uploadSpeed}/${downloadSpeed}`;
   }
 
-  // Helper method to convert time to seconds
   formatSessionTimeout(hours: number): string {
     return `${hours * 3600}s`;
   }

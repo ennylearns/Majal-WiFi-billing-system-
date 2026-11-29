@@ -507,7 +507,6 @@ export class BachsGateway implements PaymentGateway {
           detail = `${response.statusText} - ${errBody.detail}`;
         }
       } catch {
-        // Ignore non-JSON error bodies
       }
       throw new Error(`Failed to initialize Bachs checkout session: ${detail}`);
     }

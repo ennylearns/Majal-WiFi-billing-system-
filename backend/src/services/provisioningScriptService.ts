@@ -17,17 +17,6 @@ export interface ProvisioningScriptOptions {
   tunnelSubnet?: string;
 }
 
-/**
- * Generate an idempotent RouterOS v7 provisioning script for a given Router.
- * Configures:
- * 1. System identity
- * 2. WireGuard client interface (`wg-majal`) with assigned tunnel IP
- * 3. WireGuard server peer with persistent-keepalive=25s
- * 4. API service restricted strictly to server tunnel IP
- * 5. Dedicated `billing-api` user and group
- * 6. Walled garden entries for portal domain and Paystack
- * 7. Hotspot login.html redirecting to portal domain with routerId, router identity, mac, and ip
- */
 export function generateProvisioningScript(
   router: ProvisioningRouterInfo,
   options?: ProvisioningScriptOptions

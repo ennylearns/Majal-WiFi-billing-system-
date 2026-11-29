@@ -72,7 +72,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     await prisma.$disconnect();
   });
 
-  // Slice 1: Authentication and GET /api/admin/routers
   test('rejects unauthenticated requests with 401', async () => {
     const res = await fetch(`${baseUrl}/routers`);
     assert.equal(res.status, 401);
@@ -113,7 +112,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 
-  // Slice 2: POST /api/admin/routers
   test('POST /api/admin/routers returns 400 when required fields are missing', async () => {
     const res = await fetch(`${baseUrl}/routers`, {
       method: 'POST',
@@ -130,7 +128,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
   });
 
   test('POST /api/admin/routers auto-generates WireGuard keys, tunnel IP, host, and credentials', async () => {
-    // Track addPeer calls
     const addPeerCalls: Array<{ publicKey: string; tunnelIp: string }> = [];
     const origAddPeer = wireguardService.addPeer.bind(wireguardService);
     (wireguardService as any).addPeer = async (publicKey: string, tunnelIp: string) => {
@@ -155,22 +152,18 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(json.data.isActive, true);
       assert.ok(json.data.id);
 
-      // Auto-generated WireGuard fields
       assert.ok(json.data.wgPublicKey, 'wgPublicKey should be set');
       assert.ok(json.data.wgPrivateKey, 'wgPrivateKey should be set');
       assert.ok(json.data.wgTunnelIp, 'wgTunnelIp should be set');
       assert.equal(json.data.host, json.data.wgTunnelIp, 'host should equal tunnelIp');
 
-      // Auto-generated credentials
       assert.ok(json.data.username, 'username should be auto-generated');
       assert.ok(json.data.password, 'password should be auto-generated');
 
-      // addPeer was called with the router's public key and tunnel IP
       assert.equal(addPeerCalls.length, 1);
       assert.equal(addPeerCalls[0].publicKey, json.data.wgPublicKey);
       assert.equal(addPeerCalls[0].tunnelIp, json.data.wgTunnelIp);
 
-      // Clean up
       await prisma.router.delete({ where: { id: json.data.id } });
     } finally {
       (wireguardService as any).addPeer = origAddPeer;
@@ -207,7 +200,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 
-  // Slice 3: PUT /api/admin/routers/:id
   test('PUT /api/admin/routers/:id returns 404 when router not found', async () => {
     const res = await fetch(`${baseUrl}/routers/non-existent-router-id`, {
       method: 'PUT',
@@ -259,13 +251,12 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(json.data.name, 'Renamed Router');
       assert.equal(json.data.port, 9000);
       assert.equal(json.data.isActive, false);
-      assert.equal(json.data.location, 'Initial Loc'); // Unchanged
+      assert.equal(json.data.location, 'Initial Loc');
     } finally {
       await prisma.router.delete({ where: { id: router.id } }).catch(() => {});
     }
   });
 
-  // Slice 4: DELETE /api/admin/routers/:id
   test('DELETE /api/admin/routers/:id returns 404 when router not found', async () => {
     const res = await fetch(`${baseUrl}/routers/non-existent-router-id`, {
       method: 'DELETE',
@@ -281,7 +272,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
   });
 
   test('DELETE /api/admin/routers/:id hard-deletes the router and unregisters WireGuard peer when no active sessions reference it', async () => {
-    // Track removePeer calls
     const removePeerCalls: string[] = [];
     const origRemovePeer = wireguardService.removePeer.bind(wireguardService);
     (wireguardService as any).removePeer = async (publicKey: string) => {
@@ -291,7 +281,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     (wireguardService as any).addPeer = async () => {};
 
     try {
-      // Create router via API so it has WG fields
       const createRes = await fetch(`${baseUrl}/routers`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
@@ -311,11 +300,9 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(json.success, true);
       assert.equal(json.message, 'Router deleted successfully');
 
-      // Confirm it is deleted from DB
       const found = await prisma.router.findUnique({ where: { id: routerId } });
       assert.equal(found, null);
 
-      // WireGuard peer was unregistered
       assert.equal(removePeerCalls.length, 1);
       assert.equal(removePeerCalls[0], routerPubKey);
     } finally {
@@ -337,7 +324,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
-    // Create a plan and an active session referencing this routerId
     const plan =
       (await prisma.plan.findFirst({ where: { isActive: true } })) ??
       (await prisma.plan.create({
@@ -373,7 +359,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       const json = await res.json() as any;
       assert.equal(json.success, true);
 
-      // Confirm router still exists in DB but isActive is false
       const found = await prisma.router.findUnique({ where: { id: router.id } });
       assert.ok(found);
       assert.equal(found.isActive, false);
@@ -383,7 +368,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 
-  // Slice 5: POST /api/admin/routers/:id/test-connection
   test('POST /api/admin/routers/:id/test-connection returns 404 when router not found', async () => {
     const res = await fetch(`${baseUrl}/routers/non-existent-router-id/test-connection`, {
       method: 'POST',
@@ -485,7 +469,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 
-  // Slice 6: GET /api/admin/routers/:id/provision-script
   test('GET /api/admin/routers/:id/provision-script returns 404 when router not found', async () => {
     const res = await fetch(`${baseUrl}/routers/non-existent-id/provision-script`, {
       headers: { Authorization: `Bearer ${adminToken}` }
@@ -599,8 +582,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 
-
-  // Slice 7: Granular test-connection diagnostics
   test('POST /api/admin/routers/:id/test-connection returns status tunnel_offline when WireGuard handshake is missing', async () => {
     const router = await prisma.router.create({
       data: {
@@ -614,7 +595,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
-    // Ensure mock handshake returns disconnected
     wireguardService.setMockHandshake('offline_pub_key_123', null);
 
     try {
@@ -646,7 +626,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
-    // Handshake is active
     wireguardService.setMockHandshake('bad_auth_pub_key', new Date());
 
     const origConnect = RouterOSAPI.prototype.connect;
@@ -670,7 +649,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 
-  // Slice 8: GET /api/admin/routers/:id/status
   test('GET /api/admin/routers/:id/status returns 404 when router not found', async () => {
     const res = await fetch(`${baseUrl}/routers/non-existent-status-id/status`, {
       headers: { Authorization: `Bearer ${adminToken}` },
@@ -741,7 +719,4 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 });
-
-
-
 

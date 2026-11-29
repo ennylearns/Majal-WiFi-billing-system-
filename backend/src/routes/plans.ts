@@ -3,7 +3,6 @@ import { prisma } from '../database/db';
 
 const router = express.Router();
 
-// Get all active plans (public)
 router.get('/', async (req, res) => {
   try {
     const plans = await prisma.plan.findMany({
@@ -26,7 +25,6 @@ router.get('/', async (req, res) => {
   }
 });
 
-// Get plan by ID
 router.get('/:id', async (req, res) => {
   try {
     const { id } = req.params;

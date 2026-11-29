@@ -33,7 +33,6 @@ describe('AdminLogin Component', () => {
       </MemoryRouter>
     )
 
-    // Page layout
     const layout = container.firstChild as HTMLElement
     expect(layout.className).toContain('bg-surface-canvas')
     expect(layout.className).toContain('flex')
@@ -42,7 +41,6 @@ describe('AdminLogin Component', () => {
     expect(layout.className).toContain('min-h-screen')
     expect(layout.className).toContain('p-4')
 
-    // Login card
     const card = container.querySelector('.bg-surface-card')
     expect(card).toBeInTheDocument()
     expect(card?.className).toContain('rounded-card')
@@ -53,25 +51,21 @@ describe('AdminLogin Component', () => {
     expect(card?.className).toContain('max-w-[400px]')
     expect(card?.className).toContain('p-8')
 
-    // Logo block
     const logoBlock = container.querySelector('.w-9.h-9.rounded-lg.bg-primary')
     expect(logoBlock).toBeInTheDocument()
     const routerIcon = logoBlock?.querySelector('.material-symbols-outlined')
     expect(routerIcon).toHaveTextContent('router')
     expect(routerIcon).toHaveStyle({ fontVariationSettings: "'FILL' 1" })
 
-    // Brand name "Majal" + "ISP"
     expect(screen.getByText('Majal')).toHaveClass('text-[20px]', 'font-semibold', 'text-text-primary')
     expect(screen.getByText('ISP')).toHaveClass('text-[20px]', 'font-semibold', 'text-primary')
 
-    // Subtitle
     expect(screen.getByText(/sign in to manage your wifi billing system/i)).toHaveClass(
       'text-sm',
       'text-text-muted',
       'text-center'
     )
 
-    // Form inputs
     const emailInput = screen.getByLabelText(/email address/i)
     expect(emailInput.className).toContain('h-10')
     expect(emailInput.className).toContain('w-full')
@@ -81,7 +75,6 @@ describe('AdminLogin Component', () => {
     expect(emailInput.className).toContain('text-sm')
     expect(emailInput.className).toContain('text-text-primary')
 
-    // Primary button
     const submitBtn = screen.getByRole('button', { name: /sign in/i })
     expect(submitBtn.className).toContain('w-full')
     expect(submitBtn.className).toContain('h-10')

@@ -7,7 +7,6 @@ import { authenticateToken, AuthRequest } from '../middleware/auth';
 
 const router = express.Router();
 
-// Admin login
 router.post('/admin/login', [
   body('email').isEmail().withMessage('Valid email required'),
   body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters')
@@ -62,7 +61,6 @@ router.post('/admin/login', [
   }
 });
 
-// Get current user
 router.get('/me', authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
     const user = await prisma.user.findUnique({
@@ -84,7 +82,6 @@ router.get('/me', authenticateToken, async (req: AuthRequest, res: Response) => 
   }
 });
 
-// Update profile
 router.put('/profile', authenticateToken, [
   body('firstName').optional().isLength({ min: 2 }),
   body('lastName').optional().isLength({ min: 2 }),

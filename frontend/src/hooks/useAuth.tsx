@@ -33,7 +33,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const parsedUser = JSON.parse(savedUser)
           setUser(parsedUser)
           
-          // Only verify token if it hasn't been verified in the last 5 minutes
           if (!lastVerified || now - parseInt(lastVerified) > 5 * 60 * 1000) {
             try {
               const response = await adminAPI.getProfile()
@@ -43,7 +42,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 localStorage.setItem('last_token_verified', now.toString())
               }
             } catch (error: any) {
-              // Only clear storage if it's an auth error, not rate limiting
               if (error.response?.status === 401 || error.response?.status === 403) {
                 localStorage.removeItem('auth_token')
                 localStorage.removeItem('user')

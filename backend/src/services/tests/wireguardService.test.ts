@@ -93,7 +93,6 @@ describe('WireguardService - Subnet and IP Allocation', () => {
   });
 
   test('throws error when subnet pool is completely exhausted', () => {
-    // /30 has 4 IPs: .0 net, .1 server, .2 router, .3 broadcast
     const smallSubnetService = new WireguardService({ subnet: '10.250.0.0/30' });
     const ip = smallSubnetService.allocateTunnelIp();
     assert.equal(ip, '10.250.0.2');
@@ -187,7 +186,6 @@ describe('WireguardService - Peer Management and CLI execution', () => {
     });
 
     const kp = generateWireguardKeyPair();
-    // Should not throw
     await assert.doesNotReject(async () => {
       await service.addPeer(kp.publicKey, '10.250.0.2');
     });
@@ -226,7 +224,7 @@ describe('WireguardService - Peer Handshake Inspection', () => {
 
   test('parses wg show latest-handshakes output for connected peer (< 3 minutes)', async () => {
     const kp = generateWireguardKeyPair();
-    const recentEpochSeconds = Math.floor((Date.now() - 60 * 1000) / 1000); // 1 minute ago
+    const recentEpochSeconds = Math.floor((Date.now() - 60 * 1000) / 1000);
 
     const service = new WireguardService({
       interfaceName: 'wg0',
@@ -249,7 +247,7 @@ describe('WireguardService - Peer Handshake Inspection', () => {
 
   test('reports disconnected when handshake is older than 3 minutes', async () => {
     const kp = generateWireguardKeyPair();
-    const oldEpochSeconds = Math.floor((Date.now() - 4 * 60 * 1000) / 1000); // 4 minutes ago
+    const oldEpochSeconds = Math.floor((Date.now() - 4 * 60 * 1000) / 1000);
 
     const service = new WireguardService({
       interfaceName: 'wg0',
@@ -292,17 +290,14 @@ describe('WireguardService - Peer Handshake Inspection', () => {
     const kp = generateWireguardKeyPair();
     await service.addPeer(kp.publicKey, '10.250.0.2');
 
-    // Freshly added peer in mock state
     const status = await service.getPeerHandshake(kp.publicKey);
     assert.equal(status.isConnected, true);
     assert.ok(status.lastHandshakeTime instanceof Date);
 
-    // Explicitly set mock handshake to 5 minutes ago
     service.setMockHandshake(kp.publicKey, new Date(Date.now() - 5 * 60 * 1000));
     const expiredStatus = await service.getPeerHandshake(kp.publicKey);
     assert.equal(expiredStatus.isConnected, false);
 
-    // Unregistered peer
     const unknownStatus = await service.getPeerHandshake('unknown-key-12345');
     assert.equal(unknownStatus.isConnected, false);
     assert.equal(unknownStatus.lastHandshakeTime, null);

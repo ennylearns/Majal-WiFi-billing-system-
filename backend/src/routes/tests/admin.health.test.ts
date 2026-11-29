@@ -77,7 +77,6 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
 
   beforeEach(() => {
     process.env.BACHS_API_KEY = 'sk_sandbox_mock_bachs_key';
-    // Stub wireguard exec to succeed by default in tests
     healthService.setExecFn(async (cmd: string) => {
       if (cmd === 'wg show') return { stdout: 'interface: wg0', stderr: '' };
       throw new Error(`Unexpected command: ${cmd}`);

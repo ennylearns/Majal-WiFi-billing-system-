@@ -3,14 +3,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import ProvisioningScriptModal from './ProvisioningScriptModal'
 import { adminAPI } from '../services/api'
 
-// Mock adminAPI
 vi.mock('../services/api', () => ({
   adminAPI: {
     getProvisionScript: vi.fn(),
   },
 }))
 
-// Mock react-hot-toast
 vi.mock('react-hot-toast', () => ({
   default: {
     success: vi.fn(),
@@ -31,7 +29,6 @@ describe('ProvisioningScriptModal', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    // Mock navigator.clipboard
     Object.assign(navigator, {
       clipboard: {
         writeText: vi.fn().mockResolvedValue(undefined),
@@ -56,15 +53,12 @@ describe('ProvisioningScriptModal', () => {
       <ProvisioningScriptModal isOpen={true} onClose={vi.fn()} router={mockRouter} />
     )
 
-    // Verify router name is in title/header
     expect(screen.getByText(/Mombasa Gateway/i)).toBeInTheDocument()
 
-    // Wait for script to appear
     await waitFor(() => {
       expect(screen.getByText(/interface wireguard add name=wg-majal/i)).toBeInTheDocument()
     })
 
-    // 3-step Winbox instructions are displayed
     expect(screen.getByText(/Step 1: Connect/i)).toBeInTheDocument()
     expect(screen.getByText(/Step 2: Terminal/i)).toBeInTheDocument()
     expect(screen.getByText(/Step 3: Paste & Run/i)).toBeInTheDocument()
@@ -91,7 +85,6 @@ describe('ProvisioningScriptModal', () => {
 
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(sampleScript)
 
-    // Button updates state to Copied
     await waitFor(() => {
       expect(screen.getAllByText(/copied/i).length).toBeGreaterThan(0)
     })
@@ -108,11 +101,9 @@ describe('ProvisioningScriptModal', () => {
       expect(screen.getByText(/failed to load/i)).toBeInTheDocument()
     })
 
-    // Retry button exists
     const retryBtn = screen.getByRole('button', { name: /retry/i })
     expect(retryBtn).toBeInTheDocument()
 
-    // Click retry
     vi.mocked(adminAPI.getProvisionScript).mockResolvedValueOnce({
       success: true,
       script: sampleScript,

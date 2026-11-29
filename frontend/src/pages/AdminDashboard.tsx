@@ -75,7 +75,6 @@ const AdminDashboard: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-surface-canvas text-text-primary">
-      {/* Mobile sidebar backdrop */}
       {sidebarOpen && (
         <div 
           className="fixed inset-0 bg-black bg-opacity-50 z-40 lg:hidden"
@@ -83,12 +82,10 @@ const AdminDashboard: React.FC = () => {
         />
       )}
 
-      {/* Persistent Sidebar (fixed 240px) */}
       <aside className={`fixed left-0 top-0 h-full w-[240px] bg-surface-card border-r border-border-subtle z-50 flex flex-col justify-between transition-transform duration-200 select-none ${
         sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
       }`}>
         <div className="flex flex-col">
-          {/* Brand block (top, 56px) */}
           <div className="h-14 px-4 border-b border-border-subtle flex items-center justify-between">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-7 h-7 rounded bg-[#0045A9] text-white font-bold text-xs flex items-center justify-center">
@@ -108,7 +105,6 @@ const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* User mini-profile block */}
           <div className="p-3 border-b border-border-subtle">
             <div className="flex items-center gap-2.5 p-2 rounded-lg bg-surface-canvas border border-border-subtle">
               <div className="relative flex-shrink-0">
@@ -124,7 +120,6 @@ const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* Navigation */}
           <nav className="flex flex-col gap-0.5 py-3 px-2">
             {navigation.map((item) => {
               const currentPath = location.pathname.replace(/\/+$/, '') || '/'
@@ -152,7 +147,6 @@ const AdminDashboard: React.FC = () => {
           </nav>
         </div>
 
-        {/* Sidebar Footer / Subtle Sign Out */}
         <div className="p-3 border-t border-border-subtle">
           <button
             onClick={handleLogout}
@@ -164,9 +158,7 @@ const AdminDashboard: React.FC = () => {
         </div>
       </aside>
 
-      {/* Main content */}
       <div className="ml-0 lg:ml-[240px]">
-        {/* Top bar */}
         <div className="bg-surface-card/80 backdrop-blur-sm border-b border-border-subtle sticky top-0 z-40">
           <div className="flex items-center justify-between h-14 px-6">
             <div className="flex items-center space-x-4">
@@ -224,7 +216,6 @@ const AdminDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Page content */}
         <main className="min-h-[calc(100vh-3.5rem)]">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
             <Routes>

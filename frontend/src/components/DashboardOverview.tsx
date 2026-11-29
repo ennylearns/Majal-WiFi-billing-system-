@@ -9,7 +9,6 @@ interface DashboardOverviewProps {
   onRefresh?: () => void
 }
 
-// ── Status badge ──────────────────────────────────────────────────────────────
 type BadgeVariant = 'success' | 'warning' | 'danger' | 'neutral'
 
 const BADGE_CLASSES: Record<BadgeVariant, string> = {
@@ -53,15 +52,12 @@ function formatTimestamp(iso: string): string {
   }
 }
 
-// ── Main component ────────────────────────────────────────────────────────────
 const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh }) => {
   const navigate = useNavigate()
 
-  // Recent payments — live data
   const [payments, setPayments]             = useState<Payment[]>([])
   const [paymentsLoading, setPaymentsLoading] = useState(true)
 
-  // Infrastructure health — live data
   const [health, setHealth]                 = useState<HealthCheckResponse | null>(null)
   const [healthLoading, setHealthLoading]   = useState(true)
 
@@ -97,11 +93,10 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh 
         if (res.success && res.data?.payments) setPayments(res.data.payments)
         else if (res.success && (res.data as any)?.data) setPayments((res.data as any).data as Payment[])
       })
-      .catch(() => {/* silent — table stays empty */})
+      .catch(() => {})
       .finally(() => setPaymentsLoading(false))
   }, [])
 
-  // ── Loading skeleton ───────────────────────────────────────────────────────
   if (!stats) {
     return (
       <div className="space-y-6">
@@ -117,7 +112,6 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh 
     )
   }
 
-  // ── Stat cards data ────────────────────────────────────────────────────────
   const statCards = [
     {
       title:    'Total Users',
@@ -156,7 +150,6 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh 
   return (
     <div className="flex flex-col gap-6">
 
-      {/* ── Page header ──────────────────────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-text-primary">Dashboard Overview</h1>
@@ -167,7 +160,6 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh 
 
       </div>
 
-      {/* ── KPI stat cards ────────────────────────────────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {statCards.map((card, i) => (
           <div
@@ -195,10 +187,8 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh 
         ))}
       </div>
 
-      {/* ── Two-column middle section ─────────────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
 
-        {/* Quick Actions */}
         <div className="lg:col-span-6 flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-text-primary">Quick Actions</h2>
@@ -247,7 +237,6 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh 
           </div>
         </div>
 
-        {/* Infrastructure Status */}
         <div className="lg:col-span-6 flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-text-primary">Infrastructure Status</h2>
@@ -317,10 +306,8 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh 
         </div>
       </div>
 
-      {/* ── Recent Transactions table ─────────────────────────────────────── */}
       <div className="bg-surface-card rounded-card border border-border-subtle shadow-card overflow-hidden">
 
-        {/* Toolbar */}
         <div className="px-4 py-3 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
             <h2 className="text-sm font-semibold text-text-primary">Recent Transactions</h2>
@@ -338,7 +325,6 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh 
           </div>
         </div>
 
-        {/* Table */}
         <div className="w-full overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
@@ -402,7 +388,6 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh 
           </table>
         </div>
 
-        {/* Footer */}
         <div className="px-4 py-2.5 bg-surface-card border-t border-border-subtle flex items-center justify-between text-xs text-text-muted">
           <span>Showing {payments.length} recent transaction{payments.length !== 1 ? 's' : ''}</span>
           <button

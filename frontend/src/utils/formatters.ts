@@ -1,4 +1,3 @@
-// Currency formatter for Nigerian Naira
 export const formatCurrency = (amount: number): string => {
   return new Intl.NumberFormat('en-NG', {
     style: 'currency',
@@ -8,7 +7,6 @@ export const formatCurrency = (amount: number): string => {
   }).format(amount)
 }
 
-// Format bytes to human readable format
 export const formatBytes = (bytes: number, decimals = 2): string => {
   if (bytes === 0) return '0 Bytes'
 
@@ -21,7 +19,6 @@ export const formatBytes = (bytes: number, decimals = 2): string => {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i]
 }
 
-// Format duration in hours to human readable format
 export const formatDuration = (hours: number): string => {
   if (hours < 1) {
     return `${Math.round(hours * 60)} minutes`
@@ -39,12 +36,9 @@ export const formatDuration = (hours: number): string => {
   }
 }
 
-// Format phone number for display
 export const formatPhoneNumber = (phone: string): string => {
-  // Remove any non-digit characters
   const cleaned = phone.replace(/\D/g, '')
   
-  // Handle Nigerian phone numbers
   if (cleaned.startsWith('234')) {
     const number = cleaned.slice(3)
     return `+234 ${number.slice(0, 3)} ${number.slice(3, 6)} ${number.slice(6)}`
@@ -56,7 +50,6 @@ export const formatPhoneNumber = (phone: string): string => {
   return phone
 }
 
-// Format date to local string
 export const formatDate = (date: string | Date): string => {
   return new Date(date).toLocaleDateString('en-NG', {
     year: 'numeric',
@@ -67,7 +60,6 @@ export const formatDate = (date: string | Date): string => {
   })
 }
 
-// Format relative time (e.g., "2 hours ago")
 export const formatRelativeTime = (date: string | Date): string => {
   const now = new Date()
   const past = new Date(date)
@@ -89,7 +81,6 @@ export const formatRelativeTime = (date: string | Date): string => {
   }
 }
 
-// Format session status
 export const formatSessionStatus = (status: string): { text: string; className: string } => {
   switch (status.toUpperCase()) {
     case 'ACTIVE':
@@ -103,7 +94,6 @@ export const formatSessionStatus = (status: string): { text: string; className: 
   }
 }
 
-// Format payment status
 export const formatPaymentStatus = (status: string): { text: string; className: string } => {
   switch (status.toUpperCase()) {
     case 'COMPLETED':
@@ -119,29 +109,24 @@ export const formatPaymentStatus = (status: string): { text: string; className: 
   }
 }
 
-// Generate random session token
 export const generateSessionToken = (): string => {
   return Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15)
 }
 
-// Validate Nigerian phone number
 export const isValidNigerianPhone = (phone: string): boolean => {
   const cleaned = phone.replace(/\D/g, '')
   
-  // Check if it's a valid Nigerian number
   if (cleaned.startsWith('234') && cleaned.length === 13) {
     return true
   } else if (cleaned.startsWith('0') && cleaned.length === 11) {
     return true
   } else if (cleaned.length === 10) {
-    // Assume it's missing the country code
     return true
   }
   
   return false
 }
 
-// Convert speed string to Mbps number for comparison
 export const parseSpeedToMbps = (speed: string): number => {
   const match = speed.match(/(\d+(?:\.\d+)?)\s*(Kbps|Mbps|Gbps)/i)
   if (!match) return 0

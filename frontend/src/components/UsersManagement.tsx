@@ -27,10 +27,8 @@ const UsersManagement: React.FC = () => {
   const [currentPage, setCurrentPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
 
-  // Context menu state
   const [activeMenuUserId, setActiveMenuUserId] = useState<string | null>(null)
 
-  // Modal states
   const [historyModalUser, setHistoryModalUser] = useState<User | null>(null)
   const [userSessions, setUserSessions] = useState<Session[]>([])
   const [loadingSessions, setLoadingSessions] = useState(false)
@@ -76,7 +74,6 @@ const UsersManagement: React.FC = () => {
     setActiveMenuUserId(null)
   }
 
-  // Action: View Session History
   const handleViewSessionHistory = async (user: User) => {
     closeMenu()
     setHistoryModalUser(user)
@@ -96,7 +93,6 @@ const UsersManagement: React.FC = () => {
     }
   }
 
-  // Action: Terminate Active Sessions
   const handleTerminateActiveSessions = async (user: User) => {
     closeMenu()
     try {
@@ -112,7 +108,6 @@ const UsersManagement: React.FC = () => {
     }
   }
 
-  // Action: Toggle Active / Inactive
   const handleToggleActive = async (user: User) => {
     closeMenu()
     try {
@@ -135,7 +130,6 @@ const UsersManagement: React.FC = () => {
     }
   }
 
-  // Action: View MAC Bindings
   const handleViewMacBindings = async (user: User) => {
     closeMenu()
     setMacModalUser(user)
@@ -160,7 +154,6 @@ const UsersManagement: React.FC = () => {
 
     return (
       <>
-        {/* Invisible backdrop to dismiss menu on click outside */}
         <div className="fixed inset-0 z-20" onClick={closeMenu} />
         <div className="absolute right-0 mt-2 w-56 bg-white rounded-xl shadow-2xl border border-gray-100 py-2 z-30 animate-in fade-in zoom-in-95 duration-100">
           <button
@@ -207,7 +200,6 @@ const UsersManagement: React.FC = () => {
 
   return (
     <div className="space-y-6 sm:space-y-8">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-2">
         <div>
           <h1 className="text-3xl font-bold bg-gradient-to-r from-gray-900 via-indigo-900 to-purple-900 bg-clip-text text-transparent">
@@ -217,7 +209,6 @@ const UsersManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* Search */}
       <div className="bg-white/70 backdrop-blur-sm rounded-2xl border border-white/50 shadow-xl p-6">
         <div className="relative">
           <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
@@ -231,7 +222,6 @@ const UsersManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* Users Table */}
       <div className="bg-white/70 backdrop-blur-sm rounded-2xl border border-white/50 shadow-xl overflow-visible">
         <div className="px-6 py-5 border-b border-gray-100 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-t-2xl">
           <div className="flex items-center">
@@ -249,7 +239,6 @@ const UsersManagement: React.FC = () => {
           </div>
         ) : (
           <>
-            {/* Desktop Table */}
             <div className="hidden lg:block overflow-x-auto overflow-y-visible">
               <table className="w-full">
                 <thead className="bg-gray-50 border-b border-gray-200">
@@ -342,7 +331,6 @@ const UsersManagement: React.FC = () => {
               </table>
             </div>
 
-            {/* Mobile Cards */}
             <div className="lg:hidden divide-y divide-gray-100">
               {users.map((user) => (
                 <div key={user.id} className="p-4 hover:bg-gray-50 transition-colors">
@@ -402,7 +390,6 @@ const UsersManagement: React.FC = () => {
           </>
         )}
 
-        {/* Pagination */}
         {totalPages > 1 && (
           <div className="px-4 sm:px-6 py-4 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="text-sm text-gray-500">
@@ -428,11 +415,9 @@ const UsersManagement: React.FC = () => {
         )}
       </div>
 
-      {/* Session History Modal */}
       {historyModalUser && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            {/* Modal Header */}
             <div className="px-6 py-5 border-b border-gray-100 bg-gradient-to-r from-indigo-50 to-purple-50 flex items-center justify-between">
               <div className="flex items-center space-x-3">
                 <div className="w-9 h-9 bg-indigo-600 rounded-xl flex items-center justify-center shadow">
@@ -455,7 +440,6 @@ const UsersManagement: React.FC = () => {
               </button>
             </div>
 
-            {/* Modal Body */}
             <div className="p-6 overflow-y-auto flex-1">
               {loadingSessions ? (
                 <div className="py-12 text-center">
@@ -502,7 +486,6 @@ const UsersManagement: React.FC = () => {
               )}
             </div>
 
-            {/* Modal Footer */}
             <div className="px-6 py-4 bg-gray-50 border-t border-gray-100 flex justify-end">
               <button
                 onClick={() => setHistoryModalUser(null)}
@@ -515,11 +498,9 @@ const UsersManagement: React.FC = () => {
         </div>
       )}
 
-      {/* MAC Bindings Modal */}
       {macModalUser && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            {/* Modal Header */}
             <div className="px-6 py-5 border-b border-gray-100 bg-gradient-to-r from-purple-50 to-indigo-50 flex items-center justify-between">
               <div className="flex items-center space-x-3">
                 <div className="w-9 h-9 bg-purple-600 rounded-xl flex items-center justify-center shadow">
@@ -542,7 +523,6 @@ const UsersManagement: React.FC = () => {
               </button>
             </div>
 
-            {/* Modal Body */}
             <div className="p-6 overflow-y-auto flex-1">
               {loadingMacs ? (
                 <div className="py-12 text-center">
@@ -578,7 +558,6 @@ const UsersManagement: React.FC = () => {
               )}
             </div>
 
-            {/* Modal Footer */}
             <div className="px-6 py-4 bg-gray-50 border-t border-gray-100 flex justify-end">
               <button
                 onClick={() => setMacModalUser(null)}

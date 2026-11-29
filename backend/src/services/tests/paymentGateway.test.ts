@@ -52,7 +52,6 @@ describe('PaymentGateway - Parameter Parsing & Result Creation', () => {
     assert.equal(result.authorization_url, 'https://checkout.bachs.io/code_200');
     assert.equal(result.checkoutUrl, 'https://checkout.bachs.io/code_200');
 
-    // Non-enumerable accessors do not pollute Object.keys
     assert.deepEqual(Object.keys(result).sort(), ['access_code', 'authorization_url', 'reference'].sort());
   });
 });
@@ -113,7 +112,6 @@ describe('FakePaymentGateway - In-Memory Test Fake', () => {
       }
     );
 
-    // Can clear failure
     fakeGateway.setFailInitiations(null);
     const res = await fakeGateway.initiateTransaction('u@test.com', 100, 'p', 'pay');
     assert.ok(res.reference);
@@ -135,17 +133,14 @@ describe('FakePaymentGateway - In-Memory Test Fake', () => {
   test('verifies initiated transactions and reflects configured status and amounts', async () => {
     const init = await fakeGateway.initiateTransaction('user@test.com', 50, 'plan-50', 'pay-50');
 
-    // Default status for initiated transaction is success
     const verify1 = await fakeGateway.verifyTransaction(init.reference);
     assert.equal(verify1.status, 'success');
-    assert.equal(verify1.amount, 5000); // 50 * 100 in kobo
+    assert.equal(verify1.amount, 5000);
 
-    // Status can be modified per reference
     fakeGateway.setTransactionStatus(init.reference, { status: 'failed', amount: 5000 });
     const verify2 = await fakeGateway.verifyTransaction(init.reference);
     assert.equal(verify2.status, 'failed');
 
-    // Recording of verification calls
     assert.deepEqual(fakeGateway.verifiedReferences, [init.reference, init.reference]);
   });
 
@@ -179,7 +174,7 @@ describe('FakePaymentGateway - In-Memory Test Fake', () => {
     fakeGateway.setSignatureValid(true);
     assert.equal(fakeGateway.verifyWebhookSignature('payload', 'any_signature'), true);
 
-    fakeGateway.setSignatureValid(null); // reverts to real HMAC check
+    fakeGateway.setSignatureValid(null);
   });
 
   test('reset clears all recorded calls and internal state', async () => {
@@ -193,14 +188,12 @@ describe('FakePaymentGateway - In-Memory Test Fake', () => {
     assert.equal(fakeGateway.verifiedReferences.length, 0);
     assert.equal(fakeGateway.transactions.size, 0);
 
-    // Can initiate again starting from ref 1
     const res = await fakeGateway.initiateTransaction('u@test.com', 10, 'p', 'pay');
     assert.equal(res.reference, 'test_ref_1');
   });
 });
 
 describe('PaymentGateway - Polymorphism & Interface Interactivity', () => {
-  // Test consumer that relies only on the PaymentGateway seam
   async function performCheckoutFlow(
     gateway: PaymentGateway,
     email: string,
@@ -239,7 +232,6 @@ describe('PaymentGateway - Polymorphism & Interface Interactivity', () => {
     assert.equal(fakeResult.verify.status, 'success');
     assert.equal(fakeResult.isValid, true);
 
-    // Now test with BachsGateway with mocked fetch
     let fetchCount = 0;
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async (url: any) => {

@@ -84,7 +84,6 @@ describe('Admin Login Navigation Loop', () => {
       </MemoryRouter>
     )
 
-    // Form should be visible
     const emailInput = screen.getByLabelText(/email address/i)
     const passwordInput = screen.getByLabelText(/password/i)
     const submitButton = screen.getByRole('button', { name: /sign in/i })
@@ -93,7 +92,6 @@ describe('Admin Login Navigation Loop', () => {
     fireEvent.change(passwordInput, { target: { value: 'admin123' } })
     fireEvent.click(submitButton)
 
-    // After login, we expect AdminDashboard content, not an infinite redirect crash
     await waitFor(() => {
       expect(screen.getByText(/Majal ISP/i)).toBeInTheDocument()
     })

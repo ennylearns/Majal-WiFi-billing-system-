@@ -205,8 +205,6 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     );
   });
 
-  // ── deleteRouter ─────────────────────────────────────────────────────────────
-
   test('deleteRouter throws descriptive error when router does not exist', async () => {
     mockPrisma.router.findUnique = async () => null;
 
@@ -290,8 +288,6 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     assert.equal(deletedId, 'r-no-wg');
     assert.equal(removePeerCalled, false, 'removePeer must not be called when no public key');
   });
-
-  // ── Diagnostics & Telemetry ──────────────────────────────────────────────────
 
   describe('testConnection', () => {
     test('throws error if router does not exist', async () => {
@@ -529,5 +525,4 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     });
   });
 });
-
 

@@ -86,7 +86,6 @@ export const PlanModal: React.FC<PlanModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
       <div className="bg-surface-card rounded-card w-full max-w-lg shadow-overlay border border-border-subtle overflow-hidden">
-        {/* Modal header */}
         <div className="px-6 py-4 flex items-center justify-between border-b border-border-subtle">
           <h2 className="font-bold text-base text-text-primary">
             {plan ? 'Edit Internet Plan' : 'Create Internet Plan'}
@@ -99,7 +98,6 @@ export const PlanModal: React.FC<PlanModalProps> = ({
           </button>
         </div>
 
-        {/* Modal body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           <div>
             <label className="block text-xs font-semibold text-text-secondary uppercase tracking-wider mb-1.5">
@@ -281,7 +279,6 @@ const PlansManagement: React.FC = () => {
     }
   }
 
-  // Derive a tier label from plan index (0-based)
   const getTierLabel = (index: number) => {
     const tiers = ['Starter', 'Basic', 'Standard', 'Pro', 'Premium', 'Enterprise']
     return tiers[index] ?? 'Custom'
@@ -289,7 +286,6 @@ const PlansManagement: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-text-primary">Plans Management</h1>
@@ -304,7 +300,6 @@ const PlansManagement: React.FC = () => {
         </button>
       </div>
 
-      {/* Plans Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {loading ? (
           [...Array(6)].map((_, i) => (
@@ -333,15 +328,12 @@ const PlansManagement: React.FC = () => {
               key={plan.id}
               className="bg-surface-card rounded-card border border-border-subtle shadow-card overflow-hidden hover:border-border-strong hover:shadow-card-hover transition-all"
             >
-              {/* Card header block — 56 px tall */}
               <div className="h-14 px-5 border-b border-border-subtle flex items-center justify-between">
                 <span className="font-semibold text-sm text-text-primary truncate mr-2">{plan.name}</span>
                 <div className="flex items-center gap-1.5 flex-shrink-0">
-                  {/* Tier badge — neutral status variant */}
                   <span className="rounded-badge border bg-status-neutral-bg border-status-neutral-border text-status-neutral text-[11px] font-medium px-2 py-0.5">
                     {getTierLabel(index)}
                   </span>
-                  {/* Edit / Delete icon buttons */}
                   <button
                     onClick={() => handleEditPlan(plan)}
                     className="p-1 rounded text-text-muted hover:text-text-primary hover:bg-slate-100 transition-colors"
@@ -359,7 +351,6 @@ const PlansManagement: React.FC = () => {
                 </div>
               </div>
 
-              {/* Price section */}
               <div className="px-5 py-4">
                 <div className="flex items-baseline gap-1">
                   <span className="text-sm text-text-muted">₦</span>
@@ -370,7 +361,6 @@ const PlansManagement: React.FC = () => {
                 </div>
               </div>
 
-              {/* Feature list */}
               <div className="px-5 pb-4 space-y-2">
                 <div className="text-sm text-text-secondary flex items-center gap-2">
                   <span className="material-symbols-outlined text-[16px] text-status-success">check_circle</span>
@@ -384,7 +374,6 @@ const PlansManagement: React.FC = () => {
                   <span className="material-symbols-outlined text-[16px] text-status-success">check_circle</span>
                   <span>Duration: <span className="font-medium text-text-primary">{formatDuration(plan.duration)}</span></span>
                 </div>
-                {/* Active / Inactive status */}
                 <div className="text-sm text-text-secondary flex items-center gap-2">
                   <span className={`material-symbols-outlined text-[16px] ${plan.isActive ? 'text-status-success' : 'text-text-muted'}`}>
                     {plan.isActive ? 'wifi' : 'wifi_off'}
@@ -398,7 +387,6 @@ const PlansManagement: React.FC = () => {
                 )}
               </div>
 
-              {/* CTA button */}
               <div className="px-5 pb-5">
                 <button
                   onClick={() => handleEditPlan(plan)}
@@ -411,7 +399,6 @@ const PlansManagement: React.FC = () => {
           ))
         )}
 
-        {/* "Add Plan" ghost card */}
         {!loading && (
           <button
             onClick={handleCreatePlan}
@@ -426,7 +413,6 @@ const PlansManagement: React.FC = () => {
         )}
       </div>
 
-      {/* Modal */}
       {showModal && (
         <PlanModal
           plan={editingPlan}

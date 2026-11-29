@@ -28,25 +28,21 @@ const CustomerPortal: React.FC = () => {
   const [connectedSession, setConnectedSession] = useState<ConnectedSessionInfo | null>(null)
   const isPaymentConfirmedRef = useRef(false)
 
-  // Identity prompt state
   const [guestPhone, setGuestPhone] = useState('')
   const [guestEmail, setGuestEmail] = useState('')
   const [showIdentityPrompt, setShowIdentityPrompt] = useState(false)
   const [identityErrors, setIdentityErrors] = useState<{ phone?: string; email?: string }>({})
   const pendingPlanRef = useRef<Plan | null>(null)
 
-  // Trial state & client parameters forwarded by captive portal redirect
   const [trialStatus, setTrialStatus] = useState<TrialStatus | null>(null)
   const [trialLoading, setTrialLoading] = useState(false)
   const [trialExpiredBanner, setTrialExpiredBanner] = useState(false)
 
-  // Ref to allow the countdown banner CTA to scroll to plans
   const plansSectionRef = useRef<HTMLDivElement>(null)
 
   const clientMac = searchParams.get('mac') || searchParams.get('macAddress')
   const clientIp = searchParams.get('ip') || searchParams.get('ipAddress')
 
-  // Identity pre-population from captive portal handoff query params
   const paramPhone = searchParams.get('phone') || ''
   const paramEmail = searchParams.get('email') || ''
 
@@ -55,21 +51,17 @@ const CustomerPortal: React.FC = () => {
   const paymentCancelledParam = searchParams.get('payment_cancelled') || searchParams.get('cancelled')
   const handledRedirectRef = useRef<string | null>(null)
 
-  // Called by the countdown when it reaches 00:00
   const handleTrialExpired = useCallback(() => {
     setTrialExpiredBanner(true)
     setConnectionStatus('disconnected')
     setConnectedSession(null)
   }, [])
 
-  // Active trial endTime (null when no active trial)
   const activeTrialEndTime =
     trialStatus?.status === 'ACTIVE' ? trialStatus.session?.endTime ?? null : null
 
   const countdown = useTrialCountdown(activeTrialEndTime, handleTrialExpired)
 
-  // If the portal loads with an already-expired session (server says ACTIVE but
-  // the endTime is in the past), immediately show the expired banner.
   useEffect(() => {
     if (countdown.isExpired && trialStatus?.status === 'ACTIVE') {
       setTrialExpiredBanner(true)
@@ -117,8 +109,6 @@ const CustomerPortal: React.FC = () => {
                 endTime: res.data.session.endTime,
               })
             } else if (res.data.status === 'COOLDOWN') {
-              // If the trial ended and we're in cooldown, show expired banner
-              // only when the portal is freshly loaded (no live session)
               const endedWithinCooldown = !res.data.session
               if (endedWithinCooldown) {
                 setTrialExpiredBanner(true)
@@ -127,7 +117,6 @@ const CustomerPortal: React.FC = () => {
           }
         })
         .catch(() => {
-          // Ignore error on background trial status check
         })
     }
   }, [clientMac])
@@ -145,7 +134,6 @@ const CustomerPortal: React.FC = () => {
 
       let loadedRouters: PublicRouter[] = routersRes.success && routersRes.data ? routersRes.data : []
       if (loadedRouters.length === 0) {
-        // Fallback: extract unique routers from plans
         const map = new Map<string, PublicRouter>()
         for (const p of loadedPlans) {
           if (p.router) {
@@ -200,16 +188,13 @@ const CustomerPortal: React.FC = () => {
   }
 
   const handlePay = async (plan: Plan) => {
-    // Determine the effective identity values to use
     const effectivePhone = guestPhone || paramPhone
     const effectiveEmail = guestEmail || paramEmail
 
-    // If both phone and email are not available, show the identity prompt first
     if (!effectivePhone || !effectiveEmail) {
       pendingPlanRef.current = plan
       setSelectedPlan(plan)
       setIdentityErrors({})
-      // Pre-populate fields from URL params if available
       if (paramPhone && !guestPhone) setGuestPhone(paramPhone)
       if (paramEmail && !guestEmail) setGuestEmail(paramEmail)
       setShowIdentityPrompt(true)
@@ -258,15 +243,12 @@ const CustomerPortal: React.FC = () => {
       }
 
       if (authorizationUrl && authorizationUrl.startsWith('https://checkout.bachs.io/mock/')) {
-        // Mock mode: stay on portal and poll status directly
         setPaymentStatus('verifying')
         setLoading(true)
         pollPaymentStatus(reference, plan, phone, email)
       } else if (authorizationUrl) {
-        // Redirect to Bachs hosted checkout page
         window.location.href = authorizationUrl
       } else {
-        // Fallback: poll status directly if no authorizationUrl was returned
         setPaymentStatus('verifying')
         setLoading(true)
         pollPaymentStatus(reference, plan, phone, email)
@@ -295,8 +277,8 @@ const CustomerPortal: React.FC = () => {
             setPaymentStatus('completed')
             setLoading(false)
             toast.success('Payment confirmed!')
-            setTrialExpiredBanner(false) // dismiss expired-trial banner on successful purchase
-            setTrialStatus(null) // dismiss trial countdown banner and clear trial state immediately
+            setTrialExpiredBanner(false)
+            setTrialStatus(null)
 
             const resolvedPlan = plan || payment?.plan
             if (sessionToken) {
@@ -361,7 +343,6 @@ const CustomerPortal: React.FC = () => {
       markPaidSessionConnected(sessionPlan, sessionEndTime)
       toast.success('Connected to internet successfully!')
     } catch (error) {
-      // Session exists even if MikroTik disconnects
       markPaidSessionConnected(plan?.name || 'WiFi Plan', defaultExpiry)
     }
   }
@@ -386,7 +367,6 @@ const CustomerPortal: React.FC = () => {
       })
 
       if (res.success && res.data) {
-        // Authorize session at hotspot gateway
         await publicAPI.connect({ sessionToken: res.data.session.sessionToken }).catch(() => {})
 
         setConnectionStatus('connected')
@@ -451,10 +431,8 @@ const CustomerPortal: React.FC = () => {
 
   return (
     <div className="bg-surface-canvas text-text-primary font-sans antialiased min-h-screen flex flex-col justify-between">
-      {/* Sticky Branded Header */}
       <header className="sticky top-0 w-full z-40 bg-surface-card border-b border-border-subtle">
         <div className="h-16 max-w-5xl mx-auto px-6 flex items-center justify-between">
-          {/* Brand Logo & Title */}
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2">
               <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-white shadow-sm">
@@ -473,7 +451,6 @@ const CustomerPortal: React.FC = () => {
             </span>
           </div>
 
-          {/* Network Location Pill & Actions */}
           <div className="flex items-center gap-4">
             <div className="bg-surface-dim border border-border-subtle rounded-control px-2.5 py-1 text-xs flex items-center gap-2">
               <span className={`w-2 h-2 rounded-full ${connectionStatus === 'connected' ? 'bg-status-success animate-pulse' : 'bg-status-success animate-pulse'}`}></span>
@@ -499,7 +476,6 @@ const CustomerPortal: React.FC = () => {
         </div>
       </header>
 
-      {/* ── Trial Countdown Banner ──────────────────────────────────────────── */}
       {trialStatus?.status === 'ACTIVE' && !countdown.isExpired && (
         <div
           role="status"
@@ -512,7 +488,6 @@ const CustomerPortal: React.FC = () => {
           }`}
         >
           <div className="max-w-5xl mx-auto px-6 py-2.5 flex items-center justify-between gap-4">
-            {/* Left: icon + message */}
             <div className="flex items-center gap-2.5 min-w-0">
               <span
                 className={`material-symbols-outlined text-[20px] shrink-0 ${
@@ -532,7 +507,6 @@ const CustomerPortal: React.FC = () => {
               </span>
             </div>
 
-            {/* Center: countdown timer */}
             <span
               className={`font-mono font-bold tabular-nums text-lg shrink-0 ${
                 countdown.isWarning ? 'text-red-600 animate-pulse' : 'text-amber-700'
@@ -542,7 +516,6 @@ const CustomerPortal: React.FC = () => {
               {countdown.display}
             </span>
 
-            {/* Right: CTA */}
             <button
               type="button"
               onClick={scrollToPlans}
@@ -558,7 +531,6 @@ const CustomerPortal: React.FC = () => {
         </div>
       )}
 
-      {/* ── Expired Trial Banner ────────────────────────────────────────────── */}
       {trialExpiredBanner && trialStatus?.status !== 'ELIGIBLE' && (
         <div
           role="alert"
@@ -589,7 +561,6 @@ const CustomerPortal: React.FC = () => {
         </div>
       )}
 
-      {/* Collapsible Location Selector Drawer */}
       {isChangingLocation && (
         <div className="border-b border-border-subtle bg-surface-card py-4 shadow-inner animate-in fade-in duration-150">
           <div className="max-w-5xl mx-auto px-6">
@@ -630,9 +601,7 @@ const CustomerPortal: React.FC = () => {
         </div>
       )}
 
-      {/* Main Content Area */}
       <main className="max-w-5xl mx-auto px-6 py-8 flex-1 w-full">
-        {/* Unrecognized router parameter warning notice */}
         {unrecognizedParam && (
           <div className="mb-6 p-4 bg-status-warning-bg border border-status-warning-border rounded-card flex items-start gap-3 text-status-warning shadow-card">
             <span className="material-symbols-outlined text-[20px] text-status-warning flex-shrink-0 mt-0.5">
@@ -649,7 +618,6 @@ const CustomerPortal: React.FC = () => {
           </div>
         )}
 
-        {/* Hero Section */}
         <section className="max-w-2xl mb-8">
           <h1 className="text-3xl font-bold text-text-primary tracking-tight mb-2">
             Fast WiFi in seconds
@@ -659,7 +627,6 @@ const CustomerPortal: React.FC = () => {
           </p>
         </section>
 
-        {/* Active Paid Plan Connection Banner */}
         {connectionStatus === 'connected' && connectedSession && !isTrialSession(connectedSession) && (
           <div
             data-testid="paid-plan-active-banner"
@@ -686,7 +653,6 @@ const CustomerPortal: React.FC = () => {
           </div>
         )}
 
-        {/* Free 10-Minute Trial Card */}
         {selectedRouter && !(connectionStatus === 'connected' && connectedSession && !isTrialSession(connectedSession)) && (
           <div className="mb-8 p-5 rounded-card border border-primary/20 bg-primary/5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-card">
             <div className="flex items-start sm:items-center gap-3.5">
@@ -738,7 +704,6 @@ const CustomerPortal: React.FC = () => {
           </div>
         )}
 
-        {/* Plans Section */}
         <div ref={plansSectionRef}>
         {loadingData ? (
           <div className="text-center py-16">
@@ -815,7 +780,6 @@ const CustomerPortal: React.FC = () => {
                         )}
                       </div>
 
-                      {/* Specs List */}
                       <dl className="space-y-3 pt-4 border-t border-border-subtle text-xs mb-8">
                         <div className="flex justify-between items-center py-1">
                           <dt className="text-text-muted">Download Speed</dt>
@@ -870,7 +834,6 @@ const CustomerPortal: React.FC = () => {
         )}
         </div>
 
-        {/* Streamlined 'How It Works' Stepper */}
         <section className="border-t border-border-subtle pt-10 pb-4">
           <h3 className="text-xs font-semibold text-text-muted uppercase tracking-wider micro-label mb-6">
             How it works
@@ -927,7 +890,6 @@ const CustomerPortal: React.FC = () => {
         </section>
       </main>
 
-      {/* Identity Prompt Modal Dialog */}
       {showIdentityPrompt && (
         <div
           data-testid="identity-prompt-modal"
@@ -1031,7 +993,6 @@ const CustomerPortal: React.FC = () => {
         </div>
       )}
 
-      {/* Checkout / Payment Modal Dialog */}
       {showPayment && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-150">
           <div className="bg-surface-card rounded-card border border-border-subtle shadow-card p-6 max-w-sm w-full relative">
@@ -1048,7 +1009,6 @@ const CustomerPortal: React.FC = () => {
               <span className="material-symbols-outlined text-[18px]">close</span>
             </button>
 
-            {/* Initiating State */}
             {paymentStatus === 'initiating' && (
               <div className="space-y-4">
                 <div>
@@ -1073,7 +1033,6 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {/* Verifying / Polling State */}
             {paymentStatus === 'verifying' && (
               <div className="py-8 text-center">
                 <div className="w-8 h-8 rounded-full border-2 border-primary border-t-transparent animate-spin mx-auto mb-3"></div>
@@ -1084,7 +1043,6 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {/* Cancelled State */}
             {paymentStatus === 'cancelled' && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-status-warning-bg text-status-warning flex items-center justify-center mx-auto mb-3">
@@ -1105,7 +1063,6 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {/* Success Screen: Internet Activated */}
             {(paymentStatus === 'completed' || paymentStatus === 'connected') && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-status-success-bg text-status-success flex items-center justify-center mx-auto mb-3">
@@ -1149,7 +1106,6 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {/* Failed State */}
             {paymentStatus === 'failed' && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-status-danger-bg text-status-danger flex items-center justify-center mx-auto mb-3">
@@ -1170,7 +1126,6 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {/* Timeout State */}
             {paymentStatus === 'timeout' && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-status-warning-bg text-status-warning flex items-center justify-center mx-auto mb-3">
@@ -1196,7 +1151,6 @@ const CustomerPortal: React.FC = () => {
         </div>
       )}
 
-      {/* Single Clean Light Footer */}
       <footer className="w-full bg-surface-card border-t border-border-subtle py-4 text-xs text-text-muted mt-auto">
         <div className="max-w-5xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-2">

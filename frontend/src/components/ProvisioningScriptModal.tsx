@@ -84,7 +84,6 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
       className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-200"
     >
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-gray-100 flex flex-col max-h-[90vh]">
-        {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 bg-gradient-to-r from-gray-50 via-indigo-50/20 to-purple-50/20">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center shadow-md text-white flex-shrink-0">
@@ -111,9 +110,7 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
           </button>
         </div>
 
-        {/* Modal Body */}
         <div className="px-6 py-5 overflow-y-auto space-y-5">
-          {/* 3-Step Winbox Instructions */}
           <div className="bg-gradient-to-br from-indigo-50/70 via-purple-50/40 to-white p-4 rounded-xl border border-indigo-100/80">
             <h3 className="text-xs font-bold text-indigo-950 uppercase tracking-wider mb-3 flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-indigo-600" />
@@ -158,7 +155,6 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
             </div>
           </div>
 
-          {/* Script Content / Loading / Error */}
           {loading ? (
             <div className="py-16 flex flex-col items-center justify-center gap-3 text-gray-500 bg-gray-50/50 rounded-xl border border-gray-100">
               <Loader2 className="w-8 h-8 animate-spin text-indigo-500" />
@@ -199,7 +195,6 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
                 </button>
               </div>
 
-              {/* Monospace Code Box */}
               <div className="relative group bg-gray-950 rounded-xl border border-gray-800 overflow-hidden shadow-inner">
                 <pre className="p-4 text-xs font-mono text-emerald-400 overflow-x-auto overflow-y-auto max-h-72 leading-relaxed selection:bg-indigo-500 selection:text-white">
                   <code>{script}</code>
@@ -212,7 +207,6 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
           )}
         </div>
 
-        {/* Modal Footer */}
         <div className="px-6 py-4 border-t border-gray-100 bg-gray-50/60 flex items-center justify-between">
           <div className="text-xs text-gray-500">
             Click copy, then paste directly into Winbox Terminal.

@@ -29,14 +29,8 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
 
   const router = express.Router();
 
-// Forward all /payment/* subpaths to the consolidated payments route module.
-// This preserves the existing public URL contracts:
-//   POST   /api/public/payment              → initiate payment
-//   GET    /api/public/payment/status/:ref  → check payment status
-//   POST   /api/public/payment/webhook      → Bachs webhook
 router.use('/payment', paymentsRouter);
 
-// Get all active routers (public location info only)
 router.get('/routers', async (req: Request, res: Response) => {
   try {
     const routers = await prisma.router.findMany({
@@ -55,7 +49,6 @@ router.get('/routers', async (req: Request, res: Response) => {
   }
 });
 
-// Get all active plans (optionally filtered by routerId or router name/location)
 router.get('/plans', async (req: Request, res: Response) => {
   try {
     const { routerId, router: routerQuery } = req.query;
@@ -104,7 +97,6 @@ router.get('/plans', async (req: Request, res: Response) => {
   }
 });
 
-// Login user
 router.post('/login', [
   body('phone').isMobilePhone('any').withMessage('Valid phone number required')
 ], async (req: Request, res: Response) => {
@@ -153,7 +145,6 @@ router.post('/login', [
   }
 });
 
-// Connect to internet
 router.post('/connect', [
   body('sessionToken').notEmpty().withMessage('Session token required')
 ], async (req: Request, res: Response) => {
@@ -183,7 +174,6 @@ router.post('/connect', [
   }
 });
 
-// Check trial eligibility and cooldown status
 router.get('/trial/status', async (req: Request, res: Response) => {
   try {
     const rawMac = (req.query.macAddress || req.query.mac) as string | undefined;
@@ -203,7 +193,6 @@ router.get('/trial/status', async (req: Request, res: Response) => {
   }
 });
 
-// Start free 10-minute trial
 router.post('/trial/start', [
   body('routerId').notEmpty().withMessage('routerId is required'),
   body('macAddress').notEmpty().withMessage('macAddress is required'),

@@ -91,7 +91,6 @@ export interface TrialStatusResult {
   };
 }
 
-/** Build a MikrotikService from a Router DB record. */
 function mikrotikServiceForRouter(router: MikrotikRouterRecord): MikrotikService {
   return new MikrotikService({
     host: router.host,
@@ -144,7 +143,6 @@ export class SessionService {
             resolvedEmail = resolvedEmail || user.email || null;
           }
         } catch {
-          // ignore lookup error
         }
       }
 
@@ -165,7 +163,6 @@ export class SessionService {
         },
       });
 
-      // Create MikroTik user profile and hotspot user on the plan's router
       const mikrotik = this.mikrotikFactory(plan.router);
       const profileName = `plan_${plan.id}`;
       const speedLimit = this.parseSpeedLimit(plan.speedLimit);
@@ -212,7 +209,6 @@ export class SessionService {
       };
     }
 
-    // If currently active unpaid free trial
     if (recentTrial.isTrial && recentTrial.status === 'ACTIVE' && recentTrial.endTime && recentTrial.endTime > now) {
       const remainingSeconds = Math.max(0, Math.floor((recentTrial.endTime.getTime() - now.getTime()) / 1000));
       const cooldownEndsAt = new Date(recentTrial.startTime.getTime() + 24 * 60 * 60 * 1000);
@@ -232,7 +228,6 @@ export class SessionService {
       };
     }
 
-    // Trial used within past 24 hours but no longer active
     const cooldownEndsAt = new Date(recentTrial.startTime.getTime() + 24 * 60 * 60 * 1000);
     if (cooldownEndsAt > now) {
       const { remainingHours, remainingMinutes, remainingSeconds } = calculateCooldownRemaining(
@@ -261,7 +256,6 @@ export class SessionService {
     const { routerId, macAddress, ipAddress, phone, email } = params;
     const normalizedMac = normalizeMac(macAddress);
 
-    // Validate router
     const router = await this.prisma.router.findUnique({
       where: { id: routerId },
     });
@@ -270,7 +264,6 @@ export class SessionService {
       throw new Error('Router not found or inactive');
     }
 
-    // Check trial status/cooldown
     const trialStatus = await this.getTrialStatus(normalizedMac);
 
     if (trialStatus.status === 'ACTIVE' || trialStatus.status === 'COOLDOWN') {
@@ -287,7 +280,6 @@ export class SessionService {
     const endTime = new Date(startTime.getTime() + durationMinutes * 60 * 1000);
     const sessionToken = `trial_${crypto.randomBytes(4).toString('hex')}`;
 
-    // Provision MikroTik profile & hotspot user
     const mikrotik = this.mikrotikFactory(router);
     const profileName = 'trial_10m';
 
@@ -299,7 +291,6 @@ export class SessionService {
 
     await mikrotik.createHotspotUser(sessionToken, sessionToken, profileName);
 
-    // Create session record in database
     const session = await this.prisma.session.create({
       data: {
         routerId: router.id,
@@ -363,7 +354,6 @@ export class SessionService {
     const upgradedAt = new Date();
     const endTime = new Date(upgradedAt.getTime() + plan.duration * 3600 * 1000);
 
-    // Update MikroTik router user profile to match purchased plan without disconnecting
     const mikrotik = this.mikrotikFactory(routerRecord);
     const profileName = `plan_${plan.id}`;
     const speedLimit = this.parseSpeedLimit(plan.speedLimit);
@@ -391,11 +381,9 @@ export class SessionService {
           resolvedEmail = resolvedEmail || u.email || null;
         }
       } catch {
-        // ignore
       }
     }
 
-    // Update session record in DB
     const updatedSession = await this.prisma.session.update({
       where: { id: sessionId },
       data: {
@@ -435,8 +423,6 @@ export class SessionService {
         throw new Error('Session not found');
       }
 
-      // Resolve the router to use: prefer routerId stored on session,
-      // fall back to the plan's current router (handles legacy rows).
       let router: MikrotikRouterRecord | null = null;
 
       if (session.routerId) {
@@ -447,7 +433,6 @@ export class SessionService {
         router = session.plan.router;
       }
 
-      // Update session status in DB
       await this.prisma.session.update({
         where: { id: sessionId },
         data: {
@@ -488,7 +473,6 @@ export class SessionService {
         return null;
       }
 
-      // Check if session has expired
       if (session.endTime && new Date() > session.endTime) {
         await this.terminateSession(session.id);
         return null;
@@ -540,14 +524,12 @@ export class SessionService {
   }
 
   private parseSpeedLimit(speedLimit: string): string {
-    // Convert "10Mbps" to "10M/10M" format for MikroTik
     const speed = speedLimit.replace(/[^\d]/g, '');
     const unit = speedLimit.includes('Gbps') ? 'G' : 'M';
     return `${speed}${unit}/${speed}${unit}`;
   }
 }
 
-// Cleanup expired sessions - each session uses its own per-router MikrotikService
 export const sessionCleanup = async (
   sessionServiceInstance?: SessionService,
   prismaClient: PrismaClient = defaultPrisma

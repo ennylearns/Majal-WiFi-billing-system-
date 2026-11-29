@@ -173,19 +173,16 @@ describe('BachsGateway - initiateTransaction', () => {
 
     const gateway = new BachsGateway();
 
-    // Localhost should be omitted
     process.env.FRONTEND_URL = 'http://localhost:3000';
     await gateway.initiateTransaction('u@domain.com', 100, 'plan-1', 'pay-1');
     assert.equal(capturedBody.success_url, undefined);
     assert.equal(capturedBody.cancel_url, undefined);
 
-    // Public FRONTEND_URL should be included
     process.env.FRONTEND_URL = 'https://portal.example.com/';
     await gateway.initiateTransaction('u@domain.com', 100, 'plan-1', 'pay-2');
     assert.equal(capturedBody.success_url, 'https://portal.example.com');
     assert.equal(capturedBody.cancel_url, 'https://portal.example.com?payment_cancelled=true');
 
-    // Explicit BACHS_SUCCESS_URL / BACHS_CANCEL_URL override FRONTEND_URL
     process.env.BACHS_SUCCESS_URL = 'https://custom.example.com/done';
     process.env.BACHS_CANCEL_URL = 'https://custom.example.com/cancelled';
     await gateway.initiateTransaction('u@domain.com', 100, 'plan-1', 'pay-3');

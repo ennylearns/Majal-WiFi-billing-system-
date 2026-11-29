@@ -75,29 +75,18 @@ export class RouterService {
     this.provisioningScriptGenerator = provisioningScriptGenerator;
   }
 
-
-  /**
-   * Retrieve all routers ordered by creation date descending.
-   */
   async listRouters(): Promise<Router[]> {
     return await this.prisma.router.findMany({
       orderBy: { createdAt: 'desc' },
     });
   }
 
-  /**
-   * Retrieve a single router by its unique identifier.
-   */
   async getRouterById(id: string): Promise<Router | null> {
     return await this.prisma.router.findUnique({
       where: { id },
     });
   }
 
-  /**
-   * Create a router with auto-generated credentials, WireGuard keypair,
-   * allocated tunnel IP, and WireGuard peer registration.
-   */
   async createRouter(data: CreateRouterInput): Promise<Router> {
     const username: string =
       data.username || `router_${crypto.randomBytes(4).toString('hex')}`;
@@ -141,9 +130,6 @@ export class RouterService {
     return routerRecord;
   }
 
-  /**
-   * Update router fields by router ID. Throws if router not found.
-   */
   async updateRouter(id: string, data: UpdateRouterInput): Promise<Router> {
     const existingRouter = await this.prisma.router.findUnique({ where: { id } });
     if (!existingRouter) {
@@ -165,14 +151,6 @@ export class RouterService {
     });
   }
 
-  /**
-   * Delete a router safely.
-   * - If the router does not exist, throws a descriptive not-found error.
-   * - If there are active sessions referencing this router, the router is
-   *   deactivated (isActive → false) and the DB record is preserved.
-   * - If no active sessions exist, the WireGuard peer is unregistered (when
-   *   a public key is set) and the DB record is hard-deleted.
-   */
   async deleteRouter(id: string): Promise<DeleteRouterResult> {
     const existingRouter = await this.prisma.router.findUnique({ where: { id } });
     if (!existingRouter) {
@@ -199,13 +177,6 @@ export class RouterService {
     return { outcome: 'deleted' };
   }
 
-  /**
-   * Test router connection with granular diagnostics:
-   * 1. Checks WireGuard tunnel handshake status if WireGuard public key configured.
-   *    If inactive, returns tunnel_offline immediately without stalling on downstream timeouts.
-   * 2. Attempts RouterOS API connect and disconnect cleanly.
-   * 3. Categorizes connection failures into auth_failed or unreachable.
-   */
   async testConnection(id: string): Promise<TestConnectionResult> {
     const routerRecord = await this.prisma.router.findUnique({ where: { id } });
     if (!routerRecord) {
@@ -256,9 +227,6 @@ export class RouterService {
     }
   }
 
-  /**
-   * Query currently active hotspot users on a router.
-   */
   async getActiveUsers(id: string): Promise<UserSession[]> {
     const routerRecord = await this.prisma.router.findUnique({ where: { id } });
     if (!routerRecord) {
@@ -275,9 +243,6 @@ export class RouterService {
     return await mikrotik.getActiveUsers();
   }
 
-  /**
-   * Get router active user count and user list details.
-   */
   async getRouterStatus(id: string): Promise<RouterStatusResult> {
     const users = await this.getActiveUsers(id);
     return {
@@ -286,10 +251,6 @@ export class RouterService {
     };
   }
 
-  /**
-   * Generate RouterOS provisioning script for a registered router.
-   * Throws descriptive error if router not found.
-   */
   async generateProvisioningScript(
     id: string,
     options?: ProvisioningScriptOptions
@@ -310,5 +271,4 @@ export const defaultRouterService = new RouterService(
   generateProvisioningScript
 );
 export default defaultRouterService;
-
 
