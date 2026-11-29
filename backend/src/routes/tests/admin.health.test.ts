@@ -4,11 +4,13 @@ import http from 'http';
 import { AddressInfo } from 'net';
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { prisma } from '../../database/db';
-import adminRoutes from '../admin';
-import healthService from '../../services/healthService';
+import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
+import { createAdminRouter } from '../admin';
+import { HealthService } from '../../services/healthService';
 
 describe('Admin Health Endpoint (GET /api/admin/health)', () => {
+  let prisma: MockPrismaClient;
+  let healthService: HealthService;
   let server: http.Server;
   let adminBaseUrl: string;
   let adminToken: string;
@@ -23,10 +25,13 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
     process.env.JWT_SECRET = JWT_SECRET;
     process.env.BACHS_API_KEY = 'sk_sandbox_mock_bachs_key';
 
+    prisma = createMockPrisma();
+    healthService = new HealthService(prisma);
+
     const app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
-    app.use('/api/admin', adminRoutes);
+    app.use('/api/admin', createAdminRouter({ prisma, healthService }));
 
     server = http.createServer(app);
     await new Promise<void>((resolve) => {

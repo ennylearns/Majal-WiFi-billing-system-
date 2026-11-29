@@ -4,10 +4,13 @@ import http from 'http';
 import { AddressInfo } from 'net';
 import express from 'express';
 import { RouterOSAPI } from 'node-routeros';
-import { prisma } from '../../database/db';
-import publicRoutes from '../public';
+import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
+import { createPublicRouter } from '../public';
+import { SessionService } from '../../services/sessionService';
+import { PaymentService } from '../../services/paymentService';
 
 describe('Public Payment Routes - POST /api/public/payment', () => {
+  let prisma: MockPrismaClient;
   let server: http.Server;
   let baseUrl: string;
   let testPlanId: string;
@@ -37,6 +40,10 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
       return [];
     };
 
+    prisma = createMockPrisma();
+    const sessionService = new SessionService(prisma);
+    const paymentService = new PaymentService(prisma, undefined, sessionService);
+
     const app = express();
     app.use(express.json({
       verify: (req: any, _res, buf) => {
@@ -44,7 +51,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
       }
     }));
     app.use(express.urlencoded({ extended: true }));
-    app.use('/api/public', publicRoutes);
+    app.use('/api/public', createPublicRouter({ prisma, sessionService, paymentService }));
 
     server = http.createServer(app);
     await new Promise<void>((resolve) => {
@@ -53,12 +60,28 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     const port = (server.address() as AddressInfo).port;
     baseUrl = `http://127.0.0.1:${port}/api/public`;
 
-    const plan = await prisma.plan.findFirst({
-      where: { isActive: true, routerId: { not: null } },
+    const router = await prisma.router.create({
+      data: {
+        name: 'Public Test Router',
+        location: 'Test Zone',
+        host: '10.250.0.10',
+        port: 8728,
+        username: 'admin',
+        password: 'password',
+        isActive: true,
+      },
     });
-    if (!plan) {
-      throw new Error('No active plan with a router found');
-    }
+    const plan = await prisma.plan.create({
+      data: {
+        name: 'Public Test Plan',
+        price: 20,
+        duration: 1,
+        dataLimit: '1GB',
+        speedLimit: '10Mbps',
+        routerId: router.id,
+        isActive: true,
+      },
+    });
     testPlanId = plan.id;
   });
 

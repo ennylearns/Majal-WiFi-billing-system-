@@ -1,10 +1,31 @@
-import express, { Request, Response } from 'express';
+import express, { Request, Response, RequestHandler } from 'express';
+import { PrismaClient } from '@prisma/client';
 import { body, validationResult } from 'express-validator';
-import { authenticateToken, AuthRequest } from '../middleware/auth';
+import { createAuthenticateToken, AuthRequest } from '../middleware/auth';
+import { prisma as defaultPrisma } from '../database/db';
 import defaultPaymentService, { PaymentService } from '../services/paymentService';
 import { isValidMac } from '../services/sessionService';
 
-export function createPaymentsRouter(paymentService: PaymentService = defaultPaymentService) {
+export interface PaymentsRouterDeps {
+  paymentService?: PaymentService;
+  prisma?: PrismaClient;
+  authenticateToken?: RequestHandler;
+}
+
+export function createPaymentsRouter(depsOrService?: PaymentService | PaymentsRouterDeps) {
+  let paymentService = defaultPaymentService;
+  let prismaClient: PrismaClient = defaultPrisma;
+  let customAuth: RequestHandler | undefined;
+
+  if (depsOrService instanceof PaymentService) {
+    paymentService = depsOrService;
+  } else if (depsOrService && typeof depsOrService === 'object') {
+    paymentService = depsOrService.paymentService ?? defaultPaymentService;
+    prismaClient = depsOrService.prisma ?? defaultPrisma;
+    customAuth = depsOrService.authenticateToken;
+  }
+
+  const authenticate = customAuth ?? createAuthenticateToken(prismaClient);
   const router = express.Router();
 
 // ---------------------------------------------------------------------------
@@ -124,7 +145,7 @@ router.post('/webhook', async (req: Request, res: Response) => {
 
 // Get payment history for the authenticated user
 // Also available as GET /history (alias) for explicit history access
-router.get('/', authenticateToken, async (req: AuthRequest, res: Response) => {
+router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     const payments = await paymentService.getUserPayments(req.user!.id);
     res.json({ success: true, data: payments });
@@ -134,7 +155,7 @@ router.get('/', authenticateToken, async (req: AuthRequest, res: Response) => {
 });
 
 // Get a single payment by ID, scoped to the authenticated user
-router.get('/:id', authenticateToken, async (req: AuthRequest, res: Response) => {
+router.get('/:id', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
 

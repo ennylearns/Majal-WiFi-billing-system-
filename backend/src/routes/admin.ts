@@ -1,18 +1,35 @@
-import express, { Response } from 'express';
-import { prisma } from '../database/db';
-import { authenticateToken, requireRole, AuthRequest } from '../middleware/auth';
+import express, { Response, RequestHandler } from 'express';
+import { PrismaClient } from '@prisma/client';
+import { prisma as defaultPrisma } from '../database/db';
+import { createAuthenticateToken, requireRole, AuthRequest } from '../middleware/auth';
 import { body, validationResult } from 'express-validator';
-import sessionService from '../services/sessionService';
-import routerService from '../services/routerService';
-import paymentService from '../services/paymentService';
-import healthService from '../services/healthService';
+import defaultSessionService, { SessionService } from '../services/sessionService';
+import defaultRouterService, { RouterService } from '../services/routerService';
+import defaultPaymentService, { PaymentService } from '../services/paymentService';
+import defaultHealthService, { HealthService } from '../services/healthService';
 
+export interface AdminRouterDeps {
+  prisma?: PrismaClient;
+  sessionService?: SessionService;
+  routerService?: RouterService;
+  paymentService?: PaymentService;
+  healthService?: HealthService;
+  authenticateToken?: RequestHandler;
+}
 
-const router = express.Router();
+export function createAdminRouter(deps: AdminRouterDeps = {}) {
+  const prisma = deps.prisma ?? defaultPrisma;
+  const sessionService = deps.sessionService ?? defaultSessionService;
+  const routerService = deps.routerService ?? defaultRouterService;
+  const paymentService = deps.paymentService ?? defaultPaymentService;
+  const healthService = deps.healthService ?? defaultHealthService;
+  const authenticate = deps.authenticateToken ?? createAuthenticateToken(prisma);
 
-// Apply authentication to all admin routes
-router.use(authenticateToken);
-router.use(requireRole(['ADMIN', 'SUPER_ADMIN']));
+  const router = express.Router();
+
+  // Apply authentication to all admin routes
+  router.use(authenticate);
+  router.use(requireRole(['ADMIN', 'SUPER_ADMIN']));
 
 // Infrastructure health check
 router.get('/health', async (req: AuthRequest, res: Response) => {
@@ -725,4 +742,7 @@ router.post('/routers/:id/test-connection', async (req: AuthRequest, res: Respon
   }
 });
 
-export default router;
+  return router;
+}
+
+export default createAdminRouter();

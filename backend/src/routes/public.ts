@@ -1,13 +1,37 @@
 import express, { Request, Response } from 'express';
-import { prisma } from '../database/db';
+import { PrismaClient } from '@prisma/client';
+import { prisma as defaultPrisma } from '../database/db';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { body, validationResult } from 'express-validator';
-import sessionService, { isValidMac, normalizeMac, TrialCooldownError } from '../services/sessionService';
-import smsService from '../services/smsService';
-import paymentsRouter from './payments';
+import defaultSessionService, { SessionService, isValidMac, normalizeMac, TrialCooldownError } from '../services/sessionService';
+import defaultSmsService from '../services/smsService';
+import defaultPaymentsRouter, { createPaymentsRouter } from './payments';
+import { PaymentService } from '../services/paymentService';
 
-const router = express.Router();
+export interface PublicRouterDeps {
+  prisma?: PrismaClient;
+  sessionService?: SessionService;
+  smsService?: typeof defaultSmsService;
+  paymentService?: PaymentService;
+  paymentsRouter?: express.Router;
+}
+
+export function createPublicRouter(deps: PublicRouterDeps = {}) {
+  const prisma = deps.prisma ?? defaultPrisma;
+  const sessionService = deps.sessionService ?? defaultSessionService;
+  const smsService = deps.smsService ?? defaultSmsService;
+  const paymentsRouter =
+    deps.paymentsRouter ??
+    (deps.paymentService || deps.prisma || deps.sessionService || deps.smsService
+      ? createPaymentsRouter({
+          paymentService:
+            deps.paymentService ?? new PaymentService(prisma, undefined, sessionService, smsService),
+          prisma,
+        })
+      : defaultPaymentsRouter);
+
+  const router = express.Router();
 
 // Forward all /payment/* subpaths to the consolidated payments route module.
 // This preserves the existing public URL contracts:
@@ -319,4 +343,7 @@ router.post('/trial/start', [
   }
 });
 
-export default router;
+  return router;
+}
+
+export default createPublicRouter();

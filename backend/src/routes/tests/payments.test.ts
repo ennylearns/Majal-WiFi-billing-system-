@@ -5,13 +5,14 @@ import crypto from 'crypto';
 import { AddressInfo } from 'net';
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { prisma } from '../../database/db';
-import paymentsRoutes, { createPaymentsRouter } from '../payments';
-import adminRoutes from '../admin';
+import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
+import { createPaymentsRouter } from '../payments';
+import { createAdminRouter } from '../admin';
 import { PaymentService } from '../../services/paymentService';
 import { BachsGateway } from '../../services/paymentGateway';
 
 describe('Payment History & Admin Payment Queries - Integration Tests', () => {
+  let prisma: MockPrismaClient;
   let server: http.Server;
   let paymentsBaseUrl: string;
   let adminBaseUrl: string;
@@ -41,11 +42,14 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
     process.env.NODE_ENV = 'development';
     process.env.JWT_SECRET = JWT_SECRET;
 
+    prisma = createMockPrisma();
+    const paymentService = new PaymentService(prisma);
+
     const app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
-    app.use('/api/payments', paymentsRoutes);
-    app.use('/api/admin', adminRoutes);
+    app.use('/api/payments', createPaymentsRouter({ prisma, paymentService }));
+    app.use('/api/admin', createAdminRouter({ prisma, paymentService }));
 
     server = http.createServer(app);
     await new Promise<void>((resolve) => {
@@ -391,6 +395,7 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
 });
 
 describe('POST /api/payments/webhook & reserved segments - Integration Tests', () => {
+  let prisma: MockPrismaClient;
   let server: http.Server;
   let webhookBaseUrl: string;
   let customer: any;
@@ -415,6 +420,8 @@ describe('POST /api/payments/webhook & reserved segments - Integration Tests', (
   before(async () => {
     process.env.NODE_ENV = 'test';
     process.env.JWT_SECRET = JWT_SECRET;
+
+    prisma = createMockPrisma();
 
     const gateway = new BachsGateway({
       apiKey: 'sk_sandbox_http_test',
@@ -454,7 +461,7 @@ describe('POST /api/payments/webhook & reserved segments - Integration Tests', (
         },
       })
     );
-    app.use('/api/payments', createPaymentsRouter(paymentService));
+    app.use('/api/payments', createPaymentsRouter({ prisma, paymentService }));
 
     server = http.createServer(app);
     await new Promise<void>((resolve) => server.listen(0, () => resolve()));

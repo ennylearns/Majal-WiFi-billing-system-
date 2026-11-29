@@ -5,11 +5,13 @@ import { AddressInfo } from 'net';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import { RouterOSAPI } from 'node-routeros';
-import { prisma } from '../../database/db';
-import adminRoutes from '../admin';
+import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
+import { createAdminRouter } from '../admin';
+import { RouterService } from '../../services/routerService';
 import wireguardService from '../../services/wireguardService';
 
 describe('Admin Router Endpoints - Integration Tests', () => {
+  let prisma: MockPrismaClient;
   let server: http.Server;
   let baseUrl: string;
   let adminToken: string;
@@ -23,10 +25,13 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     process.env.NODE_ENV = 'development';
     process.env.JWT_SECRET = JWT_SECRET;
 
+    prisma = createMockPrisma();
+    const routerService = new RouterService(prisma);
+
     const app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
-    app.use('/api/admin', adminRoutes);
+    app.use('/api/admin', createAdminRouter({ prisma, routerService }));
 
     server = http.createServer(app);
     await new Promise<void>((resolve) => {
@@ -333,8 +338,18 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     });
 
     // Create a plan and an active session referencing this routerId
-    const plan = await prisma.plan.findFirst({ where: { isActive: true } });
-    if (!plan) throw new Error('Plan not found for test');
+    const plan =
+      (await prisma.plan.findFirst({ where: { isActive: true } })) ??
+      (await prisma.plan.create({
+        data: {
+          name: 'Test Plan',
+          price: 20,
+          duration: 1,
+          dataLimit: '1GB',
+          speedLimit: '10Mbps',
+          routerId: router.id,
+        },
+      }));
 
     const session = await prisma.session.create({
       data: {

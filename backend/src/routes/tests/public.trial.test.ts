@@ -4,11 +4,14 @@ import http from 'http';
 import { AddressInfo } from 'net';
 import express from 'express';
 import { RouterOSAPI } from 'node-routeros';
-import { prisma } from '../../database/db';
-import publicRoutes from '../public';
-import paymentService from '../../services/paymentService';
+import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
+import { createPublicRouter } from '../public';
+import { SessionService } from '../../services/sessionService';
+import { PaymentService } from '../../services/paymentService';
 
 describe('Public Trial Routes - /api/public/trial', () => {
+  let prisma: MockPrismaClient;
+  let paymentService: PaymentService;
   let server: http.Server;
   let baseUrl: string;
   let testRouterId: string;
@@ -40,10 +43,14 @@ describe('Public Trial Routes - /api/public/trial', () => {
       return [];
     };
 
+    prisma = createMockPrisma();
+    const sessionService = new SessionService(prisma);
+    paymentService = new PaymentService(prisma, undefined, sessionService);
+
     const app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
-    app.use('/api/public', publicRoutes);
+    app.use('/api/public', createPublicRouter({ prisma, sessionService, paymentService }));
 
     server = http.createServer(app);
     await new Promise<void>((resolve) => {

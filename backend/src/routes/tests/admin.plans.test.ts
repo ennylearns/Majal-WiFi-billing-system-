@@ -4,11 +4,12 @@ import http from 'http';
 import { AddressInfo } from 'net';
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { prisma } from '../../database/db';
-import adminRoutes from '../admin';
-import publicRoutes from '../public';
+import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
+import { createAdminRouter } from '../admin';
+import { createPublicRouter } from '../public';
 
 describe('Plan API with routerId - Integration Tests', () => {
+  let prisma: MockPrismaClient;
   let server: http.Server;
   let adminBaseUrl: string;
   let publicBaseUrl: string;
@@ -23,11 +24,13 @@ describe('Plan API with routerId - Integration Tests', () => {
     process.env.NODE_ENV = 'development';
     process.env.JWT_SECRET = JWT_SECRET;
 
+    prisma = createMockPrisma();
+
     const app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
-    app.use('/api/admin', adminRoutes);
-    app.use('/api/public', publicRoutes);
+    app.use('/api/admin', createAdminRouter({ prisma }));
+    app.use('/api/public', createPublicRouter({ prisma }));
 
     server = http.createServer(app);
     await new Promise<void>((resolve) => {

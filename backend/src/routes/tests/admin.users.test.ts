@@ -4,10 +4,12 @@ import http from 'http';
 import { AddressInfo } from 'net';
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { prisma } from '../../database/db';
-import adminRoutes from '../admin';
+import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
+import { createAdminRouter } from '../admin';
+import { SessionService } from '../../services/sessionService';
 
 describe('Admin User Action Endpoints - Integration Tests', () => {
+  let prisma: MockPrismaClient;
   let server: http.Server;
   let baseUrl: string;
   let adminToken: string;
@@ -22,10 +24,13 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     process.env.NODE_ENV = 'development';
     process.env.JWT_SECRET = JWT_SECRET;
 
+    prisma = createMockPrisma();
+    const sessionService = new SessionService(prisma);
+
     const app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
-    app.use('/api/admin', adminRoutes);
+    app.use('/api/admin', createAdminRouter({ prisma, sessionService }));
 
     server = http.createServer(app);
     await new Promise<void>((resolve) => {
