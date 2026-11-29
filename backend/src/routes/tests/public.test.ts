@@ -53,9 +53,11 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     const port = (server.address() as AddressInfo).port;
     baseUrl = `http://127.0.0.1:${port}/api/public`;
 
-    const plan = await prisma.plan.findFirst({ where: { isActive: true } });
+    const plan = await prisma.plan.findFirst({
+      where: { isActive: true, routerId: { not: null } },
+    });
     if (!plan) {
-      throw new Error('No active plan found');
+      throw new Error('No active plan with a router found');
     }
     testPlanId = plan.id;
   });

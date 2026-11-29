@@ -181,7 +181,10 @@ describe('Public Trial Routes - /api/public/trial', () => {
   });
 
   test('GET /api/public/trial/status reports ELIGIBLE, ACTIVE, or COOLDOWN status accurately', async () => {
-    const freshMac = `00:55:66:77:88:${Math.floor(10 + Math.random() * 89)}`;
+    const freshMac = Array.from({ length: 6 }, () =>
+      Math.floor(Math.random() * 256).toString(16).padStart(2, '0')
+    ).join(':');
+    await prisma.session.deleteMany({ where: { macAddress: freshMac } });
 
     // 1. Fresh MAC => ELIGIBLE
     const res1 = await fetch(`${baseUrl}/status?macAddress=${freshMac}`);
