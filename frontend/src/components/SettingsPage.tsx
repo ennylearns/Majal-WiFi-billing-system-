@@ -183,13 +183,11 @@ const SettingsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div>
         <h1 className="text-2xl font-bold text-gray-900">System Settings</h1>
         <p className="text-gray-600">Environment configuration and deployment settings</p>
       </div>
 
-      {/* Tabs */}
       <div className="bg-white rounded-xl shadow-sm">
         <div className="border-b border-gray-200">
           <nav className="flex space-x-8 px-6">

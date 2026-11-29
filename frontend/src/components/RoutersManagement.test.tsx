@@ -69,7 +69,6 @@ describe('RoutersManagement Component', () => {
       expect(screen.getByText('Mombasa Branch')).toBeInTheDocument()
     })
 
-    // Setup script buttons exist for each router row
     const setupScriptButtons = screen.getAllByRole('button', { name: /setup script/i })
     expect(setupScriptButtons).toHaveLength(2)
   })
@@ -114,17 +113,14 @@ describe('RoutersManagement Component', () => {
     const addRouterButtons = screen.getAllByRole('button', { name: /add router/i })
     fireEvent.click(addRouterButtons[0])
 
-    // Modal is opened
     expect(screen.getByRole('heading', { name: /add router/i })).toBeInTheDocument()
 
-    // Name and Location inputs are present and required
     const nameInput = screen.getByLabelText(/router name/i)
     const locationInput = screen.getByLabelText(/location/i)
 
     expect(nameInput).toBeRequired()
     expect(locationInput).toBeRequired()
 
-    // Host, Username, Password inputs should NOT be required in simplified Add Router mode
     expect(screen.queryByLabelText(/host \/ ip/i)).not.toBeInTheDocument()
   })
 
@@ -183,7 +179,6 @@ describe('RoutersManagement Component', () => {
       })
     })
 
-    // Provisioning script modal should auto-open for the newly created router
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument()
       expect(screen.getByText(/Kisumu Hub/i)).toBeInTheDocument()
@@ -204,7 +199,6 @@ describe('RoutersManagement Component', () => {
 
     const testButtons = screen.getAllByRole('button', { name: /test/i })
 
-    // 1. Online badge
     vi.mocked(adminAPI.testRouterConnection).mockResolvedValueOnce({
       success: true,
       status: 'online',
@@ -216,7 +210,6 @@ describe('RoutersManagement Component', () => {
       expect(screen.getByText(/^online$/i)).toBeInTheDocument()
     })
 
-    // 2. Tunnel offline badge
     vi.mocked(adminAPI.testRouterConnection).mockResolvedValueOnce({
       success: false,
       status: 'tunnel_offline',
@@ -243,7 +236,6 @@ describe('RoutersManagement Component', () => {
 
     const testButtons = screen.getAllByRole('button', { name: /test/i })
 
-    // Auth error
     vi.mocked(adminAPI.testRouterConnection).mockResolvedValueOnce({
       success: false,
       status: 'auth_failed',
@@ -255,7 +247,6 @@ describe('RoutersManagement Component', () => {
       expect(screen.getByText(/auth error/i)).toBeInTheDocument()
     })
 
-    // Unreachable
     vi.mocked(adminAPI.testRouterConnection).mockResolvedValueOnce({
       success: false,
       status: 'unreachable',

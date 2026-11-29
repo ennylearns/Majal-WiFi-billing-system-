@@ -4,36 +4,23 @@ import { BachsGateway, PaymentGateway } from './paymentGateway';
 import sessionServiceInstance, { SessionService, isValidMac, normalizeMac } from './sessionService';
 import { prisma as defaultPrisma } from '../database/db';
 
-// Minimal shape returned by Prisma user queries used inside this service.
 interface ResolvedUser {
   id: string;
   email: string | null;
   phone: string | null;
 }
 
-// ---------------------------------------------------------------------------
-// Public types
-// ---------------------------------------------------------------------------
-
 export interface InitiatePaymentParams {
-  /** Plan to purchase. */
   planId: string;
-  /** Amount in the plan's base currency unit (e.g. NGN). */
   amount: number;
-  /** Customer phone number. At least one of phone/email must be provided. */
   phone?: string;
-  /** Customer email. At least one of phone/email must be provided. */
   email?: string;
-  /** Client MAC address for in-session trial upgrade. */
   macAddress?: string;
 }
 
 export interface InitiatePaymentResult {
-  /** Gateway checkout reference (stored as checkoutRequestId on the payment). */
   reference: string;
-  /** Gateway access code for the checkout session. */
   access_code: string;
-  /** Hosted checkout URL, if the gateway provides one. */
   authorization_url?: string;
 }
 
@@ -80,10 +67,6 @@ export interface SessionServiceLike {
   upgradeTrialSession?(sessionId: string, planId: string, userId?: string, phone?: string, email?: string): Promise<any>;
 }
 
-// ---------------------------------------------------------------------------
-// PaymentService
-// ---------------------------------------------------------------------------
-
 export class PaymentService {
   private prisma: PrismaClient;
   private gatewayInstance?: PaymentGateway;
@@ -107,33 +90,20 @@ export class PaymentService {
     return this.gatewayInstance;
   }
 
-  /**
-   * Initiate a payment for a plan.
-   *
-   * Resolves or provisions a guest customer from the supplied contact details,
-   * creates a PENDING payment record, calls the gateway, and stamps the returned
-   * reference onto the payment record before returning the authorization details.
-   */
   async initiatePayment(params: InitiatePaymentParams): Promise<InitiatePaymentResult> {
     const { planId, amount, phone, email, macAddress } = params;
 
-    // 0. Guard: at least one contact field is required.
     if (!phone && !email) {
       throw new Error('At least one of phone or email must be provided');
     }
 
-    // 1. Validate plan is active.
     const plan = await this.prisma.plan.findUnique({ where: { id: planId } });
     if (!plan || !(plan as any).isActive) {
       throw new Error('Plan not found or inactive');
     }
 
-    // 2. Resolve or create guest customer.
     const user = await this.resolveOrCreateGuest({ phone, email });
 
-    // 3. Derive the email that will be forwarded to the payment gateway.
-    //    Prefer the supplied email; fall back to the user's stored email;
-    //    synthesise a placeholder from the user's phone (real or synthetic) as a last resort.
     const resolvedPhone = phone ?? user.phone ?? '';
     const gatewayEmail =
       email ||
@@ -142,7 +112,6 @@ export class PaymentService {
 
     const normalizedMac = macAddress && isValidMac(macAddress) ? normalizeMac(macAddress) : undefined;
 
-    // 4. Create the pending payment record.
     const payment = await this.prisma.payment.create({
       data: {
         userId: user.id,
@@ -153,7 +122,6 @@ export class PaymentService {
         macAddress: normalizedMac || null,
       },
     });
-    // 5. Call the gateway to obtain a checkout reference.
     const gatewayResult = await this.gateway.initiateTransaction({
       email: gatewayEmail,
       amount,
@@ -161,7 +129,6 @@ export class PaymentService {
       paymentId: (payment as any).id,
     });
 
-    // 6. Stamp the gateway reference onto the payment record.
     await this.prisma.payment.update({
       where: { id: (payment as any).id },
       data: { checkoutRequestId: gatewayResult.reference },
@@ -223,12 +190,6 @@ export class PaymentService {
     }
   }
 
-  /**
-   * Handle incoming payment gateway webhooks.
-   *
-   * Verifies the cryptographic HMAC signature, parses the payload, and
-   * triggers atomic fulfillment for successful charge events.
-   */
   async handleWebhook(
     rawBody: string | Buffer | any,
     signature: string,
@@ -277,12 +238,6 @@ export class PaymentService {
     return { received: true };
   }
 
-  /**
-   * Check payment status by checkout reference or payment ID.
-   *
-   * If the payment is still PENDING in the database, queries the payment gateway.
-   * If the gateway confirms settlement, fulfills the payment and returns the active session token.
-   */
   async checkStatus(
     reference: string,
     customerInfo?: { phone?: string; email?: string }
@@ -294,7 +249,6 @@ export class PaymentService {
     }
 
     if (payment.status === 'COMPLETED') {
-      // Best-effort fulfillment (idempotent): if it fails, still return completed status.
       try {
         const fulfillment = await this.fulfillPayment(reference, undefined, customerInfo);
         return {
@@ -308,7 +262,6 @@ export class PaymentService {
       }
     }
 
-    // Payment is pending - query gateway
     let verifyResult: any = null;
     try {
       verifyResult = await this.gateway.verifyTransaction(reference);
@@ -321,8 +274,6 @@ export class PaymentService {
     }
 
     if (verifyResult && verifyResult.status === 'success') {
-      // Best-effort fulfillment: if session provisioning fails (e.g. router offline),
-      // report the payment as completed — the session can be retried later.
       try {
         const fulfillment = await this.fulfillPayment(reference, undefined, customerInfo);
         return {
@@ -332,7 +283,6 @@ export class PaymentService {
           payment: fulfillment.payment,
         };
       } catch {
-        // Re-read from DB so we return the latest persisted status.
         const refreshed = await this.findPayment(reference);
         return {
           status: (refreshed?.status ?? payment.status).toLowerCase(),
@@ -349,13 +299,6 @@ export class PaymentService {
     };
   }
 
-  /**
-   * Atomically and idempotently fulfill a payment.
-   *
-   * Uses in-flight deduplication and an atomic database check-and-set
-   * (PENDING -> COMPLETED). Exactly one execution provisions a network session.
-   * Concurrent and duplicate calls return the active session safely.
-   */
   async fulfillPayment(
     referenceOrId: string,
     gatewayReference?: string,
@@ -403,7 +346,6 @@ export class PaymentService {
       };
     }
 
-    // Attempt atomic conditional transition: PENDING -> COMPLETED
     let transitioned = false;
     const performTransition = async (txPrisma: any) => {
       const result = await txPrisma.payment.updateMany({
@@ -428,7 +370,6 @@ export class PaymentService {
     }
 
     if (!transitioned) {
-      // Lost the race or already transitioned concurrently
       const existingSession = await this.findActiveSession(payment.userId, payment.planId, payment.macAddress);
 
       return {
@@ -442,10 +383,8 @@ export class PaymentService {
       };
     }
 
-    // Winner of the transition: provision network session
     let existingSession = await this.findActiveSession(payment.userId, payment.planId, payment.macAddress);
 
-    // Resolve phone/email from customerInfo or payment's linked user record for session stamping
     let sessionPhone: string | undefined = customerInfo?.phone ?? payment.user?.phone ?? undefined;
     let sessionEmail: string | undefined = customerInfo?.email ?? payment.user?.email ?? undefined;
 
@@ -460,7 +399,6 @@ export class PaymentService {
           sessionEmail = sessionEmail ?? u.email ?? undefined;
         }
       } catch {
-        // ignore
       }
     }
 
@@ -534,7 +472,6 @@ export class PaymentService {
     const { userId, macAddress } = params;
     const now = new Date();
 
-    // Prioritize client MAC address when available
     if (macAddress) {
       const trialByMac = await this.prisma.session.findFirst({
         where: {
@@ -552,7 +489,6 @@ export class PaymentService {
       if (trialByMac) return trialByMac;
     }
 
-    // Fall back to authenticated/guest customer ID
     if (userId) {
       return this.prisma.session.findFirst({
         where: {
@@ -572,10 +508,6 @@ export class PaymentService {
     return null;
   }
 
-  /**
-   * Retrieve payment history for an authenticated customer,
-   * scoped to their user ID, ordered by date descending, including plan name and duration.
-   */
   async getUserPayments(userId: string): Promise<any[]> {
     return this.prisma.payment.findMany({
       where: { userId },
@@ -591,10 +523,6 @@ export class PaymentService {
     });
   }
 
-  /**
-   * Retrieve a single payment record scoped to the authenticated customer ID,
-   * including complete plan details.
-   */
   async getUserPaymentById(userId: string, paymentId: string): Promise<any | null> {
     return this.prisma.payment.findFirst({
       where: {
@@ -607,10 +535,6 @@ export class PaymentService {
     });
   }
 
-  /**
-   * Administrative payment listing query supporting pagination, status filtering,
-   * date range filtering, and customer search across user profile fields.
-   */
   async listPayments(params: ListPaymentsParams = {}): Promise<ListPaymentsResult> {
     const page = Math.max(1, Number(params.page) || 1);
     const limit = Math.max(1, Number(params.limit) || 20);
@@ -705,9 +629,6 @@ export class PaymentService {
     };
   }
 
-  /**
-   * Generate random alphanumeric token for router hotspot session.
-   */
   generateSessionToken(): string {
     return (
       Math.random().toString(36).substring(2, 15) +
@@ -715,17 +636,6 @@ export class PaymentService {
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Private helpers
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Find an existing customer by phone or email; if none is found, create a
-   * guest customer record using whichever contact detail was supplied.
-   *
-   * A synthesised phone number is used when only an email is provided, so the
-   * NOT NULL `phone` column constraint is always satisfied.
-   */
   private async resolveOrCreateGuest(contact: {
     phone?: string;
     email?: string;

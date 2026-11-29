@@ -54,19 +54,15 @@ describe('DashboardOverview Component - Infrastructure Status', () => {
       expect(screen.getByText('WireGuard')).toBeInTheDocument()
     })
 
-    // Real messages from response
     expect(screen.getByText('Connected')).toBeInTheDocument()
     expect(screen.getByText('Configured')).toBeInTheDocument()
     expect(screen.getByText('Interface active')).toBeInTheDocument()
 
-    // Status badges
     const onlineBadges = screen.getAllByText('Online')
     expect(onlineBadges.length).toBeGreaterThanOrEqual(3)
 
-    // All Systems Operational indicator
     expect(screen.getByText('All Systems Operational')).toBeInTheDocument()
 
-    // Fake rows and fake metrics are removed
     expect(screen.queryByText('RouterOS Core Gateway')).not.toBeInTheDocument()
     expect(screen.queryByText(/Latency: 4ms/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Replica lag 0s/)).not.toBeInTheDocument()

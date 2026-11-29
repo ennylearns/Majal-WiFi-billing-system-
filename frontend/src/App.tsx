@@ -17,11 +17,9 @@ function AppRoutes() {
 
   return (
     <Routes>
-      {/* Public Routes */}
       <Route path="/" element={<CustomerPortal />} />
       <Route path="/portal" element={<CustomerPortal />} />
       
-      {/* Admin Routes */}
       <Route path="/admin/login" element={<AdminLogin />} />
       <Route 
         path="/admin/*" 
@@ -34,7 +32,6 @@ function AppRoutes() {
         } 
       />
       
-      {/* Catch all route */}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )

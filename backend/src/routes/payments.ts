@@ -28,11 +28,6 @@ export function createPaymentsRouter(depsOrService?: PaymentService | PaymentsRo
   const authenticate = customAuth ?? createAuthenticateToken(prismaClient);
   const router = express.Router();
 
-// ---------------------------------------------------------------------------
-// Public endpoints (no authentication required)
-// ---------------------------------------------------------------------------
-
-// Initiate payment
 router.post(
   '/',
   [
@@ -80,7 +75,6 @@ router.post(
   }
 );
 
-// Check payment status
 router.get('/status/:checkoutRequestId', async (req: Request, res: Response) => {
   try {
     const { checkoutRequestId } = req.params;
@@ -99,7 +93,6 @@ router.get('/status/:checkoutRequestId', async (req: Request, res: Response) => 
   }
 });
 
-// Direct payment fulfillment endpoint
 router.post('/fulfill', async (req: Request, res: Response) => {
   try {
     const { reference, paymentId, phone, email } = req.body;
@@ -119,7 +112,6 @@ router.post('/fulfill', async (req: Request, res: Response) => {
   }
 });
 
-// Bachs webhook
 router.post('/webhook', async (req: Request, res: Response) => {
   try {
     const signature =
@@ -139,12 +131,6 @@ router.post('/webhook', async (req: Request, res: Response) => {
   }
 });
 
-// ---------------------------------------------------------------------------
-// Authenticated customer endpoints
-// ---------------------------------------------------------------------------
-
-// Get payment history for the authenticated user
-// Also available as GET /history (alias) for explicit history access
 router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     const payments = await paymentService.getUserPayments(req.user!.id);
@@ -154,12 +140,10 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Get a single payment by ID, scoped to the authenticated user
 router.get('/:id', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
 
-    // Exclude route-reserved segments that are handled by other handlers
     const reservedSegments = ['status', 'webhook'];
     if (reservedSegments.some((seg) => req.params.id === seg)) {
       return res.status(400).json({ success: false, error: 'Invalid payment ID' });

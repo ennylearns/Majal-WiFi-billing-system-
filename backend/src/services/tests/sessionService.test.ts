@@ -4,10 +4,6 @@ import { RouterOSAPI } from 'node-routeros';
 import { SessionService, sessionCleanup } from '../sessionService';
 import { MikrotikService } from '../mikrotikService';
 
-// ---------------------------------------------------------------------------
-// RouterOSAPI stubs (same pattern as mikrotikService.test.ts)
-// ---------------------------------------------------------------------------
-
 let connectCalls: number;
 let closeCalls: number;
 let writtenCommands: Array<{ command: string; args?: string[] }>;
@@ -224,7 +220,6 @@ describe('SessionService.terminateSession - MikroTik timeout & resilience', () =
     } as any);
 
     const svc = new SessionService(mockPrisma, mockMikrotikFactory);
-    // Should NOT throw
     await svc.terminateSession('sess-timeout');
     assert.equal(updatedStatus, 'TERMINATED');
   });
@@ -290,7 +285,6 @@ describe('sessionCleanup - batch resilience', () => {
 
     await sessionCleanup(mockSessionService, mockPrisma);
 
-    // sess-ok should have been processed despite sess-fail erroring
     assert.deepEqual(terminatedSessionIds, ['sess-ok']);
   });
 });

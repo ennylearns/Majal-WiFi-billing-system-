@@ -27,11 +27,9 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
 
   const router = express.Router();
 
-  // Apply authentication to all admin routes
   router.use(authenticate);
   router.use(requireRole(['ADMIN', 'SUPER_ADMIN']));
 
-// Infrastructure health check
 router.get('/health', async (req: AuthRequest, res: Response) => {
   try {
     const health = await healthService.checkHealth();
@@ -45,7 +43,6 @@ router.get('/health', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Dashboard stats
 router.get('/dashboard', async (req: AuthRequest, res: Response) => {
   try {
     const [
@@ -91,7 +88,6 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Get all users
 router.get('/users', async (req: AuthRequest, res: Response) => {
   try {
     const { page = 1, limit = 20, search } = req.query;
@@ -154,7 +150,6 @@ router.get('/users', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Get user session history
 router.get('/users/:id/sessions', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -198,7 +193,6 @@ router.get('/users/:id/sessions', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Terminate active sessions for a user
 router.post('/users/:id/terminate-sessions', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -232,7 +226,6 @@ router.post('/users/:id/terminate-sessions', async (req: AuthRequest, res: Respo
   }
 });
 
-// Toggle user active/inactive status
 router.post('/users/:id/toggle-active', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -257,7 +250,6 @@ router.post('/users/:id/toggle-active', async (req: AuthRequest, res: Response) 
   }
 });
 
-// Get user MAC bindings
 router.get('/users/:id/mac-bindings', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -330,7 +322,6 @@ router.get('/users/:id/mac-bindings', async (req: AuthRequest, res: Response) =>
   }
 });
 
-// Get all plans
 router.get('/plans', async (req: AuthRequest, res: Response) => {
   try {
     const plans = await prisma.plan.findMany({
@@ -358,7 +349,6 @@ router.get('/plans', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Create plan
 router.post('/plans', [
   body('name').notEmpty().withMessage('Plan name required'),
   body('price').isFloat({ min: 0 }).withMessage('Valid price required'),
@@ -401,7 +391,6 @@ router.post('/plans', [
   }
 });
 
-// Update plan
 router.put('/plans/:id', [
   body('name').optional().notEmpty(),
   body('price').optional().isFloat({ min: 0 }),
@@ -446,7 +435,6 @@ router.put('/plans/:id', [
   }
 });
 
-// Delete plan
 router.delete('/plans/:id', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -462,7 +450,6 @@ router.delete('/plans/:id', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Get all sessions
 router.get('/sessions', async (req: AuthRequest, res: Response) => {
   try {
     const { page = 1, limit = 20, status } = req.query;
@@ -518,7 +505,6 @@ router.get('/sessions', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Terminate session
 router.post('/sessions/:id/terminate', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -531,7 +517,6 @@ router.post('/sessions/:id/terminate', async (req: AuthRequest, res: Response) =
   }
 });
 
-// Get payments
 router.get('/payments', async (req: AuthRequest, res: Response) => {
   try {
     const result = await paymentService.listPayments(req.query as any);
@@ -546,7 +531,6 @@ router.get('/payments', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Get active users on a specific router
 router.get('/routers/:id/status', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -568,7 +552,6 @@ router.get('/routers/:id/status', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Get all routers
 router.get('/routers', async (req: AuthRequest, res: Response) => {
   try {
     const routers = await routerService.listRouters();
@@ -578,7 +561,6 @@ router.get('/routers', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Get single router
 router.get('/routers/:id', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -592,7 +574,6 @@ router.get('/routers/:id', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Create router
 router.post('/routers', [
   body('name').notEmpty().withMessage('Router name is required'),
   body('location').notEmpty().withMessage('Location is required'),
@@ -621,7 +602,6 @@ router.post('/routers', [
   }
 });
 
-// Update router
 router.put('/routers/:id', [
   body('name').optional().notEmpty().withMessage('Router name cannot be empty'),
   body('location').optional().notEmpty().withMessage('Location cannot be empty'),
@@ -663,7 +643,6 @@ router.put('/routers/:id', [
   }
 });
 
-// Delete router
 router.delete('/routers/:id', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -691,7 +670,6 @@ router.delete('/routers/:id', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// Get RouterOS provisioning script
 router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -722,8 +700,6 @@ router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Respon
   }
 });
 
-
-// Test router connection with granular diagnostics
 router.post('/routers/:id/test-connection', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;

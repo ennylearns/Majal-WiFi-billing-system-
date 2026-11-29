@@ -58,7 +58,6 @@ const SessionsManagement: React.FC = () => {
 
   return (
     <div className="space-y-6 sm:space-y-8">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Sessions</h1>
@@ -73,7 +72,6 @@ const SessionsManagement: React.FC = () => {
         </button>
       </div>
 
-      {/* Filters */}
       <div className="bg-white rounded-lg border border-gray-200 p-4 sm:p-6">
         <div className="flex flex-col sm:flex-row gap-4">
           <div className="w-full sm:w-64">
@@ -95,7 +93,6 @@ const SessionsManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* Sessions Table */}
       <div className="bg-white rounded-xl shadow-sm overflow-hidden">
         <div className="px-4 sm:px-6 py-4 border-b border-gray-200">
           <h3 className="text-lg font-semibold text-gray-900">Active Sessions</h3>
@@ -108,7 +105,6 @@ const SessionsManagement: React.FC = () => {
           </div>
         ) : (
           <>
-            {/* Desktop Table */}
             <div className="hidden lg:block overflow-x-auto">
               <table className="w-full">
                 <thead className="bg-gray-50">
@@ -190,7 +186,6 @@ const SessionsManagement: React.FC = () => {
               </table>
             </div>
             
-            {/* Mobile Cards */}
             <div className="lg:hidden divide-y divide-gray-100">
               {sessions.map((session) => (
                 <div key={session.id} className="p-4 hover:bg-gray-50 transition-colors">
@@ -257,7 +252,6 @@ const SessionsManagement: React.FC = () => {
           </>
         )}
 
-        {/* Pagination */}
         {totalPages > 1 && (
           <div className="px-4 sm:px-6 py-4 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="text-sm text-gray-500">

@@ -88,7 +88,6 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     await prisma.$disconnect();
   });
 
-  // Auth protection tests
   test('all four user action endpoints reject unauthenticated requests with 401', async () => {
     const endpoints = [
       { url: `${baseUrl}/users/${targetUserId}/sessions`, method: 'GET' },
@@ -120,9 +119,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     }
   });
 
-  // Terminate active sessions test
   test('POST /api/admin/users/:id/terminate-sessions sets all ACTIVE sessions to TERMINATED and returns count', async () => {
-    // Create 2 active sessions and 1 already expired/terminated session
     await prisma.session.create({
       data: {
         userId: targetUserId,
@@ -158,7 +155,6 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     assert.equal(body.success, true);
     assert.equal(body.terminatedCount, 2);
 
-    // Verify DB state: all sessions for targetUser must now be non-ACTIVE
     const activeRemaining = await prisma.session.count({
       where: { userId: targetUserId, status: 'ACTIVE' },
     });
@@ -170,9 +166,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     assert.equal(terminatedCount, 2);
   });
 
-  // Toggle active/inactive test
   test('POST /api/admin/users/:id/toggle-active flips isActive from true to false and vice versa', async () => {
-    // Current isActive is true
     const res1 = await fetch(`${baseUrl}/users/${targetUserId}/toggle-active`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${adminToken}` },
@@ -185,7 +179,6 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     const userInDb1 = await prisma.user.findUnique({ where: { id: targetUserId } });
     assert.equal(userInDb1?.isActive, false);
 
-    // Flip again: false to true
     const res2 = await fetch(`${baseUrl}/users/${targetUserId}/toggle-active`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${adminToken}` },
@@ -199,7 +192,6 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     assert.equal(userInDb2?.isActive, true);
   });
 
-  // View session history test
   test('GET /api/admin/users/:id/sessions returns session history with plan name, start time, status, duration', async () => {
     const plan = await prisma.plan.create({
       data: {
@@ -237,7 +229,6 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     assert.equal(foundSession.plan.duration, 1);
   });
 
-  // View MAC bindings test
   test('GET /api/admin/users/:id/mac-bindings returns all MAC addresses associated with user', async () => {
     const res = await fetch(`${baseUrl}/users/${targetUserId}/mac-bindings`, {
       headers: { Authorization: `Bearer ${adminToken}` },
@@ -246,16 +237,13 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     const body = (await res.json()) as any;
     assert.equal(body.success, true);
     assert.ok(Array.isArray(body.data));
-    // In previous test we created sessions with 'aa:bb:cc:dd:ee:01', 'aa:bb:cc:dd:ee:02', 'aa:bb:cc:dd:ee:03'
     const macs = body.data.map((item: any) => (typeof item === 'string' ? item : item.macAddress));
     assert.ok(macs.includes('aa:bb:cc:dd:ee:01'));
     assert.ok(macs.includes('aa:bb:cc:dd:ee:02'));
     assert.ok(macs.includes('aa:bb:cc:dd:ee:03'));
   });
 
-  // Users list test with active session (reproduces 500 error on /api/admin/users)
   test('GET /api/admin/users?page=1&limit=10 returns 200 and user list when user has active session', async () => {
-    // Create an active session with BigInt dataUsed for targetUser
     await prisma.session.create({
       data: {
         userId: targetUserId,

@@ -35,9 +35,6 @@ export interface WireguardConfig {
 
 const X25519_PKCS8_PREFIX = Buffer.from('302e020100300506032b656e04220420', 'hex');
 
-/**
- * Generate a fresh 32-byte curve25519 / X25519 WireGuard keypair encoded in standard base64.
- */
 export function generateWireguardKeyPair(): WireguardKeyPair {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
   const pubDer = publicKey.export({ format: 'der', type: 'spki' });
@@ -52,9 +49,6 @@ export function generateWireguardKeyPair(): WireguardKeyPair {
   };
 }
 
-/**
- * Derive the 32-byte public key base64 string from a 32-byte base64 private key.
- */
 export function deriveWireguardPublicKey(privateKeyBase64: string): string {
   const rawPriv = Buffer.from(privateKeyBase64, 'base64');
   if (rawPriv.length !== 32) {
@@ -67,9 +61,6 @@ export function deriveWireguardPublicKey(privateKeyBase64: string): string {
   return pubDer.subarray(pubDer.length - 32).toString('base64');
 }
 
-/**
- * IPv4 helper conversion functions
- */
 function ipToInt(ip: string): number {
   return ip.split('.').reduce((acc, octet) => (acc << 8) + parseInt(octet, 10), 0) >>> 0;
 }
@@ -100,7 +91,6 @@ export class WireguardService {
     this.execFn = config?.execFn;
     this.isMockMode = config?.mockMode ?? false;
 
-    // If mockMode is explicitly requested via config but MOCK_SERVICES is not set, guard it.
     if (this.isMockMode && process.env.MOCK_SERVICES !== 'true') {
       throw new Error(
         'WireguardService mock mode requested but MOCK_SERVICES is not set to "true". ' +
@@ -126,9 +116,6 @@ export class WireguardService {
     return this.subnet;
   }
 
-  /**
-   * Helper to parse subnet into bounds and server IP
-   */
   private getSubnetDetails(): {
     networkInt: number;
     serverIpInt: number;
@@ -155,30 +142,18 @@ export class WireguardService {
     };
   }
 
-  /**
-   * Returns reserved server tunnel IP (.1 of subnet)
-   */
   public getServerIp(): string {
     return this.getSubnetDetails().serverIp;
   }
 
-  /**
-   * Generates a new WireGuard keypair
-   */
   public generateKeyPair(): WireguardKeyPair {
     return generateWireguardKeyPair();
   }
 
-  /**
-   * Derives public key from private key
-   */
   public derivePublicKey(privateKeyBase64: string): string {
     return deriveWireguardPublicKey(privateKeyBase64);
   }
 
-  /**
-   * Allocates next available tunnel IP in subnet (skipping .1 server IP and any used IPs)
-   */
   public allocateTunnelIp(usedIps: string[] = []): string {
     const { serverIp, firstRouterIpInt, lastRouterIpInt } = this.getSubnetDetails();
 
@@ -205,9 +180,6 @@ export class WireguardService {
     throw new Error(`No available IP addresses remaining in tunnel subnet ${this.subnet}`);
   }
 
-  /**
-   * Execute shell command or fallback gracefully if wg is missing
-   */
   private async executeCommand(command: string): Promise<{ stdout: string; stderr: string } | null> {
     if (this.isMockMode && !this.execFn) {
       return null;
@@ -245,9 +217,6 @@ export class WireguardService {
     }
   }
 
-  /**
-   * Register a WireGuard peer on the interface
-   */
   public async addPeer(publicKey: string, tunnelIp: string): Promise<void> {
     const cleanIp = tunnelIp.split('/')[0].trim();
     const allowedIps = `${cleanIp}/32`;
@@ -264,9 +233,6 @@ export class WireguardService {
     await this.executeCommand(command);
   }
 
-  /**
-   * Remove a WireGuard peer from the interface
-   */
   public async removePeer(publicKey: string): Promise<void> {
     this.peers.delete(publicKey);
 
@@ -274,10 +240,6 @@ export class WireguardService {
     await this.executeCommand(command);
   }
 
-  /**
-   * Inspect tunnel handshake freshness via wg show or mock state.
-   * Reports isConnected: true if handshake was completed within last 3 minutes (180,000 ms).
-   */
   public async getPeerHandshake(publicKey: string): Promise<PeerHandshakeStatus> {
     const THREE_MINUTES_MS = 3 * 60 * 1000;
     const now = Date.now();
@@ -304,10 +266,8 @@ export class WireguardService {
         }
       }
     } catch {
-      // In case of unexpected command error, fall back to mock state
     }
 
-    // Mock fallback inspection
     const peer = this.peers.get(publicKey);
     if (peer && peer.lastHandshakeTime) {
       const diffMs = now - peer.lastHandshakeTime.getTime();
@@ -318,9 +278,6 @@ export class WireguardService {
     return { isConnected: false, lastHandshakeTime: null };
   }
 
-  /**
-   * Manually set mock handshake time for testing/diagnostics
-   */
   public setMockHandshake(publicKey: string, time: Date | null): void {
     const peer = this.peers.get(publicKey);
     if (peer) {
@@ -336,9 +293,6 @@ export class WireguardService {
     }
   }
 
-  /**
-   * Reset in-memory peer cache
-   */
   public clearMockPeers(): void {
     this.peers.clear();
   }

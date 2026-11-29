@@ -4,10 +4,6 @@ import crypto from 'crypto';
 import { PaymentService } from '../paymentService';
 import { BachsGateway, FakePaymentGateway } from '../paymentGateway';
 
-// ---------------------------------------------------------------------------
-// In-memory Prisma stub
-// ---------------------------------------------------------------------------
-
 function makeId(): string {
   return Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
 }
@@ -373,10 +369,6 @@ function makeFakePrisma(seed?: {
   return fakePrisma;
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function activePlan(overrides?: Partial<FakePlan>): FakePlan {
   return {
     id: makeId(),
@@ -405,10 +397,6 @@ function existingUser(overrides?: Partial<FakeUser>): FakeUser {
     ...overrides,
   };
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 describe('PaymentService.initiatePayment — successful initiation', () => {
   let gateway: FakePaymentGateway;
@@ -511,7 +499,6 @@ describe('PaymentService.initiatePayment — guest resolution', () => {
       phone: '+2348077777777',
     });
 
-    // No new user must have been created
     assert.equal(prisma._users.length, 1);
     const payment = prisma._payments[0];
     assert.equal(payment.userId, existing.id);
@@ -542,7 +529,6 @@ describe('PaymentService.initiatePayment — guest resolution', () => {
     assert.equal(prisma._users.length, 1);
     const created = prisma._users[0];
     assert.equal(created.email, 'newguest@example.com');
-    // phone is synthesised — must be a non-empty string
     assert.ok(created.phone);
   });
 });
@@ -559,7 +545,6 @@ describe('PaymentService.initiatePayment — contact validation', () => {
       { message: /at least one of phone or email/i }
     );
 
-    // No side-effects
     assert.equal(gateway.initiatedPayments.length, 0);
     assert.equal(prisma._payments.length, 0);
     assert.equal(prisma._users.length, 0);
@@ -579,7 +564,6 @@ describe('PaymentService.initiatePayment — authorization_url forwarding', () =
       phone: '+2348000000099',
     });
 
-    // FakePaymentGateway always generates an authorization_url
     assert.ok(result.authorization_url, 'authorization_url should be forwarded');
     assert.ok(result.authorization_url!.startsWith('https://'), 'should be a URL');
   });
@@ -622,10 +606,6 @@ describe('PaymentService.initiatePayment — inactive plan rejection', () => {
     assert.equal(prisma._payments.length, 0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Fake Session collaborator for testing fulfillment
-// ---------------------------------------------------------------------------
 
 class FakeSessionService {
   public sessions: any[] = [];
@@ -678,7 +658,6 @@ describe('PaymentService.handleWebhook — signature verification & rejection', 
     const payload = JSON.stringify({ event: 'ignored.event', data: {} });
     const validSig = gateway.createWebhookSignature(payload);
 
-    // Should not throw
     const res = await service.handleWebhook(payload, validSig);
     assert.ok(res);
   });
@@ -702,7 +681,6 @@ describe('PaymentService.handleWebhook & fulfillPayment — successful charge fu
   });
 
   test('transitions pending payment to completed and activates network session', async () => {
-    // 1. Create a pending payment
     const payment = await prisma.payment.create({
       data: {
         userId: user.id,
@@ -725,12 +703,10 @@ describe('PaymentService.handleWebhook & fulfillPayment — successful charge fu
 
     await service.handleWebhook(payload, sig);
 
-    // Verify payment updated to COMPLETED
     const updatedPayment = prisma._payments.find((p: any) => p.id === payment.id);
     assert.equal(updatedPayment.status, 'COMPLETED');
     assert.equal(updatedPayment.paymentReference, 'checkout_ref_001');
 
-    // Verify network session created via sessionService
     assert.equal(fakeSession.sessions.length, 1);
     assert.equal(fakeSession.sessions[0].userId, user.id);
     assert.equal(fakeSession.sessions[0].planId, plan.id);
@@ -837,7 +813,6 @@ describe('PaymentService.checkStatus — polling & gateway verification', () => 
     const result = await service.checkStatus('poll_completed_ref');
     assert.equal(result.status, 'completed');
     assert.equal(result.sessionToken, 'token_existing_active');
-    // Did not create additional session
     assert.equal(fakeSession.sessions.length, 0);
   });
 
@@ -852,7 +827,6 @@ describe('PaymentService.checkStatus — polling & gateway verification', () => 
       }
     });
 
-    // Gateway reports transaction as successful
     gateway.setTransactionStatus('poll_pending_settled', {
       status: 'success',
       amount: 10000,
@@ -933,7 +907,6 @@ describe('PaymentService — idempotent fulfillment & concurrency race safety', 
     });
     const sig = gateway.createWebhookSignature(payload);
 
-    // Call webhook 3 times sequentially
     await service.handleWebhook(payload, sig);
     await service.handleWebhook(payload, sig);
     await service.handleWebhook(payload, sig);
@@ -964,7 +937,6 @@ describe('PaymentService — idempotent fulfillment & concurrency race safety', 
     });
     const sig = gateway.createWebhookSignature(payload);
 
-    // Fire 5 concurrent requests (2 webhooks and 3 status polls) simultaneously
     const results = await Promise.all([
       service.handleWebhook(payload, sig),
       service.checkStatus('concurrent_ref_99'),
@@ -973,10 +945,8 @@ describe('PaymentService — idempotent fulfillment & concurrency race safety', 
       service.checkStatus('concurrent_ref_99'),
     ]);
 
-    // Check sessions
     assert.equal(fakeSession.sessions.length, 1, 'Exactly one network session created');
 
-    // Status checks should all observe completed status
     const pollResults = [results[1], results[3], results[4]];
     for (const res of pollResults) {
       assert.equal(res.status, 'completed');
@@ -1087,7 +1057,6 @@ describe('PaymentService.getUserPayments — customer payment history', () => {
   test('returns user-scoped payments ordered by createdAt desc with plan name and duration', async () => {
     const payments = await service.getUserPayments(user1.id);
     assert.equal(payments.length, 2);
-    // Ordered by desc date: pay-2 (Jan 20) before pay-1 (Jan 10)
     assert.equal(payments[0].id, 'pay-2');
     assert.equal(payments[0].amount, 2500);
     assert.equal(payments[0].plan.name, 'Weekly Pass');
@@ -1297,7 +1266,7 @@ describe('PaymentService.listPayments — administrative queries & filtering', (
       total: 3,
       pages: 1,
     });
-    assert.equal(result.payments[0].id, 'pay-feb-1'); // ordered desc
+    assert.equal(result.payments[0].id, 'pay-feb-1');
     assert.equal(result.payments[0].user.phone, user1.phone);
     assert.equal(result.payments[0].plan.name, 'Standard Pass');
   });
@@ -1353,23 +1322,19 @@ describe('PaymentService.listPayments — administrative queries & filtering', (
   });
 
   test('filters payments by customer search (phone, email, names)', async () => {
-    // Search by user1 phone
     const searchPhone = await service.listPayments({ search: '80111' });
     assert.equal(searchPhone.payments.length, 2);
     assert.ok(searchPhone.payments.every((p: any) => p.userId === user1.id));
 
-    // Search by user2 firstName
     const searchName = await service.listPayments({ search: 'Bob' });
     assert.equal(searchName.payments.length, 1);
     assert.equal(searchName.payments[0].id, 'pay-jan-2');
 
-    // Search by email
     const searchEmail = await service.listPayments({ search: 'alice@' });
     assert.equal(searchEmail.payments.length, 2);
   });
 
   test('returns all-time aggregate totals (revenue, count, pending, failed) for seeded payments in various statuses', async () => {
-    // Seed an extra FAILED payment to test all statuses (COMPLETED, PENDING, FAILED)
     prisma._payments.push({
       id: 'pay-feb-failed',
       userId: user2.id,
@@ -1383,7 +1348,6 @@ describe('PaymentService.listPayments — administrative queries & filtering', (
       updatedAt: new Date('2026-02-12T10:00:00Z'),
     });
 
-    // 2 COMPLETED (1000 + 1000 = 2000), 1 PENDING (1000), 1 FAILED (500) -> total count = 4
     const result = await service.listPayments({});
     assert.deepEqual(result.totals, {
       revenue: 2000,
@@ -1392,7 +1356,6 @@ describe('PaymentService.listPayments — administrative queries & filtering', (
       failed: 1,
     });
 
-    // Totals are all-time: not filtered by current query params (e.g. status filter or page/limit)
     const filteredResult = await service.listPayments({ status: 'PENDING', page: 2, limit: 1 });
     assert.deepEqual(filteredResult.totals, {
       revenue: 2000,
@@ -1469,8 +1432,8 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
       macAddress: trialMac,
       status: 'ACTIVE',
       isTrial: true,
-      startTime: new Date(Date.now() - 3 * 60 * 1000), // 3 mins ago
-      endTime: new Date(Date.now() + 7 * 60 * 1000), // 7 mins left
+      startTime: new Date(Date.now() - 3 * 60 * 1000),
+      endTime: new Date(Date.now() + 7 * 60 * 1000),
       dataUsed: BigInt(0),
     };
 
@@ -1491,20 +1454,15 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
 
     const result = await paymentService.fulfillPayment(init.reference);
 
-    // Verifications:
-    // 1. Session token must be the trial session token (seamless upgrade)
     assert.equal(result.sessionToken, 'trial_token_123');
     assert.equal(result.alreadyFulfilled, false);
 
-    // 2. upgradeTrialSession was called with trial session ID
     assert.equal(fakeSessionService.upgradedSessions.length, 1);
     assert.equal(fakeSessionService.upgradedSessions[0].sessionId, 'sess-active-trial-1');
     assert.equal(fakeSessionService.upgradedSessions[0].planId, paidPlan.id);
 
-    // 3. createSession was NOT called (no duplicate sessions)
     assert.equal(fakeSessionService.createdSessions.length, 0);
 
-    // 4. Trial session in database is updated
     assert.equal(trialSession.isTrial, false);
     assert.equal(trialSession.planId, paidPlan.id);
   });
@@ -1540,17 +1498,14 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
       macAddress: trialMac,
     });
 
-    // First fulfillment
     const res1 = await paymentService.fulfillPayment(init.reference);
     assert.equal(res1.sessionToken, 'trial_token_idem');
     assert.equal(res1.alreadyFulfilled, false);
 
-    // Second fulfillment (e.g. status check or duplicate webhook)
     const res2 = await paymentService.fulfillPayment(init.reference);
     assert.equal(res2.sessionToken, 'trial_token_idem');
     assert.equal(res2.alreadyFulfilled, true);
 
-    // Verify upgradeTrialSession called only once, createSession never called
     assert.equal(fakeSessionService.upgradedSessions.length, 1);
     assert.equal(fakeSessionService.createdSessions.length, 0);
   });
@@ -1567,7 +1522,7 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
       status: 'ACTIVE',
       isTrial: true,
       startTime: new Date(Date.now() - 15 * 60 * 1000),
-      endTime: new Date(Date.now() - 5 * 60 * 1000), // expired 5 mins ago
+      endTime: new Date(Date.now() - 5 * 60 * 1000),
       dataUsed: BigInt(0),
     };
 
@@ -1588,7 +1543,6 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
 
     const result = await paymentService.fulfillPayment(init.reference);
 
-    // Should create new session since previous trial is expired
     assert.equal(fakeSessionService.upgradedSessions.length, 0);
     assert.equal(fakeSessionService.createdSessions.length, 1);
     assert.ok(result.sessionToken);
@@ -1715,7 +1669,6 @@ describe('PaymentService — default gateway & lazy initialization', () => {
   });
 
   test('defaults to BachsGateway when no gateway is injected and initializes lazily', () => {
-    // Construction without env vars should not throw at module load / instantiation time
     const service = new PaymentService(makeFakePrisma() as any);
 
     process.env.MOCK_SERVICES = 'true';
@@ -1761,12 +1714,10 @@ describe('PaymentService — mock mode 5s Bachs webhook simulation (MOCK_SERVICE
 
     assert.ok(init.reference.startsWith('chk_mock_'));
 
-    // Before 5s: still pending, no session provisioned
     const beforePoll = await service.checkStatus(init.reference);
     assert.equal(beforePoll.status, 'pending');
     assert.equal(fakeSession.sessions.length, 0);
 
-    // Advance 5000ms and flush async microtasks from the timer callback
     t.mock.timers.tick(5000);
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
@@ -1781,6 +1732,4 @@ describe('PaymentService — mock mode 5s Bachs webhook simulation (MOCK_SERVICE
     assert.ok(afterPoll.sessionToken);
   });
 });
-
-
 

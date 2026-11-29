@@ -26,8 +26,6 @@ import toast from 'react-hot-toast'
 import type { Router, RouterDiagnosticStatus } from '../types'
 import ProvisioningScriptModal from './ProvisioningScriptModal'
 
-// ── Types ──────────────────────────────────────────────────────────────────
-
 type TestResult = {
   status: 'idle' | 'testing' | RouterDiagnosticStatus
   message?: string
@@ -51,8 +49,6 @@ const EMPTY_FORM: FormData = {
   password: '',
 }
 
-// ── Helpers ────────────────────────────────────────────────────────────────
-
 const StatusBadge: React.FC<{ isActive: boolean }> = ({ isActive }) => (
   <span
     className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border ${
@@ -66,14 +62,11 @@ const StatusBadge: React.FC<{ isActive: boolean }> = ({ isActive }) => (
   </span>
 )
 
-// ── Component ──────────────────────────────────────────────────────────────
-
 const RoutersManagement: React.FC = () => {
   const [routers, setRouters] = useState<Router[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
 
-  // Add / Edit Modal state
   const [showModal, setShowModal] = useState(false)
   const [editing, setEditing] = useState<Router | null>(null)
   const [formData, setFormData] = useState<FormData>(EMPTY_FORM)
@@ -81,13 +74,9 @@ const RoutersManagement: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false)
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false)
 
-  // Provisioning Script Modal state
   const [selectedScriptRouter, setSelectedScriptRouter] = useState<Router | null>(null)
 
-  // Per-row test-connection state
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({})
-
-  // ── Data fetching ──────────────────────────────────────────────────────
 
   const fetchRouters = useCallback(async (showSpinner = false) => {
     try {
@@ -106,8 +95,6 @@ const RoutersManagement: React.FC = () => {
     fetchRouters()
   }, [fetchRouters])
 
-  // ── Modal helpers ──────────────────────────────────────────────────────
-
   const openCreate = () => {
     setEditing(null)
     setFormData(EMPTY_FORM)
@@ -124,7 +111,7 @@ const RoutersManagement: React.FC = () => {
       host: router.host,
       port: router.port.toString(),
       username: router.username,
-      password: '', // never pre-fill password
+      password: '',
     })
     setShowPassword(false)
     setShowAdvancedSettings(true)
@@ -139,8 +126,6 @@ const RoutersManagement: React.FC = () => {
 
   const field = (key: keyof FormData) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setFormData(f => ({ ...f, [key]: e.target.value }))
-
-  // ── Submit ─────────────────────────────────────────────────────────────
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -176,7 +161,6 @@ const RoutersManagement: React.FC = () => {
         toast.success('Router created')
         closeModal()
         fetchRouters()
-        // Auto-open ProvisioningScriptModal immediately after submitting Add Router
         if (res.data) {
           setSelectedScriptRouter(res.data)
         }
@@ -188,8 +172,6 @@ const RoutersManagement: React.FC = () => {
     }
   }
 
-  // ── Delete ─────────────────────────────────────────────────────────────
-
   const handleDelete = async (router: Router) => {
     if (!confirm(`Delete router "${router.name}"? This action cannot be undone.`)) return
     try {
@@ -200,8 +182,6 @@ const RoutersManagement: React.FC = () => {
       toast.error('Failed to delete router')
     }
   }
-
-  // ── Test connection ────────────────────────────────────────────────────
 
   const handleTest = async (router: Router) => {
     setTestResults(r => ({ ...r, [router.id]: { status: 'testing' } }))
@@ -244,11 +224,8 @@ const RoutersManagement: React.FC = () => {
     }
   }
 
-  // ── Render ─────────────────────────────────────────────────────────────
-
   return (
     <div className="space-y-8">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold bg-gradient-to-r from-gray-900 via-indigo-900 to-purple-900 bg-clip-text text-transparent">
@@ -276,7 +253,6 @@ const RoutersManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* Table card */}
       <div className="bg-white/70 backdrop-blur-sm rounded-2xl border border-white/50 shadow-xl overflow-hidden">
         {loading ? (
           <div className="py-20 flex flex-col items-center justify-center gap-3 text-gray-400">
@@ -333,7 +309,6 @@ const RoutersManagement: React.FC = () => {
                       key={router.id}
                       className="hover:bg-indigo-50/30 transition-colors duration-150 group"
                     >
-                      {/* Name */}
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
                           <div className="w-9 h-9 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center shadow-sm flex-shrink-0">
@@ -343,7 +318,6 @@ const RoutersManagement: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Location */}
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-1.5 text-gray-600 text-sm">
                           <MapPin className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
@@ -351,7 +325,6 @@ const RoutersManagement: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Host / Port */}
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-1.5 text-gray-600 text-sm font-mono">
                           <Server className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
@@ -359,12 +332,10 @@ const RoutersManagement: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Status badge */}
                       <td className="px-6 py-4">
                         <StatusBadge isActive={router.isActive} />
                       </td>
 
-                      {/* Test Connection / Granular Status */}
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-2">
                           <button
@@ -381,7 +352,6 @@ const RoutersManagement: React.FC = () => {
                             {tr.status === 'testing' ? 'Testing…' : 'Test'}
                           </button>
 
-                          {/* Granular Diagnostics Badges */}
                           {tr.status === 'online' && (
                             <span
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200 shadow-sm"
@@ -424,10 +394,8 @@ const RoutersManagement: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Actions */}
                       <td className="px-6 py-4">
                         <div className="flex items-center justify-end gap-1">
-                          {/* Setup Script Modal Button */}
                           <button
                             onClick={() => setSelectedScriptRouter(router)}
                             className="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
@@ -464,7 +432,6 @@ const RoutersManagement: React.FC = () => {
         )}
       </div>
 
-      {/* Add / Edit Modal */}
       {showModal && (
         <div
           role="dialog"
@@ -472,7 +439,6 @@ const RoutersManagement: React.FC = () => {
           className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4"
         >
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
-            {/* Modal header */}
             <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center">
@@ -491,7 +457,6 @@ const RoutersManagement: React.FC = () => {
               </button>
             </div>
 
-            {/* Form */}
             <form onSubmit={handleSubmit} className="px-6 py-5 space-y-4">
               {!editing && (
                 <div className="p-3 bg-indigo-50/70 border border-indigo-100 rounded-xl flex items-start gap-2.5 text-xs text-indigo-900">
@@ -503,7 +468,6 @@ const RoutersManagement: React.FC = () => {
                 </div>
               )}
 
-              {/* Name */}
               <div>
                 <label htmlFor="router-name-input" className="block text-sm font-medium text-gray-700 mb-1">
                   Router Name <span className="text-red-400">*</span>
@@ -519,7 +483,6 @@ const RoutersManagement: React.FC = () => {
                 />
               </div>
 
-              {/* Location */}
               <div>
                 <label htmlFor="router-location-input" className="block text-sm font-medium text-gray-700 mb-1">
                   Location <span className="text-red-400">*</span>
@@ -535,7 +498,6 @@ const RoutersManagement: React.FC = () => {
                 />
               </div>
 
-              {/* Optional Advanced Settings Toggle for Create / Direct for Edit */}
               {!editing ? (
                 <div>
                   <button
@@ -628,7 +590,6 @@ const RoutersManagement: React.FC = () => {
                   )}
                 </div>
               ) : (
-                /* Editing mode: Show full network fields */
                 <div className="space-y-4 pt-1 border-t border-gray-100">
                   <div className="grid grid-cols-3 gap-3">
                     <div className="col-span-2">
@@ -703,7 +664,6 @@ const RoutersManagement: React.FC = () => {
                 </div>
               )}
 
-              {/* Actions */}
               <div className="flex gap-3 pt-2">
                 <button
                   type="button"
@@ -726,7 +686,6 @@ const RoutersManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Provisioning Script Modal */}
       <ProvisioningScriptModal
         isOpen={!!selectedScriptRouter}
         onClose={() => setSelectedScriptRouter(null)}

@@ -92,7 +92,6 @@ describe('Plan API with routerId - Integration Tests', () => {
     await prisma.$disconnect();
   });
 
-  // Slice 1: Admin POST /api/admin/plans requires and validates routerId
   test('POST /api/admin/plans rejects request when routerId is missing', async () => {
     const res = await fetch(`${adminBaseUrl}/plans`, {
       method: 'POST',
@@ -161,7 +160,6 @@ describe('Plan API with routerId - Integration Tests', () => {
     assert.equal(body.data.routerId, testRouterId);
     assert.equal(body.data.name, 'Valid Router Plan');
 
-    // Verify persisted in DB
     const persisted = await prisma.plan.findUnique({
       where: { id: body.data.id }
     });
@@ -169,7 +167,6 @@ describe('Plan API with routerId - Integration Tests', () => {
     assert.equal(persisted?.routerId, testRouterId);
   });
 
-  // Slice 2: Admin PUT /api/admin/plans/:id accepts and validates routerId updates
   test('PUT /api/admin/plans/:id rejects routerId update when router does not exist', async () => {
     const plan = await prisma.plan.create({
       data: {
@@ -234,7 +231,6 @@ describe('Plan API with routerId - Integration Tests', () => {
     assert.equal(updated?.routerId, secondRouterId);
   });
 
-  // Slice 3: Public GET /api/public/plans includes routerId, router name, and router location
   test('GET /api/public/plans response includes routerId, router name, and router location for each plan', async () => {
     const plan = await prisma.plan.create({
       data: {
@@ -262,7 +258,6 @@ describe('Plan API with routerId - Integration Tests', () => {
     assert.equal(foundPlan.router.location, 'Building Alpha');
   });
 
-  // Slice 4: Admin GET /api/admin/plans response includes router name for each plan
   test('GET /api/admin/plans response includes router name for each plan', async () => {
     const plan = await prisma.plan.create({
       data: {

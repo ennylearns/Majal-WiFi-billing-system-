@@ -20,25 +20,21 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Security middleware
 app.use(helmet());
 app.use(cors({
   origin: process.env.FRONTEND_URL || 'http://localhost:3000',
   credentials: true
 }));
 
-// Rate limiting
 const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: process.env.NODE_ENV === 'development' ? 1000 : 100, // Higher limit for development
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'development' ? 1000 : 100,
   skip: (req) => {
-    // Skip rate limiting for auth endpoints in development
     return process.env.NODE_ENV === 'development' && req.path.includes('/auth/');
   }
 });
 app.use(limiter);
 
-// Body parsing middleware
 app.use(express.json({
   limit: '10mb',
   verify: (req: any, _res, buf) => {
@@ -47,7 +43,6 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ extended: true }));
 
-// Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/plans', planRoutes);
 app.use('/api/payments', paymentRoutes);
@@ -55,15 +50,12 @@ app.use('/api/sessions', sessionRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/public', publicRoutes);
 
-// Health check
 app.get('/health', (req, res) => {
   res.json({ status: 'OK', timestamp: new Date().toISOString() });
 });
 
-// Error handling
 app.use(errorHandler);
 
-// Cron jobs
 cron.schedule('*/5 * * * *', () => {
   sessionCleanup();
 });

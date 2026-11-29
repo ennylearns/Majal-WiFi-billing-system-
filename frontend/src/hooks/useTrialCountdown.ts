@@ -1,23 +1,14 @@
 import { useState, useEffect, useRef } from 'react'
 
 export interface CountdownState {
-  /** Formatted countdown string "MM:SS". Empty string when not active. */
   display: string
-  /** Remaining seconds (0 when expired). */
   remainingSeconds: number
-  /** True once the countdown has reached 00:00. */
   isExpired: boolean
-  /** True when fewer than 2 minutes remain (warning threshold). */
   isWarning: boolean
 }
 
-const WARNING_THRESHOLD_SECONDS = 120 // 2 minutes
+const WARNING_THRESHOLD_SECONDS = 120
 
-/**
- * Ticks down from the given `endTime` ISO string every second.
- * Returns a `CountdownState` object; `isExpired` flips to `true` when
- * the timer hits 00:00 and fires the optional `onExpire` callback once.
- */
 export function useTrialCountdown(
   endTime: string | undefined | null,
   onExpire?: () => void
@@ -31,12 +22,10 @@ export function useTrialCountdown(
   const onExpireRef = useRef(onExpire)
   const expiredFiredRef = useRef(false)
 
-  // Keep callback ref fresh without resetting the timer
   useEffect(() => {
     onExpireRef.current = onExpire
   }, [onExpire])
 
-  // Reset whenever endTime changes
   useEffect(() => {
     expiredFiredRef.current = false
     setRemainingSeconds(computeRemaining())
@@ -48,7 +37,6 @@ export function useTrialCountdown(
         const next = Math.max(0, prev - 1)
         if (next === 0 && !expiredFiredRef.current) {
           expiredFiredRef.current = true
-          // Fire asynchronously to avoid setState-inside-setState
           setTimeout(() => onExpireRef.current?.(), 0)
         }
         return next

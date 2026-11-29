@@ -23,7 +23,6 @@ vi.mock('react-hot-toast', () => ({
   },
 }))
 
-// Mock the countdown hook so portal tests are not time-dependent
 const mockCountdown = vi.hoisted(() => ({
   display: '09:42',
   remainingSeconds: 582,
@@ -200,7 +199,6 @@ describe('CustomerPortal Component', () => {
     expect(card).toHaveClass('rounded-card')
     expect(card).toHaveClass('shadow-card')
 
-    // Click to select
     fireEvent.click(card!)
     expect(card).toHaveClass('border-primary')
     expect(card).toHaveClass('ring-2')
@@ -289,7 +287,6 @@ describe('CustomerPortal Component', () => {
       expect(screen.getByTestId('identity-prompt-modal')).toBeInTheDocument()
     })
 
-    // Try submitting without filling inputs
     fireEvent.click(screen.getByRole('button', { name: /Continue to Payment/i }))
 
     expect(screen.getByText(/Phone number is required/i)).toBeInTheDocument()
@@ -490,7 +487,6 @@ describe('CustomerPortal – Trial Countdown Banner', () => {
       success: true,
       data: { message: 'Connected', session: {} },
     })
-    // Reset countdown mock to non-warning state
     Object.assign(mockCountdown, {
       display: '09:42',
       remainingSeconds: 582,
@@ -539,7 +535,6 @@ describe('CustomerPortal – Trial Countdown Banner', () => {
     await waitFor(() => {
       const timer = screen.getByTestId('trial-countdown')
       expect(timer).toHaveTextContent('01:30')
-      // Warning pulse class applied
       expect(timer).toHaveClass('animate-pulse')
     })
   })

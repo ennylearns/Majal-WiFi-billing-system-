@@ -49,18 +49,14 @@ describe('PaymentsManagement Component', () => {
 
     expect(adminAPI.getPayments).toHaveBeenCalledTimes(1)
 
-    // Verify "Export Report" button is removed
     expect(screen.queryByText(/Export Report/i)).not.toBeInTheDocument()
 
-    // Verify KPI cards reflect the aggregate totals (15000 revenue, 25 count, 3 pending, 2 failed)
-    // rather than reducing over the 1 paginated payment
     await waitFor(() => {
       expect(screen.getByText('25')).toBeInTheDocument()
       expect(screen.getByText('3')).toBeInTheDocument()
       expect(screen.getByText('2')).toBeInTheDocument()
     })
 
-    // Check revenue formatted currency
     expect(screen.getByText(/15,000/)).toBeInTheDocument()
   })
 })

@@ -1,6 +1,5 @@
 import { PrismaClient } from '@prisma/client';
 
-// Ensure BigInt serialization does not fail across JSON responses
 (BigInt.prototype as any).toJSON = function () {
   return Number(this);
 };

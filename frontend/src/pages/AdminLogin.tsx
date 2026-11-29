@@ -43,7 +43,6 @@ const AdminLogin: React.FC = () => {
     <div className="bg-surface-canvas flex items-center justify-center min-h-screen p-4">
       <div className="w-full max-w-[400px]">
         <div className="bg-surface-card rounded-card border border-border-subtle shadow-card w-full max-w-[400px] p-8">
-          {/* Logo block */}
           <div className="flex flex-col items-center text-center mb-6">
             <div className="flex items-center gap-2.5 mb-3">
               <div className="w-9 h-9 rounded-lg bg-primary flex items-center justify-center text-white shadow-sm">
@@ -67,7 +66,6 @@ const AdminLogin: React.FC = () => {
             </p>
           </div>
 
-          {/* Error message display */}
           {error && (
             <div className="mb-4 p-2.5 rounded-control bg-status-danger-bg border border-status-danger-border text-status-danger text-sm text-center">
               {error}

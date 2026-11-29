@@ -53,7 +53,6 @@ const PaymentsManagement: React.FC = () => {
 
   return (
     <div className="space-y-6 sm:space-y-8">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-2">
         <div>
           <h1 className="text-3xl font-bold bg-gradient-to-r from-gray-900 via-indigo-900 to-purple-900 bg-clip-text text-transparent">Payments Management</h1>
@@ -61,7 +60,6 @@ const PaymentsManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
         <div className="bg-gradient-to-br from-emerald-50 to-green-50 rounded-2xl border border-emerald-100 p-6 hover:shadow-xl hover:scale-105 transition-all duration-300">
           <div className="flex items-center justify-between mb-4">
@@ -124,7 +122,6 @@ const PaymentsManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* Filters */}
       <div className="bg-white/70 backdrop-blur-sm rounded-2xl border border-white/50 shadow-xl p-6">
         <div className="flex flex-col sm:flex-row gap-4">
           <div className="w-full sm:w-64">
@@ -147,7 +144,6 @@ const PaymentsManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* Payments Table */}
       <div className="bg-white/70 backdrop-blur-sm rounded-2xl border border-white/50 shadow-xl overflow-hidden">
         <div className="px-6 py-5 border-b border-gray-100 bg-gradient-to-r from-indigo-50 to-purple-50">
           <div className="flex items-center">
@@ -165,7 +161,6 @@ const PaymentsManagement: React.FC = () => {
           </div>
         ) : (
           <>
-            {/* Desktop Table */}
             <div className="hidden lg:block overflow-x-auto">
               <table className="w-full">
                 <thead className="bg-gray-50 border-b border-gray-200">
@@ -242,7 +237,6 @@ const PaymentsManagement: React.FC = () => {
               </table>
             </div>
             
-            {/* Mobile Cards */}
             <div className="lg:hidden divide-y divide-gray-100">
               {payments.map((payment) => (
                 <div key={payment.id} className="p-4 hover:bg-gray-50 transition-colors">
@@ -296,7 +290,6 @@ const PaymentsManagement: React.FC = () => {
           </>
         )}
 
-        {/* Pagination */}
         {totalPages > 1 && (
           <div className="px-4 sm:px-6 py-4 border-t border-gray-200 bg-gray-50 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="text-sm text-gray-700">

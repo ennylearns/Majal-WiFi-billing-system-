@@ -23,7 +23,6 @@ describe('Public Trial Routes - /api/public/trial', () => {
 
   before(async () => {
     process.env.MOCK_SERVICES = 'true';
-    // Stub RouterOS API so network calls do not attempt to contact real MikroTik
     writtenCommands = [];
     origConnect = RouterOSAPI.prototype.connect;
     origClose = RouterOSAPI.prototype.close;
@@ -59,7 +58,6 @@ describe('Public Trial Routes - /api/public/trial', () => {
     const port = (server.address() as AddressInfo).port;
     baseUrl = `http://127.0.0.1:${port}/api/public/trial`;
 
-    // Ensure a test router exists in the DB
     let router = await prisma.router.findFirst({ where: { isActive: true } });
     if (!router) {
       router = await prisma.router.create({
@@ -127,7 +125,6 @@ describe('Public Trial Routes - /api/public/trial', () => {
     assert.ok(body.data?.session?.id);
     assert.ok(body.data?.session?.sessionToken);
 
-    // Verify RouterOS commands
     const profileCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/profile/add');
     assert.ok(profileCmd, 'Should add profile on router');
     assert.ok(profileCmd.args?.includes('=name=trial_10m'));
@@ -138,7 +135,6 @@ describe('Public Trial Routes - /api/public/trial', () => {
     assert.ok(userCmd, 'Should add hotspot user on router');
     assert.ok(userCmd.args?.includes('=profile=trial_10m'));
 
-    // Verify DB record
     const saved = await prisma.session.findUnique({
       where: { id: body.data.session.id },
     });
@@ -150,7 +146,6 @@ describe('Public Trial Routes - /api/public/trial', () => {
   test('POST /api/public/trial/start rejects with 429 when MAC is in 24-hour cooldown', async () => {
     const cooldownMac = `00:22:33:44:55:${Math.floor(10 + Math.random() * 89)}`;
 
-    // First trial start succeeds
     const res1 = await fetch(`${baseUrl}/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -161,7 +156,6 @@ describe('Public Trial Routes - /api/public/trial', () => {
     });
     assert.equal(res1.status, 201);
 
-    // Second trial start within 24 hours should be rejected with 429
     const res2 = await fetch(`${baseUrl}/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -193,14 +187,12 @@ describe('Public Trial Routes - /api/public/trial', () => {
     ).join(':');
     await prisma.session.deleteMany({ where: { macAddress: freshMac } });
 
-    // 1. Fresh MAC => ELIGIBLE
     const res1 = await fetch(`${baseUrl}/status?macAddress=${freshMac}`);
     assert.equal(res1.status, 200);
     const body1 = (await res1.json()) as any;
     assert.equal(body1.data?.status, 'ELIGIBLE');
     assert.equal(body1.data?.isEligible, true);
 
-    // 2. Start trial => now ACTIVE
     await fetch(`${baseUrl}/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -219,7 +211,6 @@ describe('Public Trial Routes - /api/public/trial', () => {
   });
 
   test('completing a payment during an active trial upgrades the session and router seamlessly without duplicate sessions', async () => {
-    // 1. Ensure a paid plan exists
     let paidPlan = await prisma.plan.findFirst({
       where: { routerId: testRouterId, isActive: true },
     });
@@ -239,7 +230,6 @@ describe('Public Trial Routes - /api/public/trial', () => {
 
     const clientMac = `00:99:${Math.floor(10 + Math.random() * 89)}:${Math.floor(10 + Math.random() * 89)}:${Math.floor(10 + Math.random() * 89)}:${Math.floor(10 + Math.random() * 89)}`;
 
-    // 2. Start free trial
     const trialRes = await fetch(`${baseUrl}/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -253,10 +243,8 @@ describe('Public Trial Routes - /api/public/trial', () => {
     const initialSessionToken = trialBody.data.session.sessionToken;
     const initialSessionId = trialBody.data.session.id;
 
-    // Reset writtenCommands to inspect upgrade commands
     writtenCommands = [];
 
-    // 3. Initiate payment specifying clientMac
     const paymentUrl = baseUrl.replace('/trial', '/payment');
     const payInitRes = await fetch(paymentUrl, {
       method: 'POST',
@@ -273,14 +261,10 @@ describe('Public Trial Routes - /api/public/trial', () => {
     const paymentReference = payInitBody.reference;
     assert.ok(paymentReference);
 
-    // 4. Complete / Fulfill payment
     const fulfillResult = await paymentService.fulfillPayment(paymentReference);
 
-    // Assertions:
-    // a) Session token remains identical to trial session (no user re-login needed)
     assert.equal(fulfillResult.sessionToken, initialSessionToken);
 
-    // b) Session record in database is upgraded in-place
     const dbSession = await prisma.session.findUnique({
       where: { id: initialSessionId },
     });
@@ -289,11 +273,9 @@ describe('Public Trial Routes - /api/public/trial', () => {
     assert.equal(dbSession?.planId, paidPlan.id);
     assert.equal(dbSession?.status, 'ACTIVE');
 
-    // c) Expiration measured from payment time: ~1 hour from now, not original 10m
     const remainingMs = dbSession!.endTime!.getTime() - Date.now();
     assert.ok(remainingMs > 50 * 60 * 1000, 'Expiration should be ~1 hour in the future');
 
-    // d) Verify MikroTik router profile updated without disconnect
     const userSetCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/set');
     assert.ok(userSetCmd, 'Router hotspot user should be updated');
     assert.ok(userSetCmd.args?.includes(`=profile=plan_${paidPlan.id}`));
@@ -304,13 +286,11 @@ describe('Public Trial Routes - /api/public/trial', () => {
     const activeRemoveCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/active/remove');
     assert.equal(activeRemoveCmd, undefined, 'Must not disconnect active session');
 
-    // e) Verify no duplicate sessions created for this MAC
     const allSessionsForMac = await prisma.session.findMany({
       where: { macAddress: clientMac.toLowerCase() },
     });
     assert.equal(allSessionsForMac.length, 1, 'Only one session should exist for MAC after upgrade');
 
-    // f) Idempotent fulfillment check: fulfilling again returns same session
     const secondFulfill = await paymentService.fulfillPayment(paymentReference);
     assert.equal(secondFulfill.sessionToken, initialSessionToken);
     assert.equal(secondFulfill.alreadyFulfilled, true);

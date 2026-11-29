@@ -1,3 +1,7 @@
+## Coding standards
+
+Read and obey [CODING-STANDARDS.md](./CODING-STANDARDS.md) before writing or editing any code. In particular, **never write prose comments** in application code — the code is the source of truth.
+
 ## Agent skills
 
 ### Issue tracker

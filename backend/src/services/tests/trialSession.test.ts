@@ -79,7 +79,7 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
 
   test('getTrialStatus returns ACTIVE when a trial is currently running', async () => {
     const now = new Date();
-    const endTime = new Date(now.getTime() + 6 * 60 * 1000); // 6 mins remaining
+    const endTime = new Date(now.getTime() + 6 * 60 * 1000);
     const mockSession = {
       id: 'sess-active-trial',
       sessionToken: 'trial_abc123',
@@ -109,7 +109,7 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
 
   test('getTrialStatus returns COOLDOWN when trial was used 2 hours ago', async () => {
     const now = new Date();
-    const startTime = new Date(now.getTime() - 2 * 60 * 60 * 1000); // 2 hours ago
+    const startTime = new Date(now.getTime() - 2 * 60 * 60 * 1000);
     const endTime = new Date(startTime.getTime() + 10 * 60 * 1000);
     const mockSession = {
       id: 'sess-old-trial',
@@ -134,13 +134,13 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
     assert.equal(status.status, 'COOLDOWN');
     assert.equal(status.isEligible, false);
     assert.equal(status.inCooldown, true);
-    assert.equal(status.remainingHours, 22); // 24 - 2 = 22 hours remaining
+    assert.equal(status.remainingHours, 22);
     assert.ok(status.remainingMinutes !== undefined);
   });
 
   test('getTrialStatus returns ELIGIBLE when trial was used > 24 hours ago', async () => {
     const now = new Date();
-    const startTime = new Date(now.getTime() - 25 * 60 * 60 * 1000); // 25 hours ago
+    const startTime = new Date(now.getTime() - 25 * 60 * 60 * 1000);
     const endTime = new Date(startTime.getTime() + 10 * 60 * 1000);
     const mockSession = {
       id: 'sess-yesterday-trial',
@@ -153,7 +153,6 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
 
     const mockPrisma: any = {
       session: {
-        // query for startTime >= 24h ago will return null in Prisma
         findFirst: async ({ where }: any) => {
           if (where.startTime?.gte && where.startTime.gte > startTime) {
             return null;
@@ -188,7 +187,7 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
         findUnique: async () => mockRouter,
       },
       session: {
-        findFirst: async () => null, // no previous trial
+        findFirst: async () => null,
         create: async ({ data }: any) => {
           createdSessionData = data;
           return {
@@ -212,20 +211,16 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
     assert.equal(createdSessionData.isTrial, true);
     assert.equal(createdSessionData.status, 'ACTIVE');
 
-    // Check duration is exactly 10 minutes
     const startMs = createdSessionData.startTime.getTime();
     const endMs = createdSessionData.endTime.getTime();
     assert.equal(endMs - startMs, 10 * 60 * 1000);
 
-    // Verify RouterOS calls:
-    // 1. profile add with rate-limit=2M/1M and session-timeout=10m
     const profileCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/profile/add');
     assert.ok(profileCmd, 'Expected profile add command');
     assert.ok(profileCmd.args?.includes('=name=trial_10m'));
     assert.ok(profileCmd.args?.includes('=rate-limit=2M/1M'));
     assert.ok(profileCmd.args?.includes('=session-timeout=10m'));
 
-    // 2. user add with profile=trial_10m and token
     const userCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/add');
     assert.ok(userCmd, 'Expected hotspot user add command');
     assert.ok(userCmd.args?.includes(`=name=${result.session.sessionToken}`));
@@ -234,7 +229,7 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
 
   test('startTrialSession rejects with TrialCooldownError when MAC used trial within 24 hours', async () => {
     const now = new Date();
-    const startTime = new Date(now.getTime() - 4 * 60 * 60 * 1000); // 4 hours ago
+    const startTime = new Date(now.getTime() - 4 * 60 * 60 * 1000);
     const mockSession = {
       id: 'sess-recent',
       macAddress: 'aa:bb:cc:dd:ee:ff',
@@ -294,7 +289,7 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
       router: mockRouter,
     };
 
-    const initialStartTime = new Date(Date.now() - 5 * 60 * 1000); // 5 mins ago
+    const initialStartTime = new Date(Date.now() - 5 * 60 * 1000);
     const trialEndTime = new Date(initialStartTime.getTime() + 10 * 60 * 1000);
 
     const mockTrialSession = {
@@ -342,28 +337,22 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
     const beforeUpgrade = Date.now();
     const result = await service.upgradeTrialSession('trial-sess-1', 'plan-3hours', 'user-paying-123');
 
-    // Verification 1: sessionToken unchanged
     assert.equal(result.sessionToken, 'trial_abc123');
 
-    // Verification 2: isTrial marked false
     assert.equal(updatedData.isTrial, false);
     assert.equal(updatedData.planId, 'plan-3hours');
     assert.equal(updatedData.userId, 'user-paying-123');
     assert.equal(updatedData.status, 'ACTIVE');
 
-    // Verification 3: duration measured from payment/upgrade time (3 hours from now)
     const newEndMs = updatedData.endTime.getTime();
     const expectedEndMs = beforeUpgrade + 3 * 3600 * 1000;
     assert.ok(Math.abs(newEndMs - expectedEndMs) < 5000, 'endTime should be ~3 hours from upgrade time');
 
-    // Verification 4: RouterOS commands update profile without tearing down connection
-    // Profile created for paid plan
     const profileCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/profile/add');
     assert.ok(profileCmd, 'Should add profile for paid plan');
     assert.ok(profileCmd.args?.includes('=name=plan_plan-3hours'));
     assert.ok(profileCmd.args?.includes('=rate-limit=5M/5M'));
 
-    // User profile updated with set, NOT remove or disconnect
     const userSetCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/set');
     assert.ok(userSetCmd, 'Should call /ip/hotspot/user/set');
     assert.ok(userSetCmd.args?.includes('=profile=plan_plan-3hours'));
@@ -397,7 +386,7 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
 
   test('upgraded trial session (wasTrial: true, isTrial: false) maintains 24h cooldown', async () => {
     const now = new Date();
-    const startTime = new Date(now.getTime() - 1 * 60 * 60 * 1000); // upgraded 1 hour ago
+    const startTime = new Date(now.getTime() - 1 * 60 * 60 * 1000);
     const mockUpgradedSession = {
       id: 'sess-upgraded',
       macAddress: '00:11:22:33:44:55',
@@ -406,7 +395,7 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
       isTrial: false,
       wasTrial: true,
       startTime,
-      endTime: new Date(now.getTime() + 5 * 60 * 60 * 1000), // active paid session
+      endTime: new Date(now.getTime() + 5 * 60 * 60 * 1000),
       status: 'ACTIVE',
     };
 
@@ -419,7 +408,6 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
     const service = new SessionService(mockPrisma);
     const status = await service.getTrialStatus('00:11:22:33:44:55');
 
-    // Must be in COOLDOWN, not ELIGIBLE and not ACTIVE trial countdown
     assert.equal(status.status, 'COOLDOWN');
     assert.equal(status.isEligible, false);
     assert.equal(status.inCooldown, true);

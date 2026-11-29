@@ -82,8 +82,7 @@ describe('ProvisioningScriptService - generateProvisioningScript', () => {
 
   test('ensures all resource creation blocks are idempotent', () => {
     const script = generateProvisioningScript(baseRouter);
-    // Every :if check has an else block or find guard
-    assert.ok(!script.includes('add name="wg-majal"\n')); // Not unshielded
+    assert.ok(!script.includes('add name="wg-majal"\n'));
     assert.ok(script.includes(':if ([:len [/file find name="hotspot/login.html"]] > 0)'));
   });
 });

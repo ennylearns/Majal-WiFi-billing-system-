@@ -2,10 +2,8 @@ const { execSync } = require('child_process');
 
 console.log('🧪 Testing COLLOSPOT Setup...\n');
 
-// Test Node.js version
 console.log('📦 Node.js version:', process.version);
 
-// Test backend dependencies
 try {
   console.log('🔧 Testing backend dependencies...');
   execSync('cd backend && npm list --depth=0', { stdio: 'pipe' });
@@ -14,7 +12,6 @@ try {
   console.log('❌ Backend dependencies issue');
 }
 
-// Test frontend dependencies
 try {
   console.log('🎨 Testing frontend dependencies...');
   execSync('cd frontend && npm list --depth=0', { stdio: 'pipe' });
@@ -23,7 +20,6 @@ try {
   console.log('❌ Frontend dependencies issue');
 }
 
-// Test TypeScript compilation
 try {
   console.log('📝 Testing TypeScript compilation...');
   execSync('cd backend && npx tsc --noEmit', { stdio: 'pipe' });

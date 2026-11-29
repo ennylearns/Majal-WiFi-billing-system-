@@ -11,7 +11,6 @@ describe('SettingsPage Component', () => {
       </MemoryRouter>
     )
 
-    // General tab is active by default
     const businessNameInput = screen.getByLabelText(/business \/ system name/i)
     expect(businessNameInput).toHaveAttribute('readOnly')
 
@@ -21,7 +20,6 @@ describe('SettingsPage Component', () => {
     const supportEmailInput = screen.getByLabelText(/support email/i)
     expect(supportEmailInput).toHaveAttribute('readOnly')
 
-    // No Save / Save Changes button
     expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument()
   })
 
@@ -32,7 +30,6 @@ describe('SettingsPage Component', () => {
       </MemoryRouter>
     )
 
-    // Switch to Bachs tab
     const bachsTab = screen.getByRole('button', { name: /bachs/i })
     fireEvent.click(bachsTab)
 
@@ -48,7 +45,6 @@ describe('SettingsPage Component', () => {
     expect(webhookInput).toHaveAttribute('readOnly')
     expect(webhookInput).toHaveValue('/api/public/payment/webhook')
 
-    // No Save button
     expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument()
   })
 
@@ -59,24 +55,19 @@ describe('SettingsPage Component', () => {
       </MemoryRouter>
     )
 
-    // Switch to Router tab
     const routerTab = screen.getByRole('button', { name: /router/i })
     fireEvent.click(routerTab)
 
-    // Navigational card with link to /admin/routers
     const navLink = screen.getByRole('link', { name: /routers/i })
     expect(navLink).toHaveAttribute('href', '/admin/routers')
 
-    // Old form inputs must be gone
     expect(screen.queryByLabelText(/router ip address/i)).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/api port/i)).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument()
 
-    // Test Connection button must be removed
     expect(screen.queryByRole('button', { name: /test connection/i })).not.toBeInTheDocument()
 
-    // No Save button
     expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument()
   })
 

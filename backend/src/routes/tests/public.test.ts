@@ -112,7 +112,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     assert.equal(res.status, 200);
     const body = await res.json() as any;
 
-    // Check that reference and access_code are returned
     const reference = body.reference || body.data?.reference;
     const accessCode = body.access_code || body.data?.access_code;
 
@@ -120,7 +119,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     assert.ok(accessCode, 'Expected access_code in response');
     assert.match(reference, /^chk_mock_/);
 
-    // Verify payment record in DB
     const payment = await prisma.payment.findFirst({
       where: { checkoutRequestId: reference }
     });
@@ -134,7 +132,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     const secret = process.env.BACHS_WEBHOOK_SECRET || 'bachs_public_test_secret';
     const testReference = 'chk_webhook_' + Date.now();
 
-    // Create a user and a pending payment
     const user = await prisma.user.create({
       data: {
         phone: `+2547${Math.floor(10000000 + Math.random() * 90000000)}`,
@@ -180,14 +177,12 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
 
     assert.equal(res.status, 200);
 
-    // Verify payment updated to COMPLETED
     const updatedPayment = await prisma.payment.findUnique({
       where: { id: payment.id }
     });
     assert.equal(updatedPayment?.status, 'COMPLETED');
     assert.equal(updatedPayment?.paymentReference, testReference);
 
-    // Verify session created
     const session = await prisma.session.findFirst({
       where: {
         userId: user.id,
@@ -246,7 +241,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
       }
     });
 
-    // Create session (as would be created by webhook)
     const existingSession = await prisma.session.create({
       data: {
         userId: user.id,
@@ -290,7 +284,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     const crypto = await import('crypto');
     const secret = process.env.BACHS_WEBHOOK_SECRET || 'bachs_public_test_secret';
 
-    // 1. Initiate payment (as portal does when clicking Pay)
     const initRes = await fetch(`${baseUrl}/payment`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -306,13 +299,11 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     assert.ok(reference);
     assert.ok(accessCode);
 
-    // 2. Initial polling returns pending
     const statusPendingRes = await fetch(`${baseUrl}/payment/status/${reference}`);
     assert.equal(statusPendingRes.status, 200);
     const statusPendingBody = await statusPendingRes.json() as any;
     assert.equal(statusPendingBody.data.status, 'pending');
 
-    // 3. Webhook delivers collection.succeeded
     const payment = await prisma.payment.findFirst({ where: { checkoutRequestId: reference } });
     assert.ok(payment);
     const timestamp = String(Math.floor(Date.now() / 1000));
@@ -342,7 +333,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     });
     assert.equal(webhookRes.status, 200);
 
-    // 4. Polling returns completed and sessionToken
     const statusCompletedRes = await fetch(`${baseUrl}/payment/status/${reference}`);
     assert.equal(statusCompletedRes.status, 200);
     const statusCompletedBody = await statusCompletedRes.json() as any;
@@ -350,7 +340,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     const sessionToken = statusCompletedBody.data.sessionToken;
     assert.ok(sessionToken);
 
-    // 5. Connect to internet with sessionToken
     const connectRes = await fetch(`${baseUrl}/connect`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -364,7 +353,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
   });
 
   test('GET /api/public/routers returns active routers without exposing credentials', async () => {
-    // Create an active router and an inactive router
     const activeRouter = await prisma.router.create({
       data: {
         name: 'Public Test Active Router',
@@ -407,7 +395,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
   });
 
   test('GET /api/public/plans filters by routerId and router query params', async () => {
-    // Create two test routers
     const routerA = await prisma.router.create({
       data: {
         name: 'Router Alpha',
@@ -432,7 +419,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
       }
     });
 
-    // Create plan on routerA
     const planA = await prisma.plan.create({
       data: {
         name: 'Plan Alpha Only',
@@ -445,7 +431,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
       }
     });
 
-    // Create plan on routerB
     const planB = await prisma.plan.create({
       data: {
         name: 'Plan Beta Only',
@@ -458,7 +443,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
       }
     });
 
-    // 1. Fetch with ?routerId=<routerA.id>
     const resId = await fetch(`${baseUrl}/plans?routerId=${routerA.id}`);
     assert.equal(resId.status, 200);
     const bodyId = await resId.json() as any;
@@ -466,7 +450,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     assert.ok(bodyId.data.some((p: any) => p.id === planA.id));
     assert.ok(!bodyId.data.some((p: any) => p.id === planB.id));
 
-    // 2. Fetch with ?router=Router Alpha (by name)
     const resName = await fetch(`${baseUrl}/plans?router=${encodeURIComponent('Router Alpha')}`);
     assert.equal(resName.status, 200);
     const bodyName = await resName.json() as any;
@@ -474,7 +457,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     assert.ok(bodyName.data.some((p: any) => p.id === planA.id));
     assert.ok(!bodyName.data.some((p: any) => p.id === planB.id));
 
-    // 3. Fetch with ?router=South Zone (by location)
     const resLoc = await fetch(`${baseUrl}/plans?router=${encodeURIComponent('South Zone')}`);
     assert.equal(resLoc.status, 200);
     const bodyLoc = await resLoc.json() as any;
@@ -482,7 +464,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     assert.ok(bodyLoc.data.some((p: any) => p.id === planB.id));
     assert.ok(!bodyLoc.data.some((p: any) => p.id === planA.id));
 
-    // 4. Fetch with unrecognized router
     const resUnrec = await fetch(`${baseUrl}/plans?router=NonexistentLocation12345`);
     assert.equal(resUnrec.status, 200);
     const bodyUnrec = await resUnrec.json() as any;
