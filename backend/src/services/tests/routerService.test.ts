@@ -3,15 +3,14 @@ import assert from 'node:assert/strict';
 import {
   RouterService,
   defaultRouterService,
-  CreateRouterInput,
-  UpdateRouterInput,
   DeleteRouterResult,
 } from '../routerService';
-import { WireguardService } from '../wireguardService';
+import { FakeWireguard } from '../wireguardClient';
+import { deriveWireguardPublicKey } from '../wireguardUtils';
 
 describe('RouterService - Foundation, CRUD and Rollback', () => {
   let mockPrisma: any;
-  let mockWireguard: any;
+  let fakeWireguard: FakeWireguard;
   let service: RouterService;
 
   beforeEach(() => {
@@ -28,17 +27,8 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       },
     };
 
-    mockWireguard = {
-      generateKeyPair: () => ({
-        publicKey: 'mockPubKeyBase64=',
-        privateKey: 'mockPrivKeyBase64=',
-      }),
-      allocateTunnelIp: () => '10.8.0.2',
-      addPeer: async () => {},
-      removePeer: async () => {},
-    };
-
-    service = new RouterService(mockPrisma, mockWireguard);
+    fakeWireguard = new FakeWireguard({ subnet: '10.8.0.0/24' });
+    service = new RouterService(mockPrisma, fakeWireguard);
   });
 
   test('constructor instantiates with defaults when dependencies omitted', () => {
@@ -61,12 +51,10 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       queryArgs = args;
       return mockRouters;
     };
-    mockWireguard.getAllPeerHandshakes = async () =>
-      new Map([
-        ['pk-online', { isConnected: true, lastHandshakeTime: recentHandshake }],
-        ['pk-pending', { isConnected: false, lastHandshakeTime: null }],
-        ['pk-offline', { isConnected: false, lastHandshakeTime: staleHandshake }],
-      ]);
+
+    fakeWireguard.setHandshake('pk-online', recentHandshake);
+    fakeWireguard.setHandshake('pk-pending', null);
+    fakeWireguard.setHandshake('pk-offline', staleHandshake);
 
     const result = await service.listRouters();
     assert.deepEqual(queryArgs, { orderBy: { createdAt: 'desc' } });
@@ -94,11 +82,6 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
   });
 
   test('createRouter generates credentials, keypair, allocates tunnel IP, creates DB record and registers peer', async () => {
-    let peerAdded: { publicKey: string; tunnelIp: string } | null = null;
-    mockWireguard.addPeer = async (pubKey: string, ip: string) => {
-      peerAdded = { publicKey: pubKey, tunnelIp: ip };
-    };
-
     let createdData: any;
     mockPrisma.router.findMany = async () => [{ wgTunnelIp: '10.8.0.1' }];
     mockPrisma.router.create = async ({ data }: any) => {
@@ -116,16 +99,15 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     assert.equal(createdData.location, 'Nairobi HQ');
     assert.equal(createdData.host, '10.8.0.2');
     assert.equal(createdData.port, 8728);
-    assert.ok(createdData.username.startsWith('router_'), 'username should have router_ prefix');
-    assert.ok(createdData.password.length >= 16, 'password should be auto-generated');
-    assert.equal(createdData.wgPublicKey, 'mockPubKeyBase64=');
-    assert.equal(createdData.wgPrivateKey, 'mockPrivKeyBase64=');
+    assert.ok(createdData.username.startsWith('router_'));
+    assert.ok(createdData.password.length >= 16);
+    assert.equal(deriveWireguardPublicKey(createdData.wgPrivateKey), createdData.wgPublicKey);
     assert.equal(createdData.wgTunnelIp, '10.8.0.2');
 
-    assert.deepEqual(peerAdded, {
-      publicKey: 'mockPubKeyBase64=',
-      tunnelIp: '10.8.0.2',
-    });
+    const registeredPeer = fakeWireguard.getPeer(createdData.wgPublicKey);
+    assert.ok(registeredPeer);
+    assert.equal(registeredPeer.publicKey, createdData.wgPublicKey);
+    assert.equal(registeredPeer.tunnelIp, '10.8.0.2');
   });
 
   test('createRouter respects custom port, username, password and host when provided', async () => {
@@ -136,7 +118,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       return { id: 'r2', ...data };
     };
 
-    const router = await service.createRouter({
+    await service.createRouter({
       name: 'Custom Router',
       location: 'Site B',
       port: 9999,
@@ -200,9 +182,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       return { id: where.id };
     };
 
-    mockWireguard.addPeer = async () => {
-      throw new Error('WireGuard interface error: wg set failed');
-    };
+    fakeWireguard.setFailAddPeer('WireGuard interface error: wg set failed');
 
     await assert.rejects(
       async () => {
@@ -214,11 +194,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       { message: 'WireGuard interface error: wg set failed' }
     );
 
-    assert.equal(
-      deletedId,
-      'created-router-123',
-      'Should delete created router record on failure'
-    );
+    assert.equal(deletedId, 'created-router-123');
   });
 
   test('deleteRouter throws descriptive error when router does not exist', async () => {
@@ -238,6 +214,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       wgPublicKey: 'somePubKey=',
       isActive: true,
     };
+    await fakeWireguard.addPeer('somePubKey=', '10.8.0.2');
     mockPrisma.router.findUnique = async () => existingRouter;
     mockPrisma.session.count = async () => 2;
 
@@ -248,15 +225,15 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       return deactivatedRouter;
     };
 
-    let removePeerCalled = false;
-    mockWireguard.removePeer = async () => { removePeerCalled = true; };
-
-    const result = await service.deleteRouter('r-active') as Extract<DeleteRouterResult, { outcome: 'deactivated' }>;
+    const result = (await service.deleteRouter('r-active')) as Extract<
+      DeleteRouterResult,
+      { outcome: 'deactivated' }
+    >;
 
     assert.equal(result.outcome, 'deactivated');
     assert.deepEqual(result.router, deactivatedRouter);
-    assert.equal(updatedData.isActive, false, 'router should be set inactive');
-    assert.equal(removePeerCalled, false, 'WireGuard peer must NOT be removed on deactivation');
+    assert.equal(updatedData.isActive, false);
+    assert.ok(fakeWireguard.getPeer('somePubKey='));
   });
 
   test('deleteRouter hard-deletes router and unregisters WireGuard peer when no active sessions exist', async () => {
@@ -265,6 +242,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       wgPublicKey: 'idlePubKey=',
       isActive: true,
     };
+    await fakeWireguard.addPeer('idlePubKey=', '10.8.0.3');
     mockPrisma.router.findUnique = async () => existingRouter;
     mockPrisma.session.count = async () => 0;
 
@@ -274,14 +252,11 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       return { id: where.id };
     };
 
-    let removedKey: string | null = null;
-    mockWireguard.removePeer = async (key: string) => { removedKey = key; };
-
     const result = await service.deleteRouter('r-idle');
 
     assert.equal(result.outcome, 'deleted');
-    assert.equal(deletedId, 'r-idle', 'DB record should be hard-deleted');
-    assert.equal(removedKey, 'idlePubKey=', 'WireGuard peer should be unregistered');
+    assert.equal(deletedId, 'r-idle');
+    assert.equal(fakeWireguard.getPeer('idlePubKey='), undefined);
   });
 
   test('deleteRouter hard-deletes router without calling removePeer when wgPublicKey is absent', async () => {
@@ -295,14 +270,12 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       return { id: where.id };
     };
 
-    let removePeerCalled = false;
-    mockWireguard.removePeer = async () => { removePeerCalled = true; };
+    fakeWireguard.setFailRemovePeer('removePeer must not be called');
 
     const result = await service.deleteRouter('r-no-wg');
 
     assert.equal(result.outcome, 'deleted');
     assert.equal(deletedId, 'r-no-wg');
-    assert.equal(removePeerCalled, false, 'removePeer must not be called when no public key');
   });
 
   describe('testConnection', () => {
@@ -327,13 +300,10 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         password: 'password',
       });
 
-      mockWireguard.getPeerHandshake = async (pubKey: string) => {
-        assert.equal(pubKey, 'offlineKey=');
-        return { isConnected: false, lastHandshakeTime: null };
-      };
+      fakeWireguard.setHandshake('offlineKey=', null);
 
       let mikrotikCreated = false;
-      const customService = new RouterService(mockPrisma, mockWireguard, () => {
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => {
         mikrotikCreated = true;
         return {} as any;
       });
@@ -343,7 +313,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       assert.equal(result.success, false);
       assert.equal(result.status, 'tunnel_offline');
       assert.ok(result.error?.includes('WireGuard tunnel offline'));
-      assert.equal(mikrotikCreated, false, 'Should not attempt RouterOS connection when tunnel offline');
+      assert.equal(mikrotikCreated, false);
     });
 
     test('returns online and disconnects cleanly on successful connection when handshake active', async () => {
@@ -356,16 +326,13 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         password: 'secret',
       });
 
-      mockWireguard.getPeerHandshake = async () => ({
-        isConnected: true,
-        lastHandshakeTime: new Date(),
-      });
+      fakeWireguard.setHandshake('onlineKey=', new Date());
 
       let connectCalled = false;
       let disconnectCalled = false;
       let credentialsReceived: any;
 
-      const customService = new RouterService(mockPrisma, mockWireguard, (creds) => {
+      const customService = new RouterService(mockPrisma, fakeWireguard, (creds) => {
         credentialsReceived = creds;
         return {
           connect: async () => { connectCalled = true; },
@@ -398,7 +365,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         password: 'wrong',
       });
 
-      const customService = new RouterService(mockPrisma, mockWireguard, () => ({
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => ({
         connect: async () => {
           throw new Error('cannot log in: invalid user name or password');
         },
@@ -422,7 +389,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         password: 'password',
       });
 
-      const customService = new RouterService(mockPrisma, mockWireguard, () => ({
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => ({
         connect: async () => {
           throw new Error('connect ECONNREFUSED 192.168.1.99:8728');
         },
@@ -470,7 +437,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         },
       ];
 
-      const customService = new RouterService(mockPrisma, mockWireguard, () => ({
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => ({
         getActiveUsers: async () => mockUsers,
       } as any));
 
@@ -530,7 +497,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         return '# Custom Script Output';
       };
 
-      const customService = new RouterService(mockPrisma, mockWireguard, undefined, customGenerator);
+      const customService = new RouterService(mockPrisma, fakeWireguard, undefined, customGenerator);
       const script = await customService.generateProvisioningScript('r-prov-custom', {
         portalDomain: 'custom.portal.com',
       });
@@ -541,4 +508,3 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     });
   });
 });
-

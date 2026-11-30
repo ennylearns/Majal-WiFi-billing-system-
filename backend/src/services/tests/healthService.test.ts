@@ -1,6 +1,7 @@
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { HealthService } from '../healthService';
+import { FakeWireguard } from '../wireguardClient';
 
 describe('HealthService Unit Tests', () => {
   const originalEnv = { ...process.env };
@@ -16,9 +17,9 @@ describe('HealthService Unit Tests', () => {
   describe('PostgreSQL Check', () => {
     test('returns ok with message when prisma $queryRaw succeeds', async () => {
       const stubPrisma = {
-        $queryRaw: async () => [{ '?column?': 1 }]
+        $queryRaw: async () => [{ '?column?': 1 }],
       };
-      const service = new HealthService(stubPrisma);
+      const service = new HealthService(stubPrisma, new FakeWireguard());
       const result = await service.checkPostgres();
 
       assert.equal(result.status, 'ok');
@@ -29,9 +30,9 @@ describe('HealthService Unit Tests', () => {
       const stubPrisma = {
         $queryRaw: async () => {
           throw new Error('Connection refused');
-        }
+        },
       };
-      const service = new HealthService(stubPrisma);
+      const service = new HealthService(stubPrisma, new FakeWireguard());
       const result = await service.checkPostgres();
 
       assert.equal(result.status, 'error');
@@ -42,7 +43,7 @@ describe('HealthService Unit Tests', () => {
   describe('Bachs Check', () => {
     test('returns ok when BACHS_API_KEY is defined', () => {
       process.env.BACHS_API_KEY = 'sk_sandbox_1234567890';
-      const service = new HealthService({});
+      const service = new HealthService({}, new FakeWireguard());
       const result = service.checkBachs();
 
       assert.equal(result.status, 'ok');
@@ -51,7 +52,7 @@ describe('HealthService Unit Tests', () => {
 
     test('returns error when BACHS_API_KEY is missing or empty', () => {
       delete process.env.BACHS_API_KEY;
-      const service = new HealthService({});
+      const service = new HealthService({}, new FakeWireguard());
       const result = service.checkBachs();
 
       assert.equal(result.status, 'error');
@@ -60,27 +61,38 @@ describe('HealthService Unit Tests', () => {
   });
 
   describe('WireGuard Check', () => {
-    test('returns ok when wg show exits with code 0', async () => {
-      const stubExec = async (cmd: string) => {
-        assert.equal(cmd, 'wg show');
-        return { stdout: 'interface: wg0', stderr: '' };
-      };
-      const service = new HealthService({}, stubExec);
+    test('delegates to WireguardClient and returns ok when interface is active', async () => {
+      const wireguard = new FakeWireguard();
+      const service = new HealthService({}, wireguard);
       const result = await service.checkWireguard();
 
       assert.equal(result.status, 'ok');
       assert.equal(result.message, 'Interface active');
     });
 
-    test('returns error when wg show throws / fails', async () => {
-      const stubExec = async () => {
-        throw new Error('Command failed: wg show\nwg: command not found');
-      };
-      const service = new HealthService({}, stubExec);
+    test('delegates to WireguardClient and returns error when WireGuard check reports error', async () => {
+      const wireguard = new FakeWireguard();
+      wireguard.setHealth({
+        status: 'error',
+        message: 'Command failed: wg show\nwg: command not found',
+      });
+      const service = new HealthService({}, wireguard);
       const result = await service.checkWireguard();
 
       assert.equal(result.status, 'error');
       assert.ok(result.message?.includes('Command failed'));
+    });
+
+    test('returns error if WireguardClient checkHealth rejects unexpectedly', async () => {
+      const wireguard = new FakeWireguard();
+      wireguard.checkHealth = async () => {
+        throw new Error('Unexpected WireGuard failure');
+      };
+      const service = new HealthService({}, wireguard);
+      const result = await service.checkWireguard();
+
+      assert.equal(result.status, 'error');
+      assert.equal(result.message, 'Unexpected WireGuard failure');
     });
   });
 
@@ -88,17 +100,17 @@ describe('HealthService Unit Tests', () => {
     test('aggregates postgres, bachs, and wireguard statuses', async () => {
       process.env.BACHS_API_KEY = 'sk_live_abc';
       const stubPrisma = {
-        $queryRaw: async () => [{ '?column?': 1 }]
+        $queryRaw: async () => [{ '?column?': 1 }],
       };
-      const stubExec = async () => ({ stdout: 'interface: wg0', stderr: '' });
+      const wireguard = new FakeWireguard();
 
-      const service = new HealthService(stubPrisma, stubExec);
+      const service = new HealthService(stubPrisma, wireguard);
       const result = await service.checkHealth();
 
       assert.deepEqual(result, {
         postgres: { status: 'ok', message: 'Connected' },
         bachs: { status: 'ok', message: 'Configured' },
-        wireguard: { status: 'ok', message: 'Interface active' }
+        wireguard: { status: 'ok', message: 'Interface active' },
       });
     });
   });
