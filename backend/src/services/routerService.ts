@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { PrismaClient, Router } from '@prisma/client';
-import wireguardService, { WireguardService } from './wireguardService';
+import wireguardService, { WireguardClient } from './wireguardService';
+import { generateWireguardKeyPair, allocateWireguardTunnelIp } from './wireguardUtils';
 import {
   HotspotClientFactory,
   UserSession,
@@ -70,18 +71,18 @@ export interface UpdateRouterInput {
 
 export class RouterService {
   private prisma: PrismaClient;
-  private wireguard: WireguardService;
+  private wireguard: WireguardClient;
   private hotspotClientFactory: HotspotClientFactory;
   private provisioningScriptGenerator: ProvisioningScriptGenerator;
 
   constructor(
     prismaClient: PrismaClient = defaultPrisma,
-    wireguardServiceInstance: WireguardService = wireguardService,
+    wireguardClient: WireguardClient = wireguardService,
     hotspotClientFactory: HotspotClientFactory = defaultHotspotClientFactory,
     provisioningScriptGenerator: ProvisioningScriptGenerator = generateProvisioningScript
   ) {
     this.prisma = prismaClient;
-    this.wireguard = wireguardServiceInstance;
+    this.wireguard = wireguardClient;
     this.hotspotClientFactory = hotspotClientFactory;
     this.provisioningScriptGenerator = provisioningScriptGenerator;
   }
@@ -91,10 +92,7 @@ export class RouterService {
       orderBy: { createdAt: 'desc' },
     });
 
-    const handshakes =
-      typeof this.wireguard.getAllPeerHandshakes === 'function'
-        ? await this.wireguard.getAllPeerHandshakes()
-        : new Map<string, { isConnected: boolean; lastHandshakeTime: Date | null }>();
+    const handshakes = await this.wireguard.getAllPeerHandshakes();
 
     return routers.map((router) => {
       if (!router.isActive) {
@@ -155,7 +153,7 @@ export class RouterService {
     const password: string =
       data.password || crypto.randomBytes(16).toString('hex');
 
-    const keyPair = this.wireguard.generateKeyPair();
+    const keyPair = generateWireguardKeyPair();
 
     const existingRouters = await this.prisma.router.findMany({
       select: { wgTunnelIp: true },
@@ -164,7 +162,7 @@ export class RouterService {
       .map((r) => r.wgTunnelIp)
       .filter((ip): ip is string => ip !== null);
 
-    const tunnelIp = this.wireguard.allocateTunnelIp(usedIps);
+    const tunnelIp = allocateWireguardTunnelIp(this.wireguard.getSubnet(), usedIps);
     const host = data.host || tunnelIp;
     const port = data.port !== undefined ? Number(data.port) : 8728;
 

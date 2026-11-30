@@ -9,12 +9,13 @@ import { createAdminRouter } from '../admin';
 import { createPublicRouter } from '../public';
 import { RouterService } from '../../services/routerService';
 import { FakeHotspot } from '../../services/hotspotClient';
-import wireguardService from '../../services/wireguardService';
+import { FakeWireguard } from '../../services/wireguardClient';
 import { signProvisioningToken } from '../../services/provisioningScriptService';
 
 describe('Admin Router Endpoints - Integration Tests', () => {
   let prisma: MockPrismaClient;
   let fakeHotspot: FakeHotspot;
+  let fakeWireguard: FakeWireguard;
   let server: http.Server;
   let baseUrl: string;
   let publicBaseUrl: string;
@@ -31,7 +32,8 @@ describe('Admin Router Endpoints - Integration Tests', () => {
 
     prisma = createMockPrisma();
     fakeHotspot = new FakeHotspot();
-    const routerService = new RouterService(prisma, undefined, () => fakeHotspot);
+    fakeWireguard = new FakeWireguard();
+    const routerService = new RouterService(prisma, fakeWireguard, () => fakeHotspot);
 
     const app = express();
     app.use(express.json());
@@ -135,76 +137,62 @@ describe('Admin Router Endpoints - Integration Tests', () => {
   });
 
   test('POST /api/admin/routers auto-generates WireGuard keys, tunnel IP, host, and credentials', async () => {
-    const addPeerCalls: Array<{ publicKey: string; tunnelIp: string }> = [];
-    const origAddPeer = wireguardService.addPeer.bind(wireguardService);
-    (wireguardService as any).addPeer = async (publicKey: string, tunnelIp: string) => {
-      addPeerCalls.push({ publicKey, tunnelIp });
-    };
+    fakeWireguard.clear();
+    const res = await fetch(`${baseUrl}/routers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ name: 'Branch New Router', location: 'Downtown Office' })
+    });
 
-    try {
-      const res = await fetch(`${baseUrl}/routers`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`
-        },
-        body: JSON.stringify({ name: 'Branch New Router', location: 'Downtown Office' })
-      });
+    assert.equal(res.status, 201);
+    const json = await res.json() as any;
+    assert.equal(json.success, true);
+    assert.equal(json.data.name, 'Branch New Router');
+    assert.equal(json.data.location, 'Downtown Office');
+    assert.equal(json.data.isActive, true);
+    assert.ok(json.data.id);
 
-      assert.equal(res.status, 201);
-      const json = await res.json() as any;
-      assert.equal(json.success, true);
-      assert.equal(json.data.name, 'Branch New Router');
-      assert.equal(json.data.location, 'Downtown Office');
-      assert.equal(json.data.isActive, true);
-      assert.ok(json.data.id);
+    assert.ok(json.data.wgPublicKey, 'wgPublicKey should be set');
+    assert.ok(json.data.wgPrivateKey, 'wgPrivateKey should be set');
+    assert.ok(json.data.wgTunnelIp, 'wgTunnelIp should be set');
+    assert.equal(json.data.host, json.data.wgTunnelIp, 'host should equal tunnelIp');
 
-      assert.ok(json.data.wgPublicKey, 'wgPublicKey should be set');
-      assert.ok(json.data.wgPrivateKey, 'wgPrivateKey should be set');
-      assert.ok(json.data.wgTunnelIp, 'wgTunnelIp should be set');
-      assert.equal(json.data.host, json.data.wgTunnelIp, 'host should equal tunnelIp');
+    assert.ok(json.data.username, 'username should be auto-generated');
+    assert.ok(json.data.password, 'password should be auto-generated');
 
-      assert.ok(json.data.username, 'username should be auto-generated');
-      assert.ok(json.data.password, 'password should be auto-generated');
+    const registeredPeer = fakeWireguard.getPeer(json.data.wgPublicKey);
+    assert.ok(registeredPeer);
+    assert.equal(registeredPeer.publicKey, json.data.wgPublicKey);
+    assert.equal(registeredPeer.tunnelIp, json.data.wgTunnelIp);
 
-      assert.equal(addPeerCalls.length, 1);
-      assert.equal(addPeerCalls[0].publicKey, json.data.wgPublicKey);
-      assert.equal(addPeerCalls[0].tunnelIp, json.data.wgTunnelIp);
-
-      await prisma.router.delete({ where: { id: json.data.id } });
-    } finally {
-      (wireguardService as any).addPeer = origAddPeer;
-    }
+    await prisma.router.delete({ where: { id: json.data.id } });
   });
 
   test('POST /api/admin/routers uses supplied username and password when provided', async () => {
-    const origAddPeer = wireguardService.addPeer.bind(wireguardService);
-    (wireguardService as any).addPeer = async () => {};
+    fakeWireguard.clear();
+    const res = await fetch(`${baseUrl}/routers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        name: 'Custom Creds Router',
+        location: 'HQ',
+        username: 'my_admin',
+        password: 'my_secret'
+      })
+    });
 
-    try {
-      const res = await fetch(`${baseUrl}/routers`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`
-        },
-        body: JSON.stringify({
-          name: 'Custom Creds Router',
-          location: 'HQ',
-          username: 'my_admin',
-          password: 'my_secret'
-        })
-      });
+    assert.equal(res.status, 201);
+    const json = await res.json() as any;
+    assert.equal(json.data.username, 'my_admin');
+    assert.equal(json.data.password, 'my_secret');
 
-      assert.equal(res.status, 201);
-      const json = await res.json() as any;
-      assert.equal(json.data.username, 'my_admin');
-      assert.equal(json.data.password, 'my_secret');
-
-      await prisma.router.delete({ where: { id: json.data.id } });
-    } finally {
-      (wireguardService as any).addPeer = origAddPeer;
-    }
+    await prisma.router.delete({ where: { id: json.data.id } });
   });
 
   test('PUT /api/admin/routers/:id returns 404 when router not found', async () => {
@@ -279,43 +267,32 @@ describe('Admin Router Endpoints - Integration Tests', () => {
   });
 
   test('DELETE /api/admin/routers/:id hard-deletes the router and unregisters WireGuard peer when no active sessions reference it', async () => {
-    const removePeerCalls: string[] = [];
-    const origRemovePeer = wireguardService.removePeer.bind(wireguardService);
-    (wireguardService as any).removePeer = async (publicKey: string) => {
-      removePeerCalls.push(publicKey);
-    };
-    const origAddPeer = wireguardService.addPeer.bind(wireguardService);
-    (wireguardService as any).addPeer = async () => {};
+    fakeWireguard.clear();
+    const createRes = await fetch(`${baseUrl}/routers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ name: 'Deletable Router', location: 'Branch C' })
+    });
+    const createJson = await createRes.json() as any;
+    const routerId = createJson.data.id;
+    const routerPubKey = createJson.data.wgPublicKey;
 
-    try {
-      const createRes = await fetch(`${baseUrl}/routers`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ name: 'Deletable Router', location: 'Branch C' })
-      });
-      const createJson = await createRes.json() as any;
-      const routerId = createJson.data.id;
-      const routerPubKey = createJson.data.wgPublicKey;
+    assert.ok(fakeWireguard.getPeer(routerPubKey));
 
-      const res = await fetch(`${baseUrl}/routers/${routerId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` }
-      });
+    const res = await fetch(`${baseUrl}/routers/${routerId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
 
-      assert.equal(res.status, 200);
-      const json = await res.json() as any;
-      assert.equal(json.success, true);
-      assert.equal(json.message, 'Router deleted successfully');
+    assert.equal(res.status, 200);
+    const json = await res.json() as any;
+    assert.equal(json.success, true);
+    assert.equal(json.message, 'Router deleted successfully');
 
-      const found = await prisma.router.findUnique({ where: { id: routerId } });
-      assert.equal(found, null);
+    const found = await prisma.router.findUnique({ where: { id: routerId } });
+    assert.equal(found, null);
 
-      assert.equal(removePeerCalls.length, 1);
-      assert.equal(removePeerCalls[0], routerPubKey);
-    } finally {
-      (wireguardService as any).removePeer = origRemovePeer;
-      (wireguardService as any).addPeer = origAddPeer;
-    }
+    assert.equal(fakeWireguard.getPeer(routerPubKey), undefined);
   });
 
   test('DELETE /api/admin/routers/:id soft-deletes the router when active sessions reference it', async () => {
@@ -682,7 +659,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
-    wireguardService.setMockHandshake('offline_pub_key_123', null);
+    fakeWireguard.setHandshake('offline_pub_key_123', null);
 
     try {
       const res = await fetch(`${baseUrl}/routers/${router.id}/test-connection`, {
@@ -713,7 +690,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
-    wireguardService.setMockHandshake('bad_auth_pub_key', new Date());
+    fakeWireguard.setHandshake('bad_auth_pub_key', new Date());
 
     fakeHotspot.reset();
     fakeHotspot.setConnectError(new Error('cannot log in: invalid user name or password'));

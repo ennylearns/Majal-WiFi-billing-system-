@@ -7,9 +7,11 @@ import jwt from 'jsonwebtoken';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
 import { createAdminRouter } from '../admin';
 import { HealthService } from '../../services/healthService';
+import { FakeWireguard } from '../../services/wireguardClient';
 
 describe('Admin Health Endpoint (GET /api/admin/health)', () => {
   let prisma: MockPrismaClient;
+  let fakeWireguard: FakeWireguard;
   let healthService: HealthService;
   let server: http.Server;
   let adminBaseUrl: string;
@@ -26,7 +28,8 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
     process.env.BACHS_API_KEY = 'sk_sandbox_mock_bachs_key';
 
     prisma = createMockPrisma();
-    healthService = new HealthService(prisma);
+    fakeWireguard = new FakeWireguard();
+    healthService = new HealthService(prisma, fakeWireguard);
 
     const app = express();
     app.use(express.json());
@@ -44,8 +47,8 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
       data: {
         phone: `+254700${Math.floor(100000 + Math.random() * 900000)}`,
         role: 'ADMIN',
-        isActive: true
-      }
+        isActive: true,
+      },
     });
     adminUserId = adminUser.id;
     adminToken = jwt.sign({ userId: adminUser.id }, JWT_SECRET);
@@ -54,8 +57,8 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
       data: {
         phone: `+254711${Math.floor(100000 + Math.random() * 900000)}`,
         role: 'CUSTOMER',
-        isActive: true
-      }
+        isActive: true,
+      },
     });
     customerUserId = customerUser.id;
     customerToken = jwt.sign({ userId: customerUser.id }, JWT_SECRET);
@@ -64,10 +67,10 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
   after(async () => {
     process.env = originalEnv;
     healthService.setPrisma(prisma);
-    healthService.setExecFn(async (cmd: string) => ({ stdout: '', stderr: '' }));
+    fakeWireguard.clear();
 
     await prisma.user.deleteMany({
-      where: { id: { in: [adminUserId, customerUserId] } }
+      where: { id: { in: [adminUserId, customerUserId] } },
     });
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
@@ -77,10 +80,7 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
 
   beforeEach(() => {
     process.env.BACHS_API_KEY = 'sk_sandbox_mock_bachs_key';
-    healthService.setExecFn(async (cmd: string) => {
-      if (cmd === 'wg show') return { stdout: 'interface: wg0', stderr: '' };
-      throw new Error(`Unexpected command: ${cmd}`);
-    });
+    fakeWireguard.clear();
   });
 
   afterEach(() => {
@@ -95,8 +95,8 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
   test('rejects non-admin users with 403', async () => {
     const res = await fetch(`${adminBaseUrl}/health`, {
       headers: {
-        Authorization: `Bearer ${customerToken}`
-      }
+        Authorization: `Bearer ${customerToken}`,
+      },
     });
     assert.equal(res.status, 403);
   });
@@ -104,15 +104,15 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
   test('returns standard health object structure with admin auth', async () => {
     const res = await fetch(`${adminBaseUrl}/health`, {
       headers: {
-        Authorization: `Bearer ${adminToken}`
-      }
+        Authorization: `Bearer ${adminToken}`,
+      },
     });
     assert.equal(res.status, 200);
     const body = (await res.json()) as any;
 
-    assert.ok(body.postgres, 'postgres property must be present');
-    assert.ok(body.bachs, 'bachs property must be present');
-    assert.ok(body.wireguard, 'wireguard property must be present');
+    assert.ok(body.postgres);
+    assert.ok(body.bachs);
+    assert.ok(body.wireguard);
 
     assert.equal(typeof body.postgres.status, 'string');
     assert.equal(typeof body.bachs.status, 'string');
@@ -121,14 +121,14 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
 
   test('returns postgres.status = ok when Prisma is reachable using in-memory stub pattern', async () => {
     const inMemoryPrismaStub = {
-      $queryRaw: async () => [{ 1: 1 }]
+      $queryRaw: async () => [{ 1: 1 }],
     };
     healthService.setPrisma(inMemoryPrismaStub);
 
     const res = await fetch(`${adminBaseUrl}/health`, {
       headers: {
-        Authorization: `Bearer ${adminToken}`
-      }
+        Authorization: `Bearer ${adminToken}`,
+      },
     });
 
     assert.equal(res.status, 200);
@@ -141,14 +141,14 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
     const inMemoryPrismaStub = {
       $queryRaw: async () => {
         throw new Error('Connection refused by postgres:5432');
-      }
+      },
     };
     healthService.setPrisma(inMemoryPrismaStub);
 
     const res = await fetch(`${adminBaseUrl}/health`, {
       headers: {
-        Authorization: `Bearer ${adminToken}`
-      }
+        Authorization: `Bearer ${adminToken}`,
+      },
     });
 
     assert.equal(res.status, 200);
@@ -162,8 +162,8 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
 
     const res = await fetch(`${adminBaseUrl}/health`, {
       headers: {
-        Authorization: `Bearer ${adminToken}`
-      }
+        Authorization: `Bearer ${adminToken}`,
+      },
     });
 
     assert.equal(res.status, 200);
@@ -177,8 +177,8 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
 
     const res = await fetch(`${adminBaseUrl}/health`, {
       headers: {
-        Authorization: `Bearer ${adminToken}`
-      }
+        Authorization: `Bearer ${adminToken}`,
+      },
     });
 
     assert.equal(res.status, 200);
@@ -187,16 +187,13 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
     assert.equal(body.bachs.message, 'BACHS_API_KEY is not set');
   });
 
-  test('returns wireguard.status = ok on exit code 0 of wg show', async () => {
-    healthService.setExecFn(async () => ({
-      stdout: 'interface: wg0\n  public key: key\n',
-      stderr: ''
-    }));
+  test('returns wireguard.status = ok when WireguardClient reports active interface', async () => {
+    fakeWireguard.setHealth({ status: 'ok', message: 'Interface active' });
 
     const res = await fetch(`${adminBaseUrl}/health`, {
       headers: {
-        Authorization: `Bearer ${adminToken}`
-      }
+        Authorization: `Bearer ${adminToken}`,
+      },
     });
 
     assert.equal(res.status, 200);
@@ -205,17 +202,13 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
     assert.equal(body.wireguard.message, 'Interface active');
   });
 
-  test('returns wireguard.status = error when wg show fails or exits non-zero', async () => {
-    healthService.setExecFn(async () => {
-      const err = new Error('wg: command not found') as any;
-      err.code = 127;
-      throw err;
-    });
+  test('returns wireguard.status = error when WireguardClient reports error', async () => {
+    fakeWireguard.setHealth({ status: 'error', message: 'wg: command not found' });
 
     const res = await fetch(`${adminBaseUrl}/health`, {
       headers: {
-        Authorization: `Bearer ${adminToken}`
-      }
+        Authorization: `Bearer ${adminToken}`,
+      },
     });
 
     assert.equal(res.status, 200);
