@@ -4,9 +4,14 @@ import wireguardService, { WireguardClient } from './wireguardService';
 import { generateWireguardKeyPair, allocateWireguardTunnelIp } from './wireguardUtils';
 import { MikrotikService, MikrotikCredentials, UserSession } from './mikrotikService';
 import {
+  appendProvisioningSelfCleanup,
+  buildProvisioningOneLiner,
   generateProvisioningScript,
   ProvisioningRouterInfo,
   ProvisioningScriptOptions,
+  resolveProvisionBaseUrl,
+  signProvisioningToken,
+  verifyProvisioningToken,
 } from './provisioningScriptService';
 import { prisma as defaultPrisma } from '../database/db';
 
@@ -64,6 +69,36 @@ export interface UpdateRouterInput {
   isActive?: boolean;
 }
 
+export interface ProvisioningConfig {
+  jwtSecret?: string;
+  portalDomain?: string;
+  apiDomain?: string;
+  serverEndpoint?: string;
+  serverPublicKey?: string;
+  serverIp?: string;
+  tunnelSubnet?: string;
+}
+
+export interface ProvisioningBundle {
+  script: string;
+  oneLiner: string;
+  token: string;
+}
+
+export class ProvisioningTokenError extends Error {
+  constructor(message = 'Invalid or expired provisioning token') {
+    super(message);
+    this.name = 'ProvisioningTokenError';
+  }
+}
+
+export class RouterInactiveError extends Error {
+  constructor(message = 'Router is inactive') {
+    super(message);
+    this.name = 'RouterInactiveError';
+  }
+}
+
 const defaultMikrotikFactory: MikrotikServiceFactory = (creds) => new MikrotikService(creds);
 
 export class RouterService {
@@ -71,17 +106,20 @@ export class RouterService {
   private wireguard: WireguardClient;
   private mikrotikFactory: MikrotikServiceFactory;
   private provisioningScriptGenerator: ProvisioningScriptGenerator;
+  private provisioningConfig?: ProvisioningConfig;
 
   constructor(
     prismaClient: PrismaClient = defaultPrisma,
     wireguardClient: WireguardClient = wireguardService,
     mikrotikFactory: MikrotikServiceFactory = defaultMikrotikFactory,
-    provisioningScriptGenerator: ProvisioningScriptGenerator = generateProvisioningScript
+    provisioningScriptGenerator: ProvisioningScriptGenerator = generateProvisioningScript,
+    provisioningConfig?: ProvisioningConfig
   ) {
     this.prisma = prismaClient;
     this.wireguard = wireguardClient;
     this.mikrotikFactory = mikrotikFactory;
     this.provisioningScriptGenerator = provisioningScriptGenerator;
+    this.provisioningConfig = provisioningConfig;
   }
 
   async listRouters(): Promise<RouterWithStatus[]> {
@@ -308,6 +346,50 @@ export class RouterService {
     };
   }
 
+  private resolveProvisioningConfig(): ProvisioningConfig {
+    if (this.provisioningConfig !== undefined) {
+      return this.provisioningConfig;
+    }
+    return {
+      jwtSecret: process.env.JWT_SECRET,
+      portalDomain: process.env.PORTAL_DOMAIN,
+      apiDomain: process.env.API_DOMAIN,
+    };
+  }
+
+  private buildProvisioningScriptOptions(
+    overrides?: ProvisioningScriptOptions
+  ): ProvisioningScriptOptions {
+    const config = this.resolveProvisioningConfig();
+    const serverEndpoint =
+      overrides?.serverEndpoint ??
+      config.serverEndpoint ??
+      (this.wireguard.getServerEndpoint() || undefined);
+    const serverPublicKey =
+      overrides?.serverPublicKey ??
+      config.serverPublicKey ??
+      (this.wireguard.getServerPublicKey() || undefined);
+    const serverIp =
+      overrides?.serverIp ??
+      config.serverIp ??
+      (this.wireguard.getServerIp() || undefined);
+    const tunnelSubnet =
+      overrides?.tunnelSubnet ??
+      config.tunnelSubnet ??
+      (this.wireguard.getSubnet() || undefined);
+    const portalDomain = overrides?.portalDomain ?? config.portalDomain;
+    const apiDomain = overrides?.apiDomain ?? config.apiDomain;
+
+    return {
+      ...(serverEndpoint !== undefined ? { serverEndpoint } : {}),
+      ...(serverPublicKey !== undefined ? { serverPublicKey } : {}),
+      ...(serverIp !== undefined ? { serverIp } : {}),
+      ...(tunnelSubnet !== undefined ? { tunnelSubnet } : {}),
+      ...(portalDomain !== undefined ? { portalDomain } : {}),
+      ...(apiDomain !== undefined ? { apiDomain } : {}),
+    };
+  }
+
   async generateProvisioningScript(
     id: string,
     options?: ProvisioningScriptOptions
@@ -317,7 +399,69 @@ export class RouterService {
       throw new Error('Router not found');
     }
 
-    return this.provisioningScriptGenerator(routerRecord, options);
+    return this.provisioningScriptGenerator(
+      routerRecord,
+      this.buildProvisioningScriptOptions(options)
+    );
+  }
+
+  async getProvisioningBundle(
+    id: string,
+    fallbackBaseUrl = '',
+    options?: ProvisioningScriptOptions
+  ): Promise<ProvisioningBundle> {
+    const routerRecord = await this.prisma.router.findUnique({ where: { id } });
+    if (!routerRecord) {
+      throw new Error('Router not found');
+    }
+
+    const config = this.resolveProvisioningConfig();
+    const script = this.provisioningScriptGenerator(
+      routerRecord,
+      this.buildProvisioningScriptOptions(options)
+    );
+    const token = signProvisioningToken(routerRecord.id, config.jwtSecret);
+    const apiDomain = options?.apiDomain ?? config.apiDomain ?? '';
+    const baseUrl = resolveProvisionBaseUrl(fallbackBaseUrl, apiDomain);
+    const oneLiner = buildProvisioningOneLiner(baseUrl, token);
+
+    return {
+      script,
+      oneLiner,
+      token,
+    };
+  }
+
+  async redeemProvisioningToken(
+    token: string,
+    options?: ProvisioningScriptOptions
+  ): Promise<string> {
+    const config = this.resolveProvisioningConfig();
+    let routerId: string;
+    try {
+      const payload = verifyProvisioningToken(token, config.jwtSecret);
+      routerId = payload.routerId;
+    } catch (err: any) {
+      if (err?.message === 'JWT_SECRET not configured') {
+        throw err;
+      }
+      throw new ProvisioningTokenError();
+    }
+
+    const routerRecord = await this.prisma.router.findUnique({ where: { id: routerId } });
+    if (!routerRecord) {
+      throw new Error('Router not found');
+    }
+
+    if (!routerRecord.isActive) {
+      throw new RouterInactiveError();
+    }
+
+    const script = this.provisioningScriptGenerator(
+      routerRecord,
+      this.buildProvisioningScriptOptions(options)
+    );
+    return appendProvisioningSelfCleanup(script);
   }
 }
 
