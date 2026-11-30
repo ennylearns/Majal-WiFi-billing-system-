@@ -7,6 +7,7 @@ import jwt from 'jsonwebtoken';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
 import { createAdminRouter } from '../admin';
 import { SessionService } from '../../services/sessionService';
+import { UserAuthService, UserSessionCollaborator } from '../../services/userAuthService';
 
 describe('Admin User Action Endpoints - Integration Tests', () => {
   let prisma: MockPrismaClient;
@@ -262,5 +263,210 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     assert.equal(body.success, true);
     assert.ok(Array.isArray(body.data.users));
     assert.ok(body.data.users.length > 0);
+  });
+
+  test('GET /api/admin/users supports search by phone/email/name, pagination metadata, and session/payment counts', async () => {
+    const plan = await prisma.plan.create({
+      data: { name: 'Search Plan', price: 30, duration: 1, dataLimit: '1GB', speedLimit: '5Mbps' },
+    });
+    const searchable = await prisma.user.create({
+      data: {
+        phone: '+254799555001',
+        email: 'findme@majal.test',
+        firstName: 'Findable',
+        lastName: 'Person',
+        role: 'CUSTOMER',
+        isActive: true,
+      },
+    });
+    await prisma.session.create({
+      data: {
+        userId: searchable.id,
+        planId: plan.id,
+        sessionToken: `search_active_${Date.now()}`,
+        status: 'ACTIVE',
+        dataUsed: BigInt(2048),
+      },
+    });
+    await prisma.session.create({
+      data: {
+        userId: searchable.id,
+        planId: plan.id,
+        sessionToken: `search_hist_${Date.now()}`,
+        status: 'EXPIRED',
+        dataUsed: BigInt(500),
+      },
+    });
+    await prisma.payment.create({
+      data: {
+        userId: searchable.id,
+        planId: plan.id,
+        amount: 30,
+        status: 'COMPLETED',
+      },
+    });
+
+    const byEmail = await fetch(`${baseUrl}/users?search=findme@&page=1&limit=5`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(byEmail.status, 200);
+    const body = (await byEmail.json()) as any;
+    assert.equal(body.success, true);
+    assert.equal(body.data.users.length, 1);
+    assert.equal(body.data.users[0].id, searchable.id);
+    assert.equal(body.data.users[0].sessions.length, 1);
+    assert.equal(body.data.users[0].sessions[0].dataUsed, 2048);
+    assert.deepEqual(body.data.users[0]._count, { sessions: 2, payments: 1 });
+    assert.deepEqual(body.data.pagination, { page: 1, limit: 5, total: 1, pages: 1 });
+
+    const byName = await fetch(`${baseUrl}/users?search=Findable`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(byName.status, 200);
+    const byNameBody = (await byName.json()) as any;
+    assert.equal(byNameBody.data.users.length, 1);
+    assert.equal(byNameBody.data.users[0].id, searchable.id);
+  });
+
+  test('GET sessions, POST terminate-sessions, and POST toggle-active return 404 for missing user', async () => {
+    const missingId = 'non-existent-user-id';
+    const endpoints = [
+      { url: `${baseUrl}/users/${missingId}/sessions`, method: 'GET' },
+      { url: `${baseUrl}/users/${missingId}/terminate-sessions`, method: 'POST' },
+      { url: `${baseUrl}/users/${missingId}/toggle-active`, method: 'POST' },
+    ];
+
+    for (const ep of endpoints) {
+      const res = await fetch(ep.url, {
+        method: ep.method,
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      assert.equal(res.status, 404, `Expected 404 for ${ep.method} ${ep.url}`);
+      const body = (await res.json()) as any;
+      assert.equal(body.success, false);
+      assert.equal(body.error, 'User not found');
+    }
+  });
+
+  test('POST /api/admin/users/:id/toggle-active kill-switch terminates active sessions on deactivation and preserves history on reactivation', async () => {
+    const user = await prisma.user.create({
+      data: {
+        phone: '+254788123456',
+        role: 'CUSTOMER',
+        isActive: true,
+      },
+    });
+    const activeSession = await prisma.session.create({
+      data: {
+        userId: user.id,
+        sessionToken: `killswitch_active_${Date.now()}`,
+        status: 'ACTIVE',
+      },
+    });
+    const expiredSession = await prisma.session.create({
+      data: {
+        userId: user.id,
+        sessionToken: `killswitch_expired_${Date.now()}`,
+        status: 'EXPIRED',
+      },
+    });
+
+    const deactivateRes = await fetch(`${baseUrl}/users/${user.id}/toggle-active`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(deactivateRes.status, 200);
+    const deactivateBody = (await deactivateRes.json()) as any;
+    assert.equal(deactivateBody.success, true);
+    assert.equal(deactivateBody.isActive, false);
+    assert.equal(deactivateBody.data.isActive, false);
+
+    const activeAfterDeactivate = await prisma.session.findUnique({ where: { id: activeSession.id } });
+    const expiredAfterDeactivate = await prisma.session.findUnique({ where: { id: expiredSession.id } });
+    assert.equal(activeAfterDeactivate?.status, 'TERMINATED');
+    assert.equal(expiredAfterDeactivate?.status, 'EXPIRED');
+
+    const reactivateRes = await fetch(`${baseUrl}/users/${user.id}/toggle-active`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(reactivateRes.status, 200);
+    const reactivateBody = (await reactivateRes.json()) as any;
+    assert.equal(reactivateBody.success, true);
+    assert.equal(reactivateBody.isActive, true);
+
+    const terminatedAfterReactivate = await prisma.session.findUnique({ where: { id: activeSession.id } });
+    const expiredAfterReactivate = await prisma.session.findUnique({ where: { id: expiredSession.id } });
+    assert.equal(terminatedAfterReactivate?.status, 'TERMINATED');
+    assert.equal(expiredAfterReactivate?.status, 'EXPIRED');
+  });
+
+  test('createAdminRouter delegates user session operations through injected userAuthService collaborator', async () => {
+    const localPrisma = createMockPrisma();
+    const admin = await localPrisma.user.create({
+      data: { phone: '+254700999001', role: 'ADMIN', isActive: true },
+    });
+    const customer = await localPrisma.user.create({
+      data: { phone: '+254700999002', role: 'CUSTOMER', isActive: true },
+    });
+    const collaboratorCalls: string[] = [];
+    const collaborator: UserSessionCollaborator = {
+      listUserSessions: async (uid: string) => {
+        collaboratorCalls.push(`list:${uid}`);
+        return [{ id: 'delegated-sess', userId: uid, status: 'ACTIVE', dataUsed: 12 }];
+      },
+      terminateActiveSessions: async (uid: string) => {
+        collaboratorCalls.push(`terminate:${uid}`);
+        return 4;
+      },
+    };
+    const customUserAuthService = new UserAuthService(localPrisma, collaborator, {
+      jwtSecret: JWT_SECRET,
+    });
+    const localApp = express();
+    localApp.use(express.json());
+    localApp.use('/api/admin', createAdminRouter({ prisma: localPrisma, userAuthService: customUserAuthService }));
+
+    const localServer = http.createServer(localApp);
+    await new Promise<void>((resolve) => {
+      localServer.listen(0, () => resolve());
+    });
+    const localPort = (localServer.address() as AddressInfo).port;
+    const localBaseUrl = `http://127.0.0.1:${localPort}/api/admin`;
+    const localToken = jwt.sign({ userId: admin.id }, JWT_SECRET);
+
+    try {
+      const sessionsRes = await fetch(`${localBaseUrl}/users/${customer.id}/sessions`, {
+        headers: { Authorization: `Bearer ${localToken}` },
+      });
+      assert.equal(sessionsRes.status, 200);
+      const sessionsBody = (await sessionsRes.json()) as any;
+      assert.equal(sessionsBody.data[0].id, 'delegated-sess');
+
+      const terminateRes = await fetch(`${localBaseUrl}/users/${customer.id}/terminate-sessions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${localToken}` },
+      });
+      assert.equal(terminateRes.status, 200);
+      const terminateBody = (await terminateRes.json()) as any;
+      assert.equal(terminateBody.terminatedCount, 4);
+
+      const toggleRes = await fetch(`${localBaseUrl}/users/${customer.id}/toggle-active`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${localToken}` },
+      });
+      assert.equal(toggleRes.status, 200);
+
+      assert.deepEqual(collaboratorCalls, [
+        `list:${customer.id}`,
+        `terminate:${customer.id}`,
+        `terminate:${customer.id}`,
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => {
+        localServer.close(() => resolve());
+      });
+      await localPrisma.$disconnect();
+    }
   });
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { RouterOSAPI } from 'node-routeros';
 import { SessionService, sessionCleanup } from '../sessionService';
 import { MikrotikService } from '../mikrotikService';
+import { createMockPrisma } from '../../test-utils/mockPrisma';
 
 let connectCalls: number;
 let closeCalls: number;
@@ -286,5 +287,125 @@ describe('sessionCleanup - batch resilience', () => {
     await sessionCleanup(mockSessionService, mockPrisma);
 
     assert.deepEqual(terminatedSessionIds, ['sess-ok']);
+  });
+});
+
+describe('SessionService - UserSessionCollaborator methods', () => {
+  test('listUserSessions returns all user sessions ordered by startTime desc with plan, router, and numeric dataUsed', async () => {
+    const mockPrisma = createMockPrisma();
+    const user = await mockPrisma.user.create({
+      data: { phone: '+254700200001', role: 'CUSTOMER', isActive: true },
+    });
+    const otherUser = await mockPrisma.user.create({
+      data: { phone: '+254700200002', role: 'CUSTOMER', isActive: true },
+    });
+    const router = await mockPrisma.router.create({
+      data: {
+        name: 'Main Hotspot',
+        location: 'Lobby',
+        host: '10.0.0.1',
+        username: 'admin',
+        password: 'pw',
+      },
+    });
+    const plan = await mockPrisma.plan.create({
+      data: {
+        name: '2hr Express',
+        price: 100,
+        duration: 2,
+        dataLimit: '2GB',
+        speedLimit: '10Mbps',
+        routerId: router.id,
+      },
+    });
+
+    await mockPrisma.session.create({
+      data: {
+        userId: user.id,
+        planId: plan.id,
+        routerId: router.id,
+        sessionToken: 'sess-older',
+        status: 'TERMINATED',
+        dataUsed: BigInt(1024),
+        startTime: new Date('2026-01-01T10:00:00Z'),
+        endTime: new Date('2026-01-01T11:00:00Z'),
+      },
+    });
+    await mockPrisma.session.create({
+      data: {
+        userId: user.id,
+        planId: plan.id,
+        routerId: router.id,
+        sessionToken: 'sess-newer',
+        status: 'ACTIVE',
+        dataUsed: BigInt(2048),
+        startTime: new Date('2026-01-02T10:00:00Z'),
+      },
+    });
+    await mockPrisma.session.create({
+      data: {
+        userId: otherUser.id,
+        sessionToken: 'sess-other-user',
+        status: 'ACTIVE',
+        dataUsed: BigInt(999),
+      },
+    });
+
+    const svc = new SessionService(mockPrisma);
+    const sessions = await svc.listUserSessions(user.id);
+
+    assert.equal(sessions.length, 2);
+    assert.equal(sessions[0].sessionToken, 'sess-newer');
+    assert.equal(sessions[0].dataUsed, 2048);
+    assert.equal(typeof sessions[0].dataUsed, 'number');
+    assert.equal(sessions[0].plan.name, '2hr Express');
+    assert.equal(sessions[0].router.name, 'Main Hotspot');
+    assert.equal(sessions[1].sessionToken, 'sess-older');
+    assert.equal(sessions[1].dataUsed, 1024);
+  });
+
+  test('terminateActiveSessions terminates only ACTIVE sessions for target user and falls back to DB update if terminateSession throws', async () => {
+    const mockPrisma = createMockPrisma();
+    const user = await mockPrisma.user.create({
+      data: { phone: '+254700200003', role: 'CUSTOMER', isActive: true },
+    });
+    const otherUser = await mockPrisma.user.create({
+      data: { phone: '+254700200004', role: 'CUSTOMER', isActive: true },
+    });
+
+    const s1 = await mockPrisma.session.create({
+      data: { userId: user.id, sessionToken: 'active-1', status: 'ACTIVE' },
+    });
+    const s2 = await mockPrisma.session.create({
+      data: { userId: user.id, sessionToken: 'active-2', status: 'ACTIVE' },
+    });
+    const sExpired = await mockPrisma.session.create({
+      data: { userId: user.id, sessionToken: 'expired-1', status: 'EXPIRED' },
+    });
+    const sOther = await mockPrisma.session.create({
+      data: { userId: otherUser.id, sessionToken: 'other-active', status: 'ACTIVE' },
+    });
+
+    const svc = new SessionService(mockPrisma);
+    const origTerminate = svc.terminateSession.bind(svc);
+    svc.terminateSession = async (sessionId: string) => {
+      if (sessionId === s2.id) {
+        throw new Error('simulated router failure');
+      }
+      return origTerminate(sessionId);
+    };
+
+    const count = await svc.terminateActiveSessions(user.id);
+
+    assert.equal(count, 2);
+    const updated1 = await mockPrisma.session.findUnique({ where: { id: s1.id } });
+    const updated2 = await mockPrisma.session.findUnique({ where: { id: s2.id } });
+    const unchangedExpired = await mockPrisma.session.findUnique({ where: { id: sExpired.id } });
+    const unchangedOther = await mockPrisma.session.findUnique({ where: { id: sOther.id } });
+    assert.equal(updated1?.status, 'TERMINATED');
+    assert.equal(updated2?.status, 'TERMINATED');
+    assert.ok(updated2?.endTime instanceof Date);
+    assert.equal(unchangedExpired?.status, 'EXPIRED');
+    assert.equal(unchangedOther?.status, 'ACTIVE');
   });
 });
