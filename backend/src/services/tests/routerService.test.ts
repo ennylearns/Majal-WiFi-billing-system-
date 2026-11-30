@@ -47,20 +47,36 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     assert.ok(defaultRouterService instanceof RouterService);
   });
 
-  test('listRouters returns routers sorted by createdAt descending', async () => {
+  test('listRouters returns routers sorted by createdAt descending with provisioning status', async () => {
+    const recentHandshake = new Date(Date.now() - 30_000);
+    const staleHandshake = new Date(Date.now() - 10 * 60_000);
     const mockRouters = [
-      { id: 'r1', name: 'Router 1', createdAt: new Date() },
-      { id: 'r2', name: 'Router 2', createdAt: new Date() },
+      { id: 'r1', name: 'Online Router', isActive: true, wgPublicKey: 'pk-online', createdAt: new Date() },
+      { id: 'r2', name: 'Pending Router', isActive: true, wgPublicKey: 'pk-pending', createdAt: new Date() },
+      { id: 'r3', name: 'Offline Router', isActive: true, wgPublicKey: 'pk-offline', createdAt: new Date() },
+      { id: 'r4', name: 'Inactive Router', isActive: false, wgPublicKey: 'pk-inactive', createdAt: new Date() },
     ];
     let queryArgs: any;
     mockPrisma.router.findMany = async (args: any) => {
       queryArgs = args;
       return mockRouters;
     };
+    mockWireguard.getAllPeerHandshakes = async () =>
+      new Map([
+        ['pk-online', { isConnected: true, lastHandshakeTime: recentHandshake }],
+        ['pk-pending', { isConnected: false, lastHandshakeTime: null }],
+        ['pk-offline', { isConnected: false, lastHandshakeTime: staleHandshake }],
+      ]);
 
     const result = await service.listRouters();
-    assert.deepEqual(result, mockRouters);
     assert.deepEqual(queryArgs, { orderBy: { createdAt: 'desc' } });
+    assert.equal(result[0].provisioningStatus, 'online');
+    assert.equal(result[0].tunnelConnected, true);
+    assert.equal(result[1].provisioningStatus, 'pending');
+    assert.equal(result[1].tunnelConnected, false);
+    assert.equal(result[2].provisioningStatus, 'offline');
+    assert.equal(result[2].lastHandshakeAt, staleHandshake.toISOString());
+    assert.equal(result[3].provisioningStatus, 'inactive');
   });
 
   test('getRouterById returns router if found', async () => {

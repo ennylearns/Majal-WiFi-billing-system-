@@ -7,6 +7,11 @@ import defaultSessionService, { SessionService } from '../services/sessionServic
 import defaultRouterService, { RouterService } from '../services/routerService';
 import defaultPaymentService, { PaymentService } from '../services/paymentService';
 import defaultHealthService, { HealthService } from '../services/healthService';
+import {
+  signProvisioningToken,
+  resolveProvisionBaseUrl,
+  buildProvisioningOneLiner
+} from '../services/provisioningScriptService';
 
 export interface AdminRouterDeps {
   prisma?: PrismaClient;
@@ -688,12 +693,19 @@ router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Respon
       return res.type('text/plain').send(script);
     }
 
+    const token = signProvisioningToken(id);
+    const fallbackBaseUrl = `${req.protocol}://${req.get('host')}`;
+    const baseUrl = resolveProvisionBaseUrl(fallbackBaseUrl);
+    const oneLiner = buildProvisioningOneLiner(baseUrl, token);
+
     res.json({
       success: true,
       data: {
-        script
+        script,
+        oneLiner
       },
-      script
+      script,
+      oneLiner
     });
   } catch (error) {
     res.status(500).json({ success: false, error: 'Failed to generate provisioning script' });

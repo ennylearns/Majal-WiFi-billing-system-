@@ -278,6 +278,49 @@ export class WireguardService {
     return { isConnected: false, lastHandshakeTime: null };
   }
 
+  public async getAllPeerHandshakes(): Promise<Map<string, PeerHandshakeStatus>> {
+    const THREE_MINUTES_MS = 3 * 60 * 1000;
+    const now = Date.now();
+    const handshakes = new Map<string, PeerHandshakeStatus>();
+
+    try {
+      const command = `wg show ${this.interfaceName} latest-handshakes`;
+      const result = await this.executeCommand(command);
+
+      if (result && result.stdout !== undefined) {
+        const lines = result.stdout.trim().split('\n').filter(Boolean);
+        for (const line of lines) {
+          const parts = line.trim().split(/\s+/);
+          if (parts[0] && parts[1] !== undefined) {
+            const epochSeconds = parseInt(parts[1], 10);
+            if (epochSeconds > 0) {
+              const handshakeTime = new Date(epochSeconds * 1000);
+              const diffMs = now - handshakeTime.getTime();
+              const isConnected = diffMs >= 0 && diffMs <= THREE_MINUTES_MS;
+              handshakes.set(parts[0], { isConnected, lastHandshakeTime: handshakeTime });
+            } else {
+              handshakes.set(parts[0], { isConnected: false, lastHandshakeTime: null });
+            }
+          }
+        }
+        return handshakes;
+      }
+    } catch {
+    }
+
+    for (const [publicKey, peer] of this.peers.entries()) {
+      if (peer.lastHandshakeTime) {
+        const diffMs = now - peer.lastHandshakeTime.getTime();
+        const isConnected = diffMs >= 0 && diffMs <= THREE_MINUTES_MS;
+        handshakes.set(publicKey, { isConnected, lastHandshakeTime: peer.lastHandshakeTime });
+      } else {
+        handshakes.set(publicKey, { isConnected: false, lastHandshakeTime: null });
+      }
+    }
+
+    return handshakes;
+  }
+
   public setMockHandshake(publicKey: string, time: Date | null): void {
     const peer = this.peers.get(publicKey);
     if (peer) {

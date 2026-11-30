@@ -258,4 +258,25 @@ describe('RoutersManagement Component', () => {
       expect(screen.getByText(/unreachable/i)).toBeInTheDocument()
     })
   })
+
+  it('renders Pending Setup, Offline, Online, and Inactive status badges based on provisioningStatus', async () => {
+    vi.mocked(adminAPI.getRouters).mockResolvedValueOnce({
+      success: true,
+      data: [
+        { ...mockRouters[0], id: 'r-pending', name: 'Unprovisioned Router', isActive: true, provisioningStatus: 'pending' as const },
+        { ...mockRouters[0], id: 'r-online', name: 'Connected Router', isActive: true, provisioningStatus: 'online' as const, tunnelConnected: true },
+        { ...mockRouters[0], id: 'r-offline', name: 'Stale Router', isActive: true, provisioningStatus: 'offline' as const, lastHandshakeAt: '2026-01-01T00:00:00Z' },
+        { ...mockRouters[1], id: 'r-inactive', name: 'Disabled Router', isActive: false, provisioningStatus: 'inactive' as const },
+      ],
+    })
+
+    render(<RoutersManagement />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Pending Setup')).toBeInTheDocument()
+      expect(screen.getByText('Online')).toBeInTheDocument()
+      expect(screen.getByText('Offline')).toBeInTheDocument()
+      expect(screen.getByText('Inactive')).toBeInTheDocument()
+    })
+  })
 })

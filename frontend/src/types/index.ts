@@ -144,6 +144,8 @@ export interface ConnectionRequest {
   sessionToken: string
 }
 
+export type RouterProvisioningStatus = 'online' | 'pending' | 'offline' | 'inactive'
+
 export interface Router {
   id: string
   name: string
@@ -153,6 +155,9 @@ export interface Router {
   username: string
   password?: string
   isActive: boolean
+  tunnelConnected?: boolean
+  lastHandshakeAt?: string | null
+  provisioningStatus?: RouterProvisioningStatus
   createdAt: string
   updatedAt: string
 }
@@ -169,8 +174,10 @@ export interface TestConnectionResponse {
 export interface ProvisionScriptResponse {
   success: boolean
   script?: string
+  oneLiner?: string
   data?: {
     script: string
+    oneLiner?: string
   }
   error?: string
 }

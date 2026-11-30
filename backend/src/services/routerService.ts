@@ -17,6 +17,14 @@ export type DeleteRouterResult =
 
 export type TestConnectionStatus = 'online' | 'tunnel_offline' | 'auth_failed' | 'unreachable';
 
+export type RouterProvisioningStatus = 'online' | 'pending' | 'offline' | 'inactive';
+
+export type RouterWithStatus = Router & {
+  tunnelConnected: boolean;
+  lastHandshakeAt: string | null;
+  provisioningStatus: RouterProvisioningStatus;
+};
+
 export interface TestConnectionResult {
   success: boolean;
   status: TestConnectionStatus;
@@ -75,9 +83,60 @@ export class RouterService {
     this.provisioningScriptGenerator = provisioningScriptGenerator;
   }
 
-  async listRouters(): Promise<Router[]> {
-    return await this.prisma.router.findMany({
+  async listRouters(): Promise<RouterWithStatus[]> {
+    const routers = await this.prisma.router.findMany({
       orderBy: { createdAt: 'desc' },
+    });
+
+    const handshakes =
+      typeof this.wireguard.getAllPeerHandshakes === 'function'
+        ? await this.wireguard.getAllPeerHandshakes()
+        : new Map<string, { isConnected: boolean; lastHandshakeTime: Date | null }>();
+
+    return routers.map((router) => {
+      if (!router.isActive) {
+        return {
+          ...router,
+          tunnelConnected: false,
+          lastHandshakeAt: null,
+          provisioningStatus: 'inactive' as const,
+        };
+      }
+
+      if (!router.wgPublicKey) {
+        return {
+          ...router,
+          tunnelConnected: false,
+          lastHandshakeAt: null,
+          provisioningStatus: 'online' as const,
+        };
+      }
+
+      const status = handshakes.get(router.wgPublicKey);
+      if (status?.isConnected) {
+        return {
+          ...router,
+          tunnelConnected: true,
+          lastHandshakeAt: status.lastHandshakeTime ? status.lastHandshakeTime.toISOString() : null,
+          provisioningStatus: 'online' as const,
+        };
+      }
+
+      if (status?.lastHandshakeTime) {
+        return {
+          ...router,
+          tunnelConnected: false,
+          lastHandshakeAt: status.lastHandshakeTime.toISOString(),
+          provisioningStatus: 'offline' as const,
+        };
+      }
+
+      return {
+        ...router,
+        tunnelConnected: false,
+        lastHandshakeAt: null,
+        provisioningStatus: 'pending' as const,
+      };
     });
   }
 

@@ -27,6 +27,8 @@ describe('ProvisioningScriptModal', () => {
 /interface wireguard peers add interface=wg-majal public-key="testKey" endpoint-address="198.51.100.1"
 /ip address add address=10.250.0.2/24 interface=wg-majal`
 
+  const sampleOneLiner = `/tool fetch url="https://api.majal.test/provision/abc123.rsc" dst-path=majal.rsc; /import majal.rsc`
+
   beforeEach(() => {
     vi.clearAllMocks()
     Object.assign(navigator, {
@@ -133,5 +135,63 @@ describe('ProvisioningScriptModal', () => {
     const closeButtons = screen.getAllByRole('button', { name: /close/i })
     fireEvent.click(closeButtons[0])
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('renders and copies the 1-line command when oneLiner is returned', async () => {
+    vi.mocked(adminAPI.getProvisionScript).mockResolvedValueOnce({
+      success: true,
+      data: {
+        script: sampleScript,
+        oneLiner: sampleOneLiner,
+      },
+    })
+
+    render(
+      <ProvisioningScriptModal isOpen={true} onClose={vi.fn()} router={mockRouter} />
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText(/Quick Setup \(1-Line Command\)/i)).toBeInTheDocument()
+    })
+
+    expect(screen.getByText(sampleOneLiner)).toBeInTheDocument()
+    expect(screen.getByText(/expires in 30 minutes/i)).toBeInTheDocument()
+    expect(screen.getByText(/interface wireguard add name=wg-majal/i)).toBeInTheDocument()
+
+    const copyCommandBtn = screen.getByRole('button', { name: /copy command/i })
+    fireEvent.click(copyCommandBtn)
+
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(sampleOneLiner)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /copied!/i })).toBeInTheDocument()
+    })
+  })
+
+  it('falls back gracefully when only script is returned without oneLiner', async () => {
+    vi.mocked(adminAPI.getProvisionScript).mockResolvedValueOnce({
+      success: true,
+      script: sampleScript,
+    })
+
+    render(
+      <ProvisioningScriptModal isOpen={true} onClose={vi.fn()} router={mockRouter} />
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText(/interface wireguard add name=wg-majal/i)).toBeInTheDocument()
+    })
+
+    expect(screen.queryByText(/Quick Setup \(1-Line Command\)/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /copy command/i })).not.toBeInTheDocument()
+
+    const copyScriptBtn = screen.getByRole('button', { name: /copy script/i })
+    fireEvent.click(copyScriptBtn)
+
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(sampleScript)
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/copied/i).length).toBeGreaterThan(0)
+    })
   })
 })

@@ -1,4 +1,69 @@
+import jwt from 'jsonwebtoken';
 import wireguardService from './wireguardService';
+
+export const PROVISION_FILE_NAME = 'majal-provision.rsc';
+const PROVISIONING_TOKEN_PURPOSE = 'provision';
+const PROVISIONING_TOKEN_EXPIRY = '30m';
+
+export interface ProvisioningTokenPayload {
+  routerId: string;
+  purpose: 'provision';
+}
+
+function getJwtSecret(): string {
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    throw new Error('JWT_SECRET not configured');
+  }
+  return jwtSecret;
+}
+
+export function signProvisioningToken(routerId: string): string {
+  if (!routerId) {
+    throw new Error('routerId is required');
+  }
+  return jwt.sign(
+    { routerId, purpose: PROVISIONING_TOKEN_PURPOSE },
+    getJwtSecret(),
+    { expiresIn: PROVISIONING_TOKEN_EXPIRY }
+  );
+}
+
+export function verifyProvisioningToken(token: string): ProvisioningTokenPayload {
+  const decoded = jwt.verify(token, getJwtSecret());
+  if (
+    typeof decoded !== 'object' ||
+    decoded === null ||
+    decoded.purpose !== PROVISIONING_TOKEN_PURPOSE ||
+    typeof decoded.routerId !== 'string' ||
+    decoded.routerId.trim() === ''
+  ) {
+    throw new Error('Invalid provisioning token');
+  }
+  return {
+    routerId: decoded.routerId,
+    purpose: PROVISIONING_TOKEN_PURPOSE
+  };
+}
+
+export function resolveProvisionBaseUrl(
+  fallbackBaseUrl: string,
+  apiDomain = process.env.API_DOMAIN
+): string {
+  if (apiDomain && apiDomain.trim() !== '') {
+    const trimmed = apiDomain.trim().replace(/\/+$/, '');
+    if (/^https?:\/\//i.test(trimmed)) {
+      return trimmed;
+    }
+    return `https://${trimmed}`;
+  }
+  return fallbackBaseUrl.replace(/\/+$/, '');
+}
+
+export function buildProvisioningOneLiner(baseUrl: string, token: string): string {
+  const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
+  return `/tool fetch mode=https check-certificate=no url="${cleanBaseUrl}/api/public/provision/${token}" dst-path=${PROVISION_FILE_NAME};:delay 2s;/import ${PROVISION_FILE_NAME}`;
+}
 
 export interface ProvisioningRouterInfo {
   id: string;
@@ -170,9 +235,15 @@ ${walledGardenBlock}
         /file add name=$loginFile contents="${escapedHtmlContent}"
     }
 }
+
+:put "MAJAL provisioning completed successfully!"
 `;
 }
 
 export default {
-  generateProvisioningScript
+  generateProvisioningScript,
+  signProvisioningToken,
+  verifyProvisioningToken,
+  resolveProvisionBaseUrl,
+  buildProvisioningOneLiner
 };

@@ -7,13 +7,16 @@ import jwt from 'jsonwebtoken';
 import { RouterOSAPI } from 'node-routeros';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
 import { createAdminRouter } from '../admin';
+import { createPublicRouter } from '../public';
 import { RouterService } from '../../services/routerService';
 import wireguardService from '../../services/wireguardService';
+import { signProvisioningToken } from '../../services/provisioningScriptService';
 
 describe('Admin Router Endpoints - Integration Tests', () => {
   let prisma: MockPrismaClient;
   let server: http.Server;
   let baseUrl: string;
+  let publicBaseUrl: string;
   let adminToken: string;
   let customerToken: string;
   let adminUserId: string;
@@ -32,6 +35,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
     app.use('/api/admin', createAdminRouter({ prisma, routerService }));
+    app.use('/api/public', createPublicRouter({ prisma, routerService }));
 
     server = http.createServer(app);
     await new Promise<void>((resolve) => {
@@ -39,6 +43,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     });
     const port = (server.address() as AddressInfo).port;
     baseUrl = `http://127.0.0.1:${port}/api/admin`;
+    publicBaseUrl = `http://127.0.0.1:${port}/api/public`;
 
     const adminUser = await prisma.user.create({
       data: {
@@ -507,9 +512,110 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.ok(json.data.script.includes('10.250.0.8/24'));
       assert.ok(json.data.script.includes('router_west'));
       assert.equal(json.script, json.data.script);
+      assert.ok(json.oneLiner);
+      assert.equal(json.oneLiner, json.data.oneLiner);
+      assert.ok(json.oneLiner.includes('/tool fetch mode=https check-certificate=no url="'));
+      assert.ok(json.oneLiner.includes('/api/public/provision/'));
+      assert.ok(json.oneLiner.includes('dst-path=majal-provision.rsc;:delay 2s;/import majal-provision.rsc'));
     } finally {
       await prisma.router.delete({ where: { id: router.id } });
     }
+  });
+
+  test('GET /api/admin/routers/:id/provision-script uses API_DOMAIN for oneLiner when configured', async () => {
+    const prevApiDomain = process.env.API_DOMAIN;
+    process.env.API_DOMAIN = 'mvisp.tech';
+
+    const router = await prisma.router.create({
+      data: {
+        name: 'Domain OneLiner Router',
+        location: 'East Branch',
+        host: '10.250.0.9',
+        port: 8728,
+        username: 'router_east',
+        password: 'password_east',
+        wgTunnelIp: '10.250.0.9'
+      }
+    });
+
+    try {
+      const res = await fetch(`${baseUrl}/routers/${router.id}/provision-script`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.equal(res.status, 200);
+      const json = await res.json() as any;
+      assert.ok(
+        json.oneLiner.startsWith(
+          '/tool fetch mode=https check-certificate=no url="https://mvisp.tech/api/public/provision/'
+        )
+      );
+      assert.ok(json.oneLiner.endsWith('dst-path=majal-provision.rsc;:delay 2s;/import majal-provision.rsc'));
+    } finally {
+      if (prevApiDomain === undefined) {
+        delete process.env.API_DOMAIN;
+      } else {
+        process.env.API_DOMAIN = prevApiDomain;
+      }
+      await prisma.router.delete({ where: { id: router.id } });
+    }
+  });
+
+  test('GET /api/public/provision/:token returns 200 text/plain with script and self-cleanup command', async () => {
+    const router = await prisma.router.create({
+      data: {
+        name: 'Public Provision Router',
+        location: 'North Branch',
+        host: '10.250.0.40',
+        port: 8728,
+        username: 'router_north',
+        password: 'password_north',
+        wgTunnelIp: '10.250.0.40'
+      }
+    });
+
+    try {
+      const token = signProvisioningToken(router.id);
+      const res = await fetch(`${publicBaseUrl}/provision/${token}`);
+      assert.equal(res.status, 200);
+      assert.ok(res.headers.get('content-type')?.includes('text/plain'));
+      const text = await res.text();
+      assert.ok(text.includes('/system/identity set name="Public Provision Router"'));
+      assert.ok(text.endsWith('\n/file remove [find name="majal-provision.rsc"]\n'));
+    } finally {
+      await prisma.router.delete({ where: { id: router.id } });
+    }
+  });
+
+  test('GET /api/public/provision/:token returns 401 for invalid or wrong-purpose token', async () => {
+    const invalidRes = await fetch(`${publicBaseUrl}/provision/not-a-valid-jwt`);
+    assert.equal(invalidRes.status, 401);
+    const invalidJson = await invalidRes.json() as any;
+    assert.deepEqual(invalidJson, {
+      success: false,
+      error: 'Invalid or expired provisioning token'
+    });
+
+    const wrongPurposeToken = jwt.sign(
+      { routerId: 'some-router-id', purpose: 'other' },
+      JWT_SECRET,
+      { expiresIn: '30m' }
+    );
+    const wrongRes = await fetch(`${publicBaseUrl}/provision/${wrongPurposeToken}`);
+    assert.equal(wrongRes.status, 401);
+    const wrongJson = await wrongRes.json() as any;
+    assert.deepEqual(wrongJson, {
+      success: false,
+      error: 'Invalid or expired provisioning token'
+    });
+  });
+
+  test('GET /api/public/provision/:token returns 404 when router is missing or deleted', async () => {
+    const token = signProvisioningToken('deleted-router-id');
+    const res = await fetch(`${publicBaseUrl}/provision/${token}`);
+    assert.equal(res.status, 404);
+    const json = await res.json() as any;
+    assert.equal(json.success, false);
+    assert.equal(json.error, 'Router not found');
   });
 
   test('GET /api/admin/routers/:id/provision-script returns plain text when Accept header is text/plain', async () => {

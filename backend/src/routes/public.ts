@@ -6,17 +6,23 @@ import { body, validationResult } from 'express-validator';
 import defaultSessionService, { SessionService, isValidMac, normalizeMac, TrialCooldownError } from '../services/sessionService';
 import defaultPaymentsRouter, { createPaymentsRouter } from './payments';
 import { PaymentService } from '../services/paymentService';
+import defaultRouterService, { RouterService } from '../services/routerService';
+import { PROVISION_FILE_NAME, verifyProvisioningToken } from '../services/provisioningScriptService';
 
 export interface PublicRouterDeps {
   prisma?: PrismaClient;
   sessionService?: SessionService;
   paymentService?: PaymentService;
   paymentsRouter?: express.Router;
+  routerService?: RouterService;
 }
 
 export function createPublicRouter(deps: PublicRouterDeps = {}) {
   const prisma = deps.prisma ?? defaultPrisma;
   const sessionService = deps.sessionService ?? defaultSessionService;
+  const routerService =
+    deps.routerService ??
+    (deps.prisma ? new RouterService(prisma) : defaultRouterService);
   const paymentsRouter =
     deps.paymentsRouter ??
     (deps.paymentService || deps.prisma || deps.sessionService
@@ -248,6 +254,38 @@ router.post('/trial/start', [
     return res.status(400).json({
       success: false,
       error: error.message || 'Failed to start trial session',
+    });
+  }
+});
+
+router.get('/provision/:token', async (req: Request, res: Response) => {
+  try {
+    let payload;
+    try {
+      payload = verifyProvisioningToken(req.params.token);
+    } catch {
+      return res.status(401).json({
+        success: false,
+        error: 'Invalid or expired provisioning token',
+      });
+    }
+
+    let script: string;
+    try {
+      script = await routerService.generateProvisioningScript(payload.routerId);
+    } catch (err: any) {
+      if (err.message && err.message.startsWith('Router not found')) {
+        return res.status(404).json({ success: false, error: 'Router not found' });
+      }
+      throw err;
+    }
+
+    const selfCleaningScript = `${script}\n/file remove [find name="${PROVISION_FILE_NAME}"]\n`;
+    return res.type('text/plain').send(selfCleaningScript);
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to generate provisioning script',
     });
   }
 });

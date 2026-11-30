@@ -49,18 +49,53 @@ const EMPTY_FORM: FormData = {
   password: '',
 }
 
-const StatusBadge: React.FC<{ isActive: boolean }> = ({ isActive }) => (
-  <span
-    className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border ${
-      isActive
-        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-        : 'bg-red-50 text-red-700 border-red-200'
-    }`}
-  >
-    {isActive ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-    {isActive ? 'Active' : 'Inactive'}
-  </span>
-)
+const StatusBadge: React.FC<{ router: Router }> = ({ router }) => {
+  const status = router.provisioningStatus ?? (router.isActive ? 'online' : 'inactive')
+
+  if (status === 'pending') {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-amber-50 text-amber-700 border-amber-200"
+        title="Provisioning script not yet executed on MikroTik"
+      >
+        <AlertTriangle className="w-3 h-3" />
+        Pending Setup
+      </span>
+    )
+  }
+
+  if (status === 'offline') {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-gray-100 text-gray-600 border-gray-300"
+        title={
+          router.lastHandshakeAt
+            ? `Last seen ${new Date(router.lastHandshakeAt).toLocaleString()}`
+            : 'WireGuard tunnel offline'
+        }
+      >
+        <WifiOff className="w-3 h-3" />
+        Offline
+      </span>
+    )
+  }
+
+  if (status === 'inactive') {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-red-50 text-red-700 border-red-200">
+        <WifiOff className="w-3 h-3" />
+        Inactive
+      </span>
+    )
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200">
+      <Wifi className="w-3 h-3" />
+      Online
+    </span>
+  )
+}
 
 const RoutersManagement: React.FC = () => {
   const [routers, setRouters] = useState<Router[]>([])
@@ -192,6 +227,13 @@ const RoutersManagement: React.FC = () => {
           ...r,
           [router.id]: { status: 'online', message: res.message || 'Router online' },
         }))
+        setRouters(prev =>
+          prev.map(item =>
+            item.id === router.id
+              ? { ...item, tunnelConnected: true, provisioningStatus: 'online' }
+              : item
+          )
+        )
       } else if (res.status === 'tunnel_offline') {
         setTestResults(r => ({
           ...r,
@@ -200,6 +242,17 @@ const RoutersManagement: React.FC = () => {
             message: res.error || 'WireGuard tunnel offline (pending setup script execution)',
           },
         }))
+        setRouters(prev =>
+          prev.map(item =>
+            item.id === router.id
+              ? {
+                  ...item,
+                  tunnelConnected: false,
+                  provisioningStatus: item.lastHandshakeAt ? 'offline' : 'pending',
+                }
+              : item
+          )
+        )
       } else if (res.status === 'auth_failed') {
         setTestResults(r => ({
           ...r,
@@ -333,7 +386,7 @@ const RoutersManagement: React.FC = () => {
                       </td>
 
                       <td className="px-6 py-4">
-                        <StatusBadge isActive={router.isActive} />
+                        <StatusBadge router={router} />
                       </td>
 
                       <td className="px-6 py-4">

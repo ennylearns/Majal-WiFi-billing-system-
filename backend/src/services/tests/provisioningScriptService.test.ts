@@ -1,6 +1,13 @@
-import { test, describe } from 'node:test';
+import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateProvisioningScript } from '../provisioningScriptService';
+import jwt from 'jsonwebtoken';
+import {
+  generateProvisioningScript,
+  signProvisioningToken,
+  verifyProvisioningToken,
+  resolveProvisionBaseUrl,
+  buildProvisioningOneLiner
+} from '../provisioningScriptService';
 
 describe('ProvisioningScriptService - generateProvisioningScript', () => {
   const baseRouter = {
@@ -103,12 +110,15 @@ describe('ProvisioningScriptService - generateProvisioningScript', () => {
     const script = generateProvisioningScript(baseRouter, {
       portalDomain: 'isp.majalhq.com'
     });
-    const section7 = script.split('# 7. Hotspot Profile & Captive Portal Redirect')[1]?.trim() || '';
-    assert.ok(section7.startsWith('{'), 'section 7 must open a { } block to keep :local vars in scope');
-    assert.ok(section7.endsWith('}'), 'section 7 must close its { } block');
-    assert.ok(section7.includes(':local hsDir "hotspot"'));
-    assert.ok(section7.includes(':local loginFile ($hsDir . "/login.html")'));
-    assert.ok(section7.includes('/file add name=$loginFile contents="'));
+    const afterSection7 = script.split('# 7. Hotspot Profile & Captive Portal Redirect')[1]?.trim() || '';
+    const blockEnd = afterSection7.indexOf('\n}\n');
+    assert.ok(afterSection7.startsWith('{'), 'section 7 must open a { } block to keep :local vars in scope');
+    assert.ok(blockEnd > 0, 'section 7 must close its { } block');
+    const block = afterSection7.slice(0, blockEnd + 2);
+    assert.ok(block.includes(':local hsDir "hotspot"'));
+    assert.ok(block.includes(':local loginFile ($hsDir . "/login.html")'));
+    assert.ok(block.includes('/file add name=$loginFile contents="'));
+    assert.ok(script.trimEnd().endsWith(':put "MAJAL provisioning completed successfully!"'));
   });
 
   test('ensures all resource creation blocks are idempotent', () => {
@@ -116,5 +126,90 @@ describe('ProvisioningScriptService - generateProvisioningScript', () => {
     assert.ok(!script.includes('add name="wg-majal"\n'));
     assert.ok(script.includes(':if ([:len [/ip/firewall/filter find comment="majal-wg-api"]] = 0)'));
     assert.ok(script.includes(':if ([:len [/file find name=$loginFile]] > 0)'));
+  });
+});
+
+describe('ProvisioningScriptService - provisioning token helpers', () => {
+  const originalSecret = process.env.JWT_SECRET;
+  const TEST_SECRET = 'test_provisioning_token_secret';
+
+  beforeEach(() => {
+    process.env.JWT_SECRET = TEST_SECRET;
+  });
+
+  afterEach(() => {
+    if (originalSecret === undefined) {
+      delete process.env.JWT_SECRET;
+    } else {
+      process.env.JWT_SECRET = originalSecret;
+    }
+  });
+
+  test('signs and verifies a valid 30-minute provisioning token', () => {
+    const token = signProvisioningToken('router-abc-123');
+    const payload = verifyProvisioningToken(token);
+    assert.deepEqual(payload, {
+      routerId: 'router-abc-123',
+      purpose: 'provision'
+    });
+
+    const decoded = jwt.decode(token) as jwt.JwtPayload;
+    assert.ok(decoded.exp && decoded.iat);
+    assert.equal(decoded.exp - decoded.iat, 1800);
+  });
+
+  test('rejects token with wrong purpose', () => {
+    const wrongPurposeToken = jwt.sign(
+      { routerId: 'router-abc-123', purpose: 'auth' },
+      TEST_SECRET,
+      { expiresIn: '30m' }
+    );
+    assert.throws(() => verifyProvisioningToken(wrongPurposeToken), /Invalid provisioning token/);
+  });
+
+  test('rejects token missing routerId', () => {
+    const missingRouterToken = jwt.sign(
+      { purpose: 'provision' },
+      TEST_SECRET,
+      { expiresIn: '30m' }
+    );
+    assert.throws(() => verifyProvisioningToken(missingRouterToken), /Invalid provisioning token/);
+  });
+
+  test('rejects expired token', () => {
+    const expiredToken = jwt.sign(
+      { routerId: 'router-abc-123', purpose: 'provision' },
+      TEST_SECRET,
+      { expiresIn: -10 }
+    );
+    assert.throws(() => verifyProvisioningToken(expiredToken));
+  });
+
+  test('rejects tampered token', () => {
+    const token = signProvisioningToken('router-abc-123');
+    const parts = token.split('.');
+    const tampered = `${parts[0]}.${parts[1]}.tampered_sig`;
+    assert.throws(() => verifyProvisioningToken(tampered));
+  });
+
+  test('resolves base URL from API_DOMAIN or fallback and builds one-liner', () => {
+    assert.equal(
+      resolveProvisionBaseUrl('http://127.0.0.1:5000', 'mvisp.tech'),
+      'https://mvisp.tech'
+    );
+    assert.equal(
+      resolveProvisionBaseUrl('http://127.0.0.1:5000', 'https://api.mvisp.tech/'),
+      'https://api.mvisp.tech'
+    );
+    assert.equal(
+      resolveProvisionBaseUrl('http://127.0.0.1:5000/', ''),
+      'http://127.0.0.1:5000'
+    );
+
+    const oneLiner = buildProvisioningOneLiner('https://mvisp.tech', 'tok123');
+    assert.equal(
+      oneLiner,
+      '/tool fetch mode=https check-certificate=no url="https://mvisp.tech/api/public/provision/tok123" dst-path=majal-provision.rsc;:delay 2s;/import majal-provision.rsc'
+    );
   });
 });

@@ -8,6 +8,7 @@ import {
   AlertCircle,
   RefreshCw,
   ShieldCheck,
+  Zap,
 } from 'lucide-react'
 import { adminAPI } from '../services/api'
 import toast from 'react-hot-toast'
@@ -28,9 +29,11 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
   router,
 }) => {
   const [script, setScript] = useState<string>('')
+  const [oneLiner, setOneLiner] = useState<string>('')
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState<boolean>(false)
+  const [copiedCommand, setCopiedCommand] = useState<boolean>(false)
 
   const fetchScript = useCallback(async (routerId: string) => {
     setLoading(true)
@@ -38,9 +41,12 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
     try {
       const res = await adminAPI.getProvisionScript(routerId)
       const scriptContent = res.data?.script || res.script || ''
+      const oneLinerContent = res.data?.oneLiner || res.oneLiner || ''
       if (scriptContent) {
         setScript(scriptContent)
+        setOneLiner(oneLinerContent)
       } else {
+        setOneLiner('')
         setError('Empty script returned from server')
       }
     } catch (err: any) {
@@ -55,15 +61,30 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
   useEffect(() => {
     if (isOpen && router?.id) {
       setCopied(false)
+      setCopiedCommand(false)
       fetchScript(router.id)
     } else {
       setScript('')
+      setOneLiner('')
       setError(null)
       setCopied(false)
+      setCopiedCommand(false)
     }
   }, [isOpen, router?.id, fetchScript])
 
   if (!isOpen || !router) return null
+
+  const handleCopyCommand = async () => {
+    if (!oneLiner) return
+    try {
+      await navigator.clipboard.writeText(oneLiner)
+      setCopiedCommand(true)
+      toast.success('Quick setup command copied to clipboard')
+      setTimeout(() => setCopiedCommand(false), 2500)
+    } catch {
+      toast.error('Failed to copy to clipboard')
+    }
+  }
 
   const handleCopy = async () => {
     if (!script) return
@@ -174,35 +195,79 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
               </button>
             </div>
           ) : (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-gray-700">Generated RouterOS v7 Script</span>
-                  <span className="text-[10px] px-2 py-0.5 bg-emerald-100 text-emerald-800 font-medium rounded-full">
-                    Idempotent
-                  </span>
-                </div>
-                <button
-                  onClick={handleCopy}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-sm ${
-                    copied
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-indigo-600 text-white hover:bg-indigo-700'
-                  }`}
-                >
-                  {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied ? 'Copied!' : 'Copy Script'}
-                </button>
-              </div>
+            <div className="space-y-5">
+              {oneLiner && (
+                <div className="space-y-2 p-4 rounded-xl bg-gradient-to-br from-indigo-50/80 via-white to-emerald-50/50 border border-indigo-200/80 shadow-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Zap className="w-4 h-4 text-indigo-600 flex-shrink-0" />
+                      <span className="text-xs font-bold text-indigo-950">
+                        Quick Setup (1-Line Command)
+                      </span>
+                      <span className="text-[10px] px-2 py-0.5 bg-indigo-100 text-indigo-800 font-semibold rounded-full">
+                        Recommended
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyCommand}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-sm flex-shrink-0 ${
+                        copiedCommand
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                      }`}
+                    >
+                      {copiedCommand ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedCommand ? 'Copied!' : 'Copy Command'}
+                    </button>
+                  </div>
 
-              <div className="relative group bg-gray-950 rounded-xl border border-gray-800 overflow-hidden shadow-inner">
-                <pre className="p-4 text-xs font-mono text-emerald-400 overflow-x-auto overflow-y-auto max-h-72 leading-relaxed selection:bg-indigo-500 selection:text-white">
-                  <code>{script}</code>
-                </pre>
+                  <div className="relative group bg-gray-950 rounded-xl border border-indigo-900/60 overflow-hidden shadow-inner">
+                    <pre className="p-3.5 text-xs font-mono text-cyan-300 overflow-x-auto leading-relaxed selection:bg-indigo-500 selection:text-white">
+                      <code>{oneLiner}</code>
+                    </pre>
+                  </div>
+                  <p className="text-[11px] text-indigo-900/75">
+                    This link expires in 30 minutes and requires internet access on the MikroTik router.
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-gray-700">Generated RouterOS v7 Script</span>
+                    <span className="text-[10px] px-2 py-0.5 bg-emerald-100 text-emerald-800 font-medium rounded-full">
+                      Idempotent
+                    </span>
+                    {oneLiner && (
+                      <span className="text-[10px] px-2 py-0.5 bg-gray-100 text-gray-600 font-medium rounded-full">
+                        Fallback
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    onClick={handleCopy}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-sm ${
+                      copied
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                    }`}
+                  >
+                    {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? 'Copied!' : 'Copy Script'}
+                  </button>
+                </div>
+
+                <div className="relative group bg-gray-950 rounded-xl border border-gray-800 overflow-hidden shadow-inner">
+                  <pre className="p-4 text-xs font-mono text-emerald-400 overflow-x-auto overflow-y-auto max-h-72 leading-relaxed selection:bg-indigo-500 selection:text-white">
+                    <code>{script}</code>
+                  </pre>
+                </div>
+                <p className="text-[11px] text-gray-500 italic">
+                  * Note: The script configures WireGuard tunnel, restricted API user, walled garden domains, and captive portal redirect.
+                </p>
               </div>
-              <p className="text-[11px] text-gray-500 italic">
-                * Note: The script configures WireGuard tunnel, restricted API user, walled garden domains, and captive portal redirect.
-              </p>
             </div>
           )}
         </div>
