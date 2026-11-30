@@ -55,21 +55,21 @@ describe('MikrotikService - Constructor and Credentials', () => {
   test('constructor throws when credentials are not provided', () => {
     assert.throws(
       () => new (MikrotikService as any)(),
-      /MikrotikService requires explicit credentials/
+      /requires explicit credentials/
     );
   });
 
   test('constructor throws when host is empty or whitespace', () => {
     assert.throws(
       () => new MikrotikService({ host: '   ', username: 'admin' }),
-      /MikrotikService requires explicit credentials/
+      /requires explicit credentials/
     );
   });
 
   test('constructor throws when username is empty or whitespace', () => {
     assert.throws(
       () => new MikrotikService({ host: '192.168.1.1', username: '   ' }),
-      /MikrotikService requires explicit credentials/
+      /requires explicit credentials/
     );
   });
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { RouterOSAPI } from 'node-routeros';
 import { SessionService, sessionCleanup } from '../sessionService';
 import { MikrotikService } from '../mikrotikService';
+import { FakeHotspot, HotspotClientFactory } from '../hotspotClient';
 
 let connectCalls: number;
 let closeCalls: number;
@@ -211,17 +212,60 @@ describe('SessionService.terminateSession - MikroTik timeout & resilience', () =
       },
     } as any;
 
-    const mockMikrotikFactory = () => ({
-      removeHotspotUser: async () => {
-        const timeoutErr = new Error('RosException: Timed out after 10 seconds');
-        (timeoutErr as any).errno = 'SOCKTMOUT';
-        throw timeoutErr;
-      },
-    } as any);
+    const fakeHotspot = new FakeHotspot();
+    const timeoutErr = new Error('RosException: Timed out after 10 seconds');
+    (timeoutErr as any).errno = 'SOCKTMOUT';
+    fakeHotspot.setOperationError('removeHotspotUser', timeoutErr);
+    const hotspotFactory: HotspotClientFactory = () => fakeHotspot;
 
-    const svc = new SessionService(mockPrisma, mockMikrotikFactory);
+    const svc = new SessionService(mockPrisma, hotspotFactory);
     await svc.terminateSession('sess-timeout');
     assert.equal(updatedStatus, 'TERMINATED');
+  });
+
+  test('createSession provisions profile and hotspot user through injected FakeHotspot', async () => {
+    const mockRouter = {
+      id: 'router-1',
+      host: '10.250.0.15',
+      port: 8728,
+      username: 'admin',
+      password: 'secret',
+    };
+    const mockPrisma = {
+      plan: {
+        findUnique: async () => ({
+          id: 'plan-2h',
+          duration: 2,
+          speedLimit: '10Mbps',
+          router: mockRouter,
+        }),
+      },
+      user: {
+        findUnique: async () => ({ phone: '08012345678', email: 'user@example.com' }),
+      },
+      session: {
+        create: async ({ data }: any) => ({ id: 'sess-created', ...data }),
+      },
+    } as any;
+
+    const fakeHotspot = new FakeHotspot();
+    const hotspotFactory: HotspotClientFactory = () => fakeHotspot;
+    const svc = new SessionService(mockPrisma, hotspotFactory);
+
+    const session = await svc.createSession('user-1', 'plan-2h', 'tok_paid_1');
+
+    assert.equal(session.id, 'sess-created');
+    assert.deepEqual(fakeHotspot.profiles.get('plan_plan-2h'), {
+      name: 'plan_plan-2h',
+      rateLimit: '10M/10M',
+      sessionTimeout: '7200s',
+    });
+    assert.deepEqual(fakeHotspot.users.get('tok_paid_1'), {
+      username: 'tok_paid_1',
+      password: 'tok_paid_1',
+      profile: 'plan_plan-2h',
+      disabled: false,
+    });
   });
 
   test('terminates DB session when router record is missing', async () => {
