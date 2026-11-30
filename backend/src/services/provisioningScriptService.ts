@@ -157,16 +157,18 @@ export function generateProvisioningScript(
 ${walledGardenBlock}
 
 # 7. Hotspot Profile & Captive Portal Redirect
-:local hsDir "hotspot"
-:if ([:len [/file find name="flash/hotspot"]] > 0) do={
-    :set hsDir "flash/hotspot"
-}
-:local loginFile ($hsDir . "/login.html")
-/ip/hotspot/profile set [find default=yes] html-directory=$hsDir
-:if ([:len [/file find name=$loginFile]] > 0) do={
-    /file set [find name=$loginFile] contents="${escapedHtmlContent}"
-} else={
-    /file add name=$loginFile contents="${escapedHtmlContent}"
+{
+    :local hsDir "hotspot"
+    :if ([:len [/file find name="flash/hotspot"]] > 0) do={
+        :set hsDir "flash/hotspot"
+    }
+    :local loginFile ($hsDir . "/login.html")
+    /ip/hotspot/profile set [find default=yes] html-directory=$hsDir
+    :if ([:len [/file find name=$loginFile]] > 0) do={
+        /file set [find name=$loginFile] contents="${escapedHtmlContent}"
+    } else={
+        /file add name=$loginFile contents="${escapedHtmlContent}"
+    }
 }
 `;
 }

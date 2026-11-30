@@ -99,6 +99,18 @@ describe('ProvisioningScriptService - generateProvisioningScript', () => {
     );
   });
 
+  test('wraps section 7 local variables in a scope block for Winbox terminal paste', () => {
+    const script = generateProvisioningScript(baseRouter, {
+      portalDomain: 'isp.majalhq.com'
+    });
+    const section7 = script.split('# 7. Hotspot Profile & Captive Portal Redirect')[1]?.trim() || '';
+    assert.ok(section7.startsWith('{'), 'section 7 must open a { } block to keep :local vars in scope');
+    assert.ok(section7.endsWith('}'), 'section 7 must close its { } block');
+    assert.ok(section7.includes(':local hsDir "hotspot"'));
+    assert.ok(section7.includes(':local loginFile ($hsDir . "/login.html")'));
+    assert.ok(section7.includes('/file add name=$loginFile contents="'));
+  });
+
   test('ensures all resource creation blocks are idempotent', () => {
     const script = generateProvisioningScript(baseRouter);
     assert.ok(!script.includes('add name="wg-majal"\n'));
