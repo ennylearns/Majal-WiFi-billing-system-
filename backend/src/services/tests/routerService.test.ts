@@ -8,6 +8,7 @@ import {
   DeleteRouterResult,
 } from '../routerService';
 import { WireguardService } from '../wireguardService';
+import { FakeHotspot, HotspotClientFactory, HotspotCredentials } from '../hotspotClient';
 
 describe('RouterService - Foundation, CRUD and Rollback', () => {
   let mockPrisma: any;
@@ -332,18 +333,19 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         return { isConnected: false, lastHandshakeTime: null };
       };
 
-      let mikrotikCreated = false;
-      const customService = new RouterService(mockPrisma, mockWireguard, () => {
-        mikrotikCreated = true;
-        return {} as any;
-      });
+      let hotspotCreated = false;
+      const hotspotFactory: HotspotClientFactory = (creds) => {
+        hotspotCreated = true;
+        return new FakeHotspot(creds);
+      };
+      const customService = new RouterService(mockPrisma, mockWireguard, hotspotFactory);
 
       const result = await customService.testConnection('r-wg-offline');
 
       assert.equal(result.success, false);
       assert.equal(result.status, 'tunnel_offline');
       assert.ok(result.error?.includes('WireGuard tunnel offline'));
-      assert.equal(mikrotikCreated, false, 'Should not attempt RouterOS connection when tunnel offline');
+      assert.equal(hotspotCreated, false, 'Should not attempt RouterOS connection when tunnel offline');
     });
 
     test('returns online and disconnects cleanly on successful connection when handshake active', async () => {
@@ -361,25 +363,23 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         lastHandshakeTime: new Date(),
       });
 
-      let connectCalled = false;
-      let disconnectCalled = false;
-      let credentialsReceived: any;
-
-      const customService = new RouterService(mockPrisma, mockWireguard, (creds) => {
+      let credentialsReceived: HotspotCredentials | undefined;
+      const fakeHotspot = new FakeHotspot();
+      const hotspotFactory: HotspotClientFactory = (creds) => {
         credentialsReceived = creds;
-        return {
-          connect: async () => { connectCalled = true; },
-          disconnect: async () => { disconnectCalled = true; },
-        } as any;
-      });
+        return fakeHotspot;
+      };
+
+      const customService = new RouterService(mockPrisma, mockWireguard, hotspotFactory);
 
       const result = await customService.testConnection('r-online');
 
       assert.equal(result.success, true);
       assert.equal(result.status, 'online');
       assert.equal(result.message, 'Router connected successfully');
-      assert.equal(connectCalled, true);
-      assert.equal(disconnectCalled, true);
+      assert.equal(fakeHotspot.connectCount, 1);
+      assert.equal(fakeHotspot.disconnectCount, 1);
+      assert.equal(fakeHotspot.connected, false);
       assert.deepEqual(credentialsReceived, {
         host: '10.250.0.6',
         port: 8728,
@@ -398,12 +398,9 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         password: 'wrong',
       });
 
-      const customService = new RouterService(mockPrisma, mockWireguard, () => ({
-        connect: async () => {
-          throw new Error('cannot log in: invalid user name or password');
-        },
-        disconnect: async () => {},
-      } as any));
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.setConnectError(new Error('cannot log in: invalid user name or password'));
+      const customService = new RouterService(mockPrisma, mockWireguard, () => fakeHotspot);
 
       const result = await customService.testConnection('r-bad-auth');
 
@@ -422,12 +419,9 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         password: 'password',
       });
 
-      const customService = new RouterService(mockPrisma, mockWireguard, () => ({
-        connect: async () => {
-          throw new Error('connect ECONNREFUSED 192.168.1.99:8728');
-        },
-        disconnect: async () => {},
-      } as any));
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.setConnectError(new Error('connect ECONNREFUSED 192.168.1.99:8728'));
+      const customService = new RouterService(mockPrisma, mockWireguard, () => fakeHotspot);
 
       const result = await customService.testConnection('r-unreachable');
 
@@ -458,28 +452,26 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         password: 'password',
       });
 
-      const mockUsers = [
-        {
-          sessionId: '*1',
-          username: 'user1',
-          ipAddress: '192.168.88.10',
-          macAddress: 'AA:BB:CC:DD:EE:01',
-          bytesIn: 1000,
-          bytesOut: 2000,
-          uptime: '10m',
-        },
-      ];
+      const seededUser = {
+        sessionId: '*1',
+        username: 'user1',
+        ipAddress: '192.168.88.10',
+        macAddress: 'AA:BB:CC:DD:EE:01',
+        bytesIn: 1000,
+        bytesOut: 2000,
+        uptime: '10m',
+      };
 
-      const customService = new RouterService(mockPrisma, mockWireguard, () => ({
-        getActiveUsers: async () => mockUsers,
-      } as any));
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.seedActiveSession(seededUser);
+      const customService = new RouterService(mockPrisma, mockWireguard, () => fakeHotspot);
 
       const users = await customService.getActiveUsers('r-status');
-      assert.deepEqual(users, mockUsers);
+      assert.deepEqual(users, [seededUser]);
 
       const status = await customService.getRouterStatus('r-status');
       assert.equal(status.activeUsers, 1);
-      assert.deepEqual(status.users, mockUsers);
+      assert.deepEqual(status.users, [seededUser]);
     });
   });
 

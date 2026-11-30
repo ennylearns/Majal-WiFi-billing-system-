@@ -4,16 +4,17 @@ import http from 'http';
 import { AddressInfo } from 'net';
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { RouterOSAPI } from 'node-routeros';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
 import { createAdminRouter } from '../admin';
 import { createPublicRouter } from '../public';
 import { RouterService } from '../../services/routerService';
+import { FakeHotspot } from '../../services/hotspotClient';
 import wireguardService from '../../services/wireguardService';
 import { signProvisioningToken } from '../../services/provisioningScriptService';
 
 describe('Admin Router Endpoints - Integration Tests', () => {
   let prisma: MockPrismaClient;
+  let fakeHotspot: FakeHotspot;
   let server: http.Server;
   let baseUrl: string;
   let publicBaseUrl: string;
@@ -29,7 +30,8 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     process.env.JWT_SECRET = JWT_SECRET;
 
     prisma = createMockPrisma();
-    const routerService = new RouterService(prisma);
+    fakeHotspot = new FakeHotspot();
+    const routerService = new RouterService(prisma, undefined, () => fakeHotspot);
 
     const app = express();
     app.use(express.json());
@@ -399,19 +401,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
-    const origConnect = RouterOSAPI.prototype.connect;
-    const origClose = RouterOSAPI.prototype.close;
-    let connectCalled = false;
-    let closeCalled = false;
-
-    (RouterOSAPI.prototype as any).connect = async function () {
-      connectCalled = true;
-      return this;
-    };
-    (RouterOSAPI.prototype as any).close = async function () {
-      closeCalled = true;
-      return this;
-    };
+    fakeHotspot.reset();
 
     try {
       const res = await fetch(`${baseUrl}/routers/${router.id}/test-connection`, {
@@ -424,11 +414,10 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(res.status, 200);
       const json = await res.json() as any;
       assert.equal(json.success, true);
-      assert.equal(connectCalled, true);
-      assert.equal(closeCalled, true);
+      assert.equal(fakeHotspot.connectCount, 1);
+      assert.equal(fakeHotspot.disconnectCount, 1);
     } finally {
-      RouterOSAPI.prototype.connect = origConnect;
-      RouterOSAPI.prototype.close = origClose;
+      fakeHotspot.reset();
       await prisma.router.delete({ where: { id: router.id } });
     }
   });
@@ -445,15 +434,8 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
-    const origConnect = RouterOSAPI.prototype.connect;
-    const origClose = RouterOSAPI.prototype.close;
-
-    (RouterOSAPI.prototype as any).connect = async function () {
-      throw new Error('Connection refused / timeout');
-    };
-    (RouterOSAPI.prototype as any).close = async function () {
-      return this;
-    };
+    fakeHotspot.reset();
+    fakeHotspot.setConnectError(new Error('Connection refused / timeout'));
 
     try {
       const res = await fetch(`${baseUrl}/routers/${router.id}/test-connection`, {
@@ -468,8 +450,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(json.success, false);
       assert.ok(json.error && json.error.includes('Connection refused'));
     } finally {
-      RouterOSAPI.prototype.connect = origConnect;
-      RouterOSAPI.prototype.close = origClose;
+      fakeHotspot.reset();
       await prisma.router.delete({ where: { id: router.id } });
     }
   });
@@ -734,10 +715,8 @@ describe('Admin Router Endpoints - Integration Tests', () => {
 
     wireguardService.setMockHandshake('bad_auth_pub_key', new Date());
 
-    const origConnect = RouterOSAPI.prototype.connect;
-    (RouterOSAPI.prototype as any).connect = async function () {
-      throw new Error('cannot log in: invalid user name or password');
-    };
+    fakeHotspot.reset();
+    fakeHotspot.setConnectError(new Error('cannot log in: invalid user name or password'));
 
     try {
       const res = await fetch(`${baseUrl}/routers/${router.id}/test-connection`, {
@@ -750,7 +729,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(json.success, false);
       assert.equal(json.status, 'auth_failed');
     } finally {
-      RouterOSAPI.prototype.connect = origConnect;
+      fakeHotspot.reset();
       await prisma.router.delete({ where: { id: router.id } });
     }
   });
@@ -778,28 +757,16 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       },
     });
 
-    const origConnect = RouterOSAPI.prototype.connect;
-    const origClose = RouterOSAPI.prototype.close;
-    const origWrite = RouterOSAPI.prototype.write;
-
-    (RouterOSAPI.prototype as any).connect = async function () { return this; };
-    (RouterOSAPI.prototype as any).close = async function () { return this; };
-    (RouterOSAPI.prototype as any).write = async function (cmd: string) {
-      if (cmd === '/ip/hotspot/active/print') {
-        return [
-          {
-            '.id': '*A',
-            user: 'john_doe',
-            address: '192.168.88.25',
-            'mac-address': '00:11:22:33:44:55',
-            'bytes-in': '5242880',
-            'bytes-out': '10485760',
-            uptime: '2h15m',
-          },
-        ];
-      }
-      return [];
-    };
+    fakeHotspot.reset();
+    fakeHotspot.seedActiveSession({
+      sessionId: '*A',
+      username: 'john_doe',
+      ipAddress: '192.168.88.25',
+      macAddress: '00:11:22:33:44:55',
+      bytesIn: 5242880,
+      bytesOut: 10485760,
+      uptime: '2h15m',
+    });
 
     try {
       const res = await fetch(`${baseUrl}/routers/${router.id}/status`, {
@@ -818,9 +785,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(json.data.users[0].bytesOut, 10485760);
       assert.equal(json.data.users[0].uptime, '2h15m');
     } finally {
-      RouterOSAPI.prototype.connect = origConnect;
-      RouterOSAPI.prototype.close = origClose;
-      RouterOSAPI.prototype.write = origWrite;
+      fakeHotspot.reset();
       await prisma.router.delete({ where: { id: router.id } });
     }
   });

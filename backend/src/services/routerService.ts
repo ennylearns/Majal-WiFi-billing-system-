@@ -1,7 +1,11 @@
 import crypto from 'crypto';
 import { PrismaClient, Router } from '@prisma/client';
 import wireguardService, { WireguardService } from './wireguardService';
-import { MikrotikService, MikrotikCredentials, UserSession } from './mikrotikService';
+import {
+  HotspotClientFactory,
+  UserSession,
+  defaultHotspotClientFactory,
+} from './hotspotClient';
 import {
   generateProvisioningScript,
   ProvisioningRouterInfo,
@@ -37,7 +41,8 @@ export interface RouterStatusResult {
   users: UserSession[];
 }
 
-export type MikrotikServiceFactory = (credentials: MikrotikCredentials) => MikrotikService;
+export { HotspotClientFactory };
+export type MikrotikServiceFactory = HotspotClientFactory;
 
 export type ProvisioningScriptGenerator = (
   router: ProvisioningRouterInfo,
@@ -63,23 +68,21 @@ export interface UpdateRouterInput {
   isActive?: boolean;
 }
 
-const defaultMikrotikFactory: MikrotikServiceFactory = (creds) => new MikrotikService(creds);
-
 export class RouterService {
   private prisma: PrismaClient;
   private wireguard: WireguardService;
-  private mikrotikFactory: MikrotikServiceFactory;
+  private hotspotClientFactory: HotspotClientFactory;
   private provisioningScriptGenerator: ProvisioningScriptGenerator;
 
   constructor(
     prismaClient: PrismaClient = defaultPrisma,
     wireguardServiceInstance: WireguardService = wireguardService,
-    mikrotikFactory: MikrotikServiceFactory = defaultMikrotikFactory,
+    hotspotClientFactory: HotspotClientFactory = defaultHotspotClientFactory,
     provisioningScriptGenerator: ProvisioningScriptGenerator = generateProvisioningScript
   ) {
     this.prisma = prismaClient;
     this.wireguard = wireguardServiceInstance;
-    this.mikrotikFactory = mikrotikFactory;
+    this.hotspotClientFactory = hotspotClientFactory;
     this.provisioningScriptGenerator = provisioningScriptGenerator;
   }
 
@@ -253,7 +256,7 @@ export class RouterService {
       }
     }
 
-    const mikrotik = this.mikrotikFactory({
+    const hotspot = this.hotspotClientFactory({
       host: routerRecord.host,
       port: routerRecord.port,
       username: routerRecord.username,
@@ -261,8 +264,8 @@ export class RouterService {
     });
 
     try {
-      await mikrotik.connect();
-      await mikrotik.disconnect();
+      await hotspot.connect();
+      await hotspot.disconnect();
       return {
         success: true,
         status: 'online',
@@ -292,14 +295,14 @@ export class RouterService {
       throw new Error('Router not found');
     }
 
-    const mikrotik = this.mikrotikFactory({
+    const hotspot = this.hotspotClientFactory({
       host: routerRecord.host,
       port: routerRecord.port,
       username: routerRecord.username,
       password: routerRecord.password,
     });
 
-    return await mikrotik.getActiveUsers();
+    return await hotspot.getActiveUsers();
   }
 
   async getRouterStatus(id: string): Promise<RouterStatusResult> {
@@ -326,7 +329,7 @@ export class RouterService {
 export const defaultRouterService = new RouterService(
   defaultPrisma,
   wireguardService,
-  defaultMikrotikFactory,
+  defaultHotspotClientFactory,
   generateProvisioningScript
 );
 export default defaultRouterService;
