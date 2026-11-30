@@ -6,7 +6,7 @@ Read and obey [CODING-STANDARDS.md](./CODING-STANDARDS.md) before writing or edi
 
 ### Issue tracker
 
-Issues and specs tracked as local markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
+Issues and specs tracked as GitHub Issues (`gh` CLI). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
@@ -14,4 +14,4 @@ Canonical triage roles mapped to standard labels (`needs-triage`, `needs-info`, 
 
 ### Domain docs
 
-Single-context repository layout. See `docs/agents/domain.md`.
+Multi-context repository layout (`GLOSSARY-MAP.md` at root). See `docs/agents/domain.md`.
