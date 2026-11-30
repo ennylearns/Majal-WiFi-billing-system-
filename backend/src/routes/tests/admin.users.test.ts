@@ -7,6 +7,7 @@ import jwt from 'jsonwebtoken';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
 import { createAdminRouter } from '../admin';
 import { SessionService } from '../../services/sessionService';
+import { UserAuthService } from '../../services/userAuthService';
 
 describe('Admin User Action Endpoints - Integration Tests', () => {
   let prisma: MockPrismaClient;
@@ -241,6 +242,118 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     assert.ok(macs.includes('aa:bb:cc:dd:ee:01'));
     assert.ok(macs.includes('aa:bb:cc:dd:ee:02'));
     assert.ok(macs.includes('aa:bb:cc:dd:ee:03'));
+  });
+
+  test('GET /api/admin/users/:id/mac-bindings returns 404 when user does not exist', async () => {
+    const res = await fetch(`${baseUrl}/users/missing-user-id/mac-bindings`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(res.status, 404);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.error, 'User not found');
+  });
+
+  test('GET /api/admin/users/:id/mac-bindings deduplicates mixed-format MACs across sessions and payments and retains latest lastSeen and metadata', async () => {
+    const macTestUser = await prisma.user.create({
+      data: {
+        phone: `+254733${Math.floor(100000 + Math.random() * 900000)}`,
+        role: 'CUSTOMER',
+        isActive: true,
+      },
+    });
+    const plan = await prisma.plan.create({
+      data: {
+        name: 'MAC Test Plan',
+        price: 100,
+        duration: 24,
+        dataLimit: '2GB',
+        speedLimit: '10Mbps',
+      },
+    });
+
+    await prisma.session.create({
+      data: {
+        userId: macTestUser.id,
+        planId: plan.id,
+        sessionToken: `tok_mac_old_${Date.now()}`,
+        macAddress: 'AA-BB-CC-DD-EE-44',
+        ipAddress: '10.10.0.1',
+        routerId: 'router-alpha',
+        startTime: new Date('2026-05-01T08:00:00Z'),
+      },
+    });
+    await prisma.session.create({
+      data: {
+        userId: macTestUser.id,
+        planId: plan.id,
+        sessionToken: `tok_mac_new_${Date.now()}`,
+        macAddress: 'aa:bb:cc:dd:ee:44',
+        ipAddress: '10.10.0.2',
+        routerId: 'router-beta',
+        startTime: new Date('2026-05-01T10:00:00Z'),
+      },
+    });
+    await prisma.payment.create({
+      data: {
+        userId: macTestUser.id,
+        planId: plan.id,
+        amount: 100,
+        macAddress: 'AABB.CCDD.EE44',
+        createdAt: new Date('2026-05-01T12:00:00Z'),
+      },
+    });
+
+    const res = await fetch(`${baseUrl}/users/${macTestUser.id}/mac-bindings`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, true);
+    assert.equal(body.data.length, 1);
+    assert.equal(body.data[0].macAddress, 'aa:bb:cc:dd:ee:44');
+    assert.equal(body.data[0].lastSeen, '2026-05-01T12:00:00.000Z');
+    assert.equal(body.data[0].ipAddress, '10.10.0.2');
+    assert.equal(body.data[0].routerId, 'router-beta');
+  });
+
+  test('createAdminRouter delegates /users/:id/mac-bindings to injected userAuthService', async () => {
+    const customUserAuthService = new UserAuthService(prisma, undefined, { jwtSecret: JWT_SECRET });
+    let calledWithUserId: string | null = null;
+    customUserAuthService.getUserMacBindings = async (userId: string) => {
+      calledWithUserId = userId;
+      return [
+        {
+          macAddress: '12:34:56:78:9a:bc',
+          lastSeen: new Date('2026-06-01T00:00:00Z'),
+          ipAddress: '10.20.30.40',
+          routerId: 'router-injected',
+        },
+      ];
+    };
+
+    const customApp = express();
+    customApp.use(express.json());
+    customApp.use('/api/admin', createAdminRouter({ prisma, userAuthService: customUserAuthService }));
+
+    const customServer = http.createServer(customApp);
+    await new Promise<void>((resolve) => customServer.listen(0, () => resolve()));
+    const port = (customServer.address() as AddressInfo).port;
+
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/admin/users/${targetUserId}/mac-bindings`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as any;
+      assert.equal(calledWithUserId, targetUserId);
+      assert.equal(body.success, true);
+      assert.equal(body.data.length, 1);
+      assert.equal(body.data[0].macAddress, '12:34:56:78:9a:bc');
+      assert.equal(body.data[0].routerId, 'router-injected');
+    } finally {
+      await new Promise<void>((resolve) => customServer.close(() => resolve()));
+    }
   });
 
   test('GET /api/admin/users?page=1&limit=10 returns 200 and user list when user has active session', async () => {

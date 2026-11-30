@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { prisma as defaultPrisma } from '../database/db';
+import { isValidMac, normalizeMac } from './sessionService';
 
 const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN'];
 const DEFAULT_JWT_EXPIRES_IN = '7d';
@@ -31,6 +32,13 @@ export class InactiveOrMissingUserError extends Error {
   constructor(message = 'Invalid or inactive user') {
     super(message);
     this.name = 'InactiveOrMissingUserError';
+  }
+}
+
+export class UserNotFoundError extends Error {
+  constructor(message = 'User not found') {
+    super(message);
+    this.name = 'UserNotFoundError';
   }
 }
 
@@ -94,10 +102,24 @@ export interface UpdatedUserProfile {
   role: string;
 }
 
+export interface MacBinding {
+  macAddress: string;
+  lastSeen: Date;
+  ipAddress?: string | null;
+  routerId?: string | null;
+}
+
 const readEnvJwtConfig = (): UserAuthConfig => ({
   jwtSecret: process.env.JWT_SECRET,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN,
 });
+
+const canonicalizeBindingMac = (macAddress: string | null | undefined): string | null => {
+  if (!macAddress) return null;
+  const trimmed = macAddress.trim();
+  if (!trimmed) return null;
+  return isValidMac(trimmed) ? normalizeMac(trimmed) : trimmed.toLowerCase();
+};
 
 export class UserAuthService {
   private readonly prisma: PrismaClient;
@@ -254,6 +276,87 @@ export class UserAuthService {
         role: true,
       },
     });
+  }
+
+  async getUserMacBindings(userId: string): Promise<MacBinding[]> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new UserNotFoundError('User not found');
+    }
+
+    const [sessions, payments] = await Promise.all([
+      this.prisma.session.findMany({
+        where: { userId, macAddress: { not: null } },
+        orderBy: { startTime: 'desc' },
+        select: {
+          macAddress: true,
+          startTime: true,
+          ipAddress: true,
+          routerId: true,
+        },
+      }),
+      this.prisma.payment.findMany({
+        where: { userId, macAddress: { not: null } },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          macAddress: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+
+    const macMap = new Map<string, { binding: MacBinding; latestSessionTime: number }>();
+
+    for (const s of sessions) {
+      const mac = canonicalizeBindingMac(s.macAddress);
+      if (!mac) continue;
+      const sTime = s.startTime.getTime();
+      const existing = macMap.get(mac);
+      if (!existing) {
+        macMap.set(mac, {
+          binding: {
+            macAddress: mac,
+            lastSeen: s.startTime,
+            ipAddress: s.ipAddress,
+            routerId: s.routerId,
+          },
+          latestSessionTime: sTime,
+        });
+      } else {
+        if (s.startTime > existing.binding.lastSeen) {
+          existing.binding.lastSeen = s.startTime;
+        }
+        if (sTime >= existing.latestSessionTime) {
+          existing.latestSessionTime = sTime;
+          existing.binding.ipAddress = s.ipAddress ?? existing.binding.ipAddress;
+          existing.binding.routerId = s.routerId ?? existing.binding.routerId;
+        } else {
+          existing.binding.ipAddress = existing.binding.ipAddress ?? s.ipAddress;
+          existing.binding.routerId = existing.binding.routerId ?? s.routerId;
+        }
+      }
+    }
+
+    for (const p of payments) {
+      const mac = canonicalizeBindingMac(p.macAddress);
+      if (!mac) continue;
+      const existing = macMap.get(mac);
+      if (!existing) {
+        macMap.set(mac, {
+          binding: {
+            macAddress: mac,
+            lastSeen: p.createdAt,
+          },
+          latestSessionTime: -Infinity,
+        });
+      } else if (p.createdAt > existing.binding.lastSeen) {
+        existing.binding.lastSeen = p.createdAt;
+      }
+    }
+
+    return Array.from(macMap.values())
+      .map((entry) => entry.binding)
+      .sort((a, b) => b.lastSeen.getTime() - a.lastSeen.getTime());
   }
 }
 

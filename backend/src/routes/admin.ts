@@ -7,6 +7,7 @@ import defaultSessionService, { SessionService } from '../services/sessionServic
 import defaultRouterService, { RouterService } from '../services/routerService';
 import defaultPaymentService, { PaymentService } from '../services/paymentService';
 import defaultHealthService, { HealthService } from '../services/healthService';
+import defaultUserAuthService, { UserAuthService, UserNotFoundError } from '../services/userAuthService';
 import {
   signProvisioningToken,
   resolveProvisionBaseUrl,
@@ -19,6 +20,7 @@ export interface AdminRouterDeps {
   routerService?: RouterService;
   paymentService?: PaymentService;
   healthService?: HealthService;
+  userAuthService?: UserAuthService;
   authenticateToken?: RequestHandler;
 }
 
@@ -28,6 +30,9 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
   const routerService = deps.routerService ?? defaultRouterService;
   const paymentService = deps.paymentService ?? defaultPaymentService;
   const healthService = deps.healthService ?? defaultHealthService;
+  const userAuthService =
+    deps.userAuthService ??
+    (deps.prisma ? new UserAuthService(deps.prisma) : defaultUserAuthService);
   const authenticate = deps.authenticateToken ?? createAuthenticateToken(prisma);
 
   const router = express.Router();
@@ -257,72 +262,12 @@ router.post('/users/:id/toggle-active', async (req: AuthRequest, res: Response) 
 
 router.get('/users/:id/mac-bindings', async (req: AuthRequest, res: Response) => {
   try {
-    const { id } = req.params;
-    const user = await prisma.user.findUnique({ where: { id } });
-    if (!user) {
-      return res.status(404).json({ success: false, error: 'User not found' });
-    }
-
-    const [sessions, payments] = await Promise.all([
-      prisma.session.findMany({
-        where: { userId: id, macAddress: { not: null } },
-        orderBy: { startTime: 'desc' },
-        select: {
-          macAddress: true,
-          startTime: true,
-          ipAddress: true,
-          routerId: true
-        }
-      }),
-      prisma.payment.findMany({
-        where: { userId: id, macAddress: { not: null } },
-        orderBy: { createdAt: 'desc' },
-        select: {
-          macAddress: true,
-          createdAt: true
-        }
-      })
-    ]);
-
-    const macMap = new Map<string, { macAddress: string; lastSeen: Date; ipAddress?: string | null; routerId?: string | null }>();
-
-    for (const s of sessions) {
-      if (!s.macAddress) continue;
-      const mac = s.macAddress.toLowerCase();
-      if (!macMap.has(mac)) {
-        macMap.set(mac, {
-          macAddress: mac,
-          lastSeen: s.startTime,
-          ipAddress: s.ipAddress,
-          routerId: s.routerId
-        });
-      } else {
-        const existing = macMap.get(mac)!;
-        if (s.startTime > existing.lastSeen) {
-          existing.lastSeen = s.startTime;
-        }
-      }
-    }
-
-    for (const p of payments) {
-      if (!p.macAddress) continue;
-      const mac = p.macAddress.toLowerCase();
-      if (!macMap.has(mac)) {
-        macMap.set(mac, {
-          macAddress: mac,
-          lastSeen: p.createdAt
-        });
-      } else {
-        const existing = macMap.get(mac)!;
-        if (p.createdAt > existing.lastSeen) {
-          existing.lastSeen = p.createdAt;
-        }
-      }
-    }
-
-    const bindings = Array.from(macMap.values());
+    const bindings = await userAuthService.getUserMacBindings(req.params.id);
     res.json({ success: true, data: bindings });
   } catch (error) {
+    if (error instanceof UserNotFoundError) {
+      return res.status(404).json({ success: false, error: error.message });
+    }
     res.status(500).json({ success: false, error: 'Failed to get user MAC bindings' });
   }
 });
