@@ -1,12 +1,12 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { RouterOSAPI } from 'node-routeros';
 import {
   SessionService,
   normalizeMac,
   isValidMac,
   TrialCooldownError,
 } from '../sessionService';
+import { FakeHotspot, HotspotClientFactory } from '../hotspotClient';
 
 describe('Trial Session Service - MAC formatting & validation', () => {
   test('isValidMac accepts standard colon, hyphen, or unseparated 12-hex strings', () => {
@@ -30,36 +30,12 @@ describe('Trial Session Service - MAC formatting & validation', () => {
 });
 
 describe('Trial Session Service - Cooldown and Provisioning', () => {
-  let writtenCommands: Array<{ command: string; args?: string[] }>;
-  let mockWriteResponses: Record<string, any[]>;
-  let origConnect: any;
-  let origClose: any;
-  let origWrite: any;
+  let fakeHotspot: FakeHotspot;
+  let hotspotFactory: HotspotClientFactory;
 
   beforeEach(() => {
-    writtenCommands = [];
-    mockWriteResponses = {};
-
-    origConnect = RouterOSAPI.prototype.connect;
-    origClose = RouterOSAPI.prototype.close;
-    origWrite = RouterOSAPI.prototype.write;
-
-    (RouterOSAPI.prototype as any).connect = async function () {
-      return this;
-    };
-    (RouterOSAPI.prototype as any).close = async function () {
-      return this;
-    };
-    (RouterOSAPI.prototype as any).write = async function (command: string, args?: string[]) {
-      writtenCommands.push({ command, args });
-      return mockWriteResponses[command] ?? [];
-    };
-  });
-
-  afterEach(() => {
-    RouterOSAPI.prototype.connect = origConnect;
-    RouterOSAPI.prototype.close = origClose;
-    RouterOSAPI.prototype.write = origWrite;
+    fakeHotspot = new FakeHotspot();
+    hotspotFactory = () => fakeHotspot;
   });
 
   test('getTrialStatus returns ELIGIBLE when no previous trial exists', async () => {
@@ -198,7 +174,7 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
       },
     };
 
-    const service = new SessionService(mockPrisma);
+    const service = new SessionService(mockPrisma, hotspotFactory);
     const result = await service.startTrialSession({
       routerId: 'r-1',
       macAddress: 'AA-BB-CC-DD-EE-FF',
@@ -215,16 +191,17 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
     const endMs = createdSessionData.endTime.getTime();
     assert.equal(endMs - startMs, 10 * 60 * 1000);
 
-    const profileCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/profile/add');
-    assert.ok(profileCmd, 'Expected profile add command');
-    assert.ok(profileCmd.args?.includes('=name=trial_10m'));
-    assert.ok(profileCmd.args?.includes('=rate-limit=2M/1M'));
-    assert.ok(profileCmd.args?.includes('=session-timeout=10m'));
-
-    const userCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/add');
-    assert.ok(userCmd, 'Expected hotspot user add command');
-    assert.ok(userCmd.args?.includes(`=name=${result.session.sessionToken}`));
-    assert.ok(userCmd.args?.includes('=profile=trial_10m'));
+    assert.deepEqual(fakeHotspot.profiles.get('trial_10m'), {
+      name: 'trial_10m',
+      rateLimit: '2M/1M',
+      sessionTimeout: '10m',
+    });
+    assert.deepEqual(fakeHotspot.users.get(result.session.sessionToken), {
+      username: result.session.sessionToken,
+      password: result.session.sessionToken,
+      profile: 'trial_10m',
+      disabled: false,
+    });
   });
 
   test('startTrialSession rejects with TrialCooldownError when MAC used trial within 24 hours', async () => {
@@ -267,7 +244,16 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
   });
 
   test('upgradeTrialSession transitions active trial in-place to paid plan', async () => {
-    mockWriteResponses['/ip/hotspot/user/print'] = [{ '.id': '*1', name: 'trial_abc123' }];
+    await fakeHotspot.createHotspotUser('trial_abc123', 'trial_abc123', 'trial_10m');
+    fakeHotspot.seedActiveSession({
+      sessionId: '*active-1',
+      username: 'trial_abc123',
+      ipAddress: '192.168.88.50',
+      macAddress: 'aa:bb:cc:dd:ee:ff',
+      bytesIn: 100,
+      bytesOut: 200,
+      uptime: '5m',
+    });
 
     const mockRouter = {
       id: 'r-1',
@@ -333,7 +319,7 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
       },
     };
 
-    const service = new SessionService(mockPrisma);
+    const service = new SessionService(mockPrisma, hotspotFactory);
     const beforeUpgrade = Date.now();
     const result = await service.upgradeTrialSession('trial-sess-1', 'plan-3hours', 'user-paying-123');
 
@@ -348,20 +334,14 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
     const expectedEndMs = beforeUpgrade + 3 * 3600 * 1000;
     assert.ok(Math.abs(newEndMs - expectedEndMs) < 5000, 'endTime should be ~3 hours from upgrade time');
 
-    const profileCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/profile/add');
-    assert.ok(profileCmd, 'Should add profile for paid plan');
-    assert.ok(profileCmd.args?.includes('=name=plan_plan-3hours'));
-    assert.ok(profileCmd.args?.includes('=rate-limit=5M/5M'));
-
-    const userSetCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/set');
-    assert.ok(userSetCmd, 'Should call /ip/hotspot/user/set');
-    assert.ok(userSetCmd.args?.includes('=profile=plan_plan-3hours'));
-
-    const removeCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/remove');
-    assert.equal(removeCmd, undefined, 'Must not remove hotspot user during seamless upgrade');
-
-    const activeRemoveCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/active/remove');
-    assert.equal(activeRemoveCmd, undefined, 'Must not disconnect active session during seamless upgrade');
+    assert.deepEqual(fakeHotspot.profiles.get('plan_plan-3hours'), {
+      name: 'plan_plan-3hours',
+      rateLimit: '5M/5M',
+      sessionTimeout: '10800s',
+    });
+    assert.equal(fakeHotspot.users.get('trial_abc123')?.profile, 'plan_plan-3hours');
+    assert.equal(fakeHotspot.rateLimits.get('trial_abc123'), '5M/5M');
+    assert.equal(fakeHotspot.activeSessions.has('*active-1'), true);
   });
 
   test('upgradeTrialSession throws if session is not an active trial', async () => {
