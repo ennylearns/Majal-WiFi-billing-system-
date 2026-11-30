@@ -344,6 +344,302 @@ describe('UserAuthService', () => {
     });
   });
 
+  describe('customerLogin', () => {
+    test('authenticates active CUSTOMER by phone and issues JWT with shared secret and expiry', async () => {
+      const customer = await prisma.user.create({
+        data: {
+          phone: '+254712345678',
+          email: 'cust@majal.test',
+          firstName: 'Zuri',
+          lastName: 'Mwangi',
+          role: 'CUSTOMER',
+          isActive: true,
+        },
+      });
+
+      const result = await service.customerLogin({ phone: '+254712345678' });
+
+      assert.deepEqual(result.user, {
+        id: customer.id,
+        phone: '+254712345678',
+        email: 'cust@majal.test',
+        firstName: 'Zuri',
+        lastName: 'Mwangi',
+      });
+      const decoded = jwt.verify(result.token, TEST_SECRET) as jwt.JwtPayload;
+      assert.equal(decoded.userId, customer.id);
+      assert.ok(typeof decoded.exp === 'number' && typeof decoded.iat === 'number');
+      assert.equal(decoded.exp! - decoded.iat!, 7200);
+    });
+
+    test('rejects unknown phone and inactive CUSTOMER with InactiveOrMissingUserError', async () => {
+      await prisma.user.create({
+        data: {
+          phone: '+254711111111',
+          role: 'CUSTOMER',
+          isActive: false,
+        },
+      });
+
+      await assert.rejects(
+        () => service.customerLogin({ phone: '+254799999999' }),
+        (err: unknown) => err instanceof InactiveOrMissingUserError
+      );
+      await assert.rejects(
+        () => service.customerLogin({ phone: '+254711111111' }),
+        (err: unknown) => err instanceof InactiveOrMissingUserError
+      );
+    });
+
+    test('rejects ADMIN, SUPER_ADMIN, TECHNICIAN, and SUPPORT roles with InactiveOrMissingUserError', async () => {
+      const nonCustomerRoles = [
+        { phone: '+254700000101', role: 'ADMIN' },
+        { phone: '+254700000102', role: 'SUPER_ADMIN' },
+        { phone: '+254700000103', role: 'TECHNICIAN' },
+        { phone: '+254700000104', role: 'SUPPORT' },
+      ];
+
+      for (const entry of nonCustomerRoles) {
+        await prisma.user.create({
+          data: {
+            phone: entry.phone,
+            role: entry.role,
+            isActive: true,
+          },
+        });
+
+        await assert.rejects(
+          () => service.customerLogin({ phone: entry.phone }),
+          (err: unknown) => err instanceof InactiveOrMissingUserError
+        );
+      }
+    });
+
+    test('throws AuthConfigurationError when jwtSecret is missing', async () => {
+      const unconfigured = new UserAuthService(prisma, undefined, { jwtSecret: '' });
+      await prisma.user.create({
+        data: {
+          phone: '+254712345679',
+          role: 'CUSTOMER',
+          isActive: true,
+        },
+      });
+
+      await assert.rejects(
+        () => unconfigured.customerLogin({ phone: '+254712345679' }),
+        (err: unknown) => err instanceof AuthConfigurationError
+      );
+    });
+  });
+
+  describe('getUserMacBindings', () => {
+    test('throws UserNotFoundError when user does not exist', async () => {
+      await assert.rejects(
+        () => service.getUserMacBindings('non-existent-user-id'),
+        (err: unknown) => err instanceof UserNotFoundError
+      );
+    });
+
+    test('normalizes and deduplicates mixed-format MAC addresses across sessions and payments', async () => {
+      const user = await prisma.user.create({
+        data: {
+          phone: '+254700100001',
+          role: 'CUSTOMER',
+          isActive: true,
+        },
+      });
+      const plan = await prisma.plan.create({
+        data: {
+          name: 'Daily',
+          price: 100,
+          duration: 24,
+          dataLimit: '1GB',
+          speedLimit: '5Mbps',
+        },
+      });
+
+      await prisma.session.create({
+        data: {
+          userId: user.id,
+          planId: plan.id,
+          sessionToken: 'tok-mac-1',
+          macAddress: 'AA:BB:CC:DD:EE:FF',
+          ipAddress: '10.0.0.10',
+          routerId: 'router-1',
+          startTime: new Date('2026-02-01T10:00:00Z'),
+        },
+      });
+      await prisma.session.create({
+        data: {
+          userId: user.id,
+          planId: plan.id,
+          sessionToken: 'tok-mac-2',
+          macAddress: 'aa-bb-cc-dd-ee-ff',
+          ipAddress: '10.0.0.10',
+          routerId: 'router-1',
+          startTime: new Date('2026-02-01T09:00:00Z'),
+        },
+      });
+      await prisma.payment.create({
+        data: {
+          userId: user.id,
+          planId: plan.id,
+          amount: 100,
+          macAddress: 'AABB.CCDD.EEFF',
+          createdAt: new Date('2026-02-01T08:00:00Z'),
+        },
+      });
+      await prisma.payment.create({
+        data: {
+          userId: user.id,
+          planId: plan.id,
+          amount: 100,
+          macAddress: '112233445566',
+          createdAt: new Date('2026-02-01T07:00:00Z'),
+        },
+      });
+
+      const bindings = await service.getUserMacBindings(user.id);
+
+      assert.equal(bindings.length, 2);
+      assert.deepEqual(
+        bindings.map((b) => b.macAddress),
+        ['aa:bb:cc:dd:ee:ff', '11:22:33:44:55:66']
+      );
+    });
+
+    test('retains most recent lastSeen across sessions and payments while preserving latest session ipAddress and routerId', async () => {
+      const user = await prisma.user.create({
+        data: {
+          phone: '+254700100002',
+          role: 'CUSTOMER',
+          isActive: true,
+        },
+      });
+      const plan = await prisma.plan.create({
+        data: {
+          name: 'Hourly',
+          price: 50,
+          duration: 1,
+          dataLimit: '500MB',
+          speedLimit: '5Mbps',
+        },
+      });
+
+      await prisma.session.create({
+        data: {
+          userId: user.id,
+          planId: plan.id,
+          sessionToken: 'tok-older-session',
+          macAddress: 'AA-BB-CC-11-22-33',
+          ipAddress: '10.0.0.1',
+          routerId: 'router-old',
+          startTime: new Date('2026-03-01T10:00:00Z'),
+        },
+      });
+      await prisma.session.create({
+        data: {
+          userId: user.id,
+          planId: plan.id,
+          sessionToken: 'tok-newer-session',
+          macAddress: 'aa:bb:cc:11:22:33',
+          ipAddress: '10.0.0.2',
+          routerId: 'router-new',
+          startTime: new Date('2026-03-01T12:00:00Z'),
+        },
+      });
+      await prisma.payment.create({
+        data: {
+          userId: user.id,
+          planId: plan.id,
+          amount: 50,
+          macAddress: 'aabb.cc11.2233',
+          createdAt: new Date('2026-03-01T14:00:00Z'),
+        },
+      });
+      await prisma.payment.create({
+        data: {
+          userId: user.id,
+          planId: plan.id,
+          amount: 50,
+          macAddress: 'DE:AD:BE:EF:00:01',
+          createdAt: new Date('2026-03-01T11:00:00Z'),
+        },
+      });
+
+      const bindings = await service.getUserMacBindings(user.id);
+
+      assert.equal(bindings.length, 2);
+      assert.deepEqual(bindings[0], {
+        macAddress: 'aa:bb:cc:11:22:33',
+        lastSeen: new Date('2026-03-01T14:00:00Z'),
+        ipAddress: '10.0.0.2',
+        routerId: 'router-new',
+      });
+      assert.deepEqual(bindings[1], {
+        macAddress: 'de:ad:be:ef:00:01',
+        lastSeen: new Date('2026-03-01T11:00:00Z'),
+      });
+    });
+
+    test('handles invalid or blank macAddress strings safely without throwing', async () => {
+      const user = await prisma.user.create({
+        data: {
+          phone: '+254700100003',
+          role: 'CUSTOMER',
+          isActive: true,
+        },
+      });
+      const plan = await prisma.plan.create({
+        data: {
+          name: 'Weekly',
+          price: 500,
+          duration: 168,
+          dataLimit: '10GB',
+          speedLimit: '10Mbps',
+        },
+      });
+
+      await prisma.session.create({
+        data: {
+          userId: user.id,
+          planId: plan.id,
+          sessionToken: 'tok-invalid-mac',
+          macAddress: 'not-a-valid-mac',
+          ipAddress: '10.0.0.3',
+          routerId: 'router-1',
+          startTime: new Date('2026-04-01T10:00:00Z'),
+        },
+      });
+      await prisma.session.create({
+        data: {
+          userId: user.id,
+          planId: plan.id,
+          sessionToken: 'tok-blank-mac',
+          macAddress: '   ',
+          startTime: new Date('2026-04-01T11:00:00Z'),
+        },
+      });
+      await prisma.payment.create({
+        data: {
+          userId: user.id,
+          planId: plan.id,
+          amount: 500,
+          macAddress: '  CC-DD-EE-FF-00-11  ',
+          createdAt: new Date('2026-04-01T12:00:00Z'),
+        },
+      });
+
+      const bindings = await service.getUserMacBindings(user.id);
+
+      assert.equal(bindings.length, 2);
+      assert.deepEqual(
+        bindings.map((b) => b.macAddress),
+        ['cc:dd:ee:ff:00:11', 'not-a-valid-mac']
+      );
+    });
+  });
+
   describe('listUsers', () => {
     test('paginates users, converts active session dataUsed to Number, and includes session/payment counts', async () => {
       const plan = await prisma.plan.create({

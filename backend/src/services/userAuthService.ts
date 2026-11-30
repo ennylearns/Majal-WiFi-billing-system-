@@ -2,9 +2,14 @@ import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { prisma as defaultPrisma } from '../database/db';
-import defaultSessionService, { SessionService } from './sessionService';
+import defaultSessionService, {
+  SessionService,
+  isValidMac,
+  normalizeMac,
+} from './sessionService';
 
 const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN'];
+const CUSTOMER_ROLE = 'CUSTOMER';
 const DEFAULT_JWT_EXPIRES_IN = '7d';
 
 export class AuthConfigurationError extends Error {
@@ -77,6 +82,21 @@ export interface AdminLoginResult {
   token: string;
 }
 
+export interface CustomerLoginInput {
+  phone: string;
+}
+
+export interface CustomerLoginResult {
+  user: {
+    id: string;
+    phone: string;
+    email: string | null;
+    firstName: string | null;
+    lastName: string | null;
+  };
+  token: string;
+}
+
 export interface UserProfile {
   id: string;
   email: string | null;
@@ -128,10 +148,24 @@ export interface ToggleUserActiveResult {
   terminatedCount: number;
 }
 
+export interface MacBinding {
+  macAddress: string;
+  lastSeen: Date;
+  ipAddress?: string | null;
+  routerId?: string | null;
+}
+
 const readEnvJwtConfig = (): UserAuthConfig => ({
   jwtSecret: process.env.JWT_SECRET,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN,
 });
+
+const canonicalizeBindingMac = (macAddress: string | null | undefined): string | null => {
+  if (!macAddress) return null;
+  const trimmed = macAddress.trim();
+  if (!trimmed) return null;
+  return isValidMac(trimmed) ? normalizeMac(trimmed) : trimmed.toLowerCase();
+};
 
 export class UserAuthService {
   private readonly prisma: PrismaClient;
@@ -252,6 +286,29 @@ export class UserAuthService {
         firstName: user.firstName,
         lastName: user.lastName,
         role: user.role,
+      },
+      token,
+    };
+  }
+
+  async customerLogin(input: CustomerLoginInput): Promise<CustomerLoginResult> {
+    const user = await this.prisma.user.findUnique({
+      where: { phone: input.phone },
+    });
+
+    if (!user || !user.isActive || user.role !== CUSTOMER_ROLE) {
+      throw new InactiveOrMissingUserError('User not found or inactive');
+    }
+
+    const token = this.issueToken(user.id);
+
+    return {
+      user: {
+        id: user.id,
+        phone: user.phone,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
       },
       token,
     };
@@ -393,6 +450,84 @@ export class UserAuthService {
       user: updatedUser,
       terminatedCount,
     };
+  }
+
+  async getUserMacBindings(userId: string): Promise<MacBinding[]> {
+    await this.requireUser(userId);
+
+    const [sessions, payments] = await Promise.all([
+      this.prisma.session.findMany({
+        where: { userId, macAddress: { not: null } },
+        orderBy: { startTime: 'desc' },
+        select: {
+          macAddress: true,
+          startTime: true,
+          ipAddress: true,
+          routerId: true,
+        },
+      }),
+      this.prisma.payment.findMany({
+        where: { userId, macAddress: { not: null } },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          macAddress: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+
+    const macMap = new Map<string, { binding: MacBinding; latestSessionTime: number }>();
+
+    for (const s of sessions) {
+      const mac = canonicalizeBindingMac(s.macAddress);
+      if (!mac) continue;
+      const sTime = s.startTime.getTime();
+      const existing = macMap.get(mac);
+      if (!existing) {
+        macMap.set(mac, {
+          binding: {
+            macAddress: mac,
+            lastSeen: s.startTime,
+            ipAddress: s.ipAddress,
+            routerId: s.routerId,
+          },
+          latestSessionTime: sTime,
+        });
+      } else {
+        if (s.startTime > existing.binding.lastSeen) {
+          existing.binding.lastSeen = s.startTime;
+        }
+        if (sTime >= existing.latestSessionTime) {
+          existing.latestSessionTime = sTime;
+          existing.binding.ipAddress = s.ipAddress ?? existing.binding.ipAddress;
+          existing.binding.routerId = s.routerId ?? existing.binding.routerId;
+        } else {
+          existing.binding.ipAddress = existing.binding.ipAddress ?? s.ipAddress;
+          existing.binding.routerId = existing.binding.routerId ?? s.routerId;
+        }
+      }
+    }
+
+    for (const p of payments) {
+      const mac = canonicalizeBindingMac(p.macAddress);
+      if (!mac) continue;
+      const existing = macMap.get(mac);
+      if (!existing) {
+        macMap.set(mac, {
+          binding: {
+            macAddress: mac,
+            lastSeen: p.createdAt,
+          },
+          latestSessionTime: -Infinity,
+        });
+      } else if (p.createdAt > existing.binding.lastSeen) {
+        existing.binding.lastSeen = p.createdAt;
+      }
+    }
+
+    return Array.from(macMap.values())
+      .map((entry) => entry.binding)
+      .sort((a, b) => b.lastSeen.getTime() - a.lastSeen.getTime());
   }
 }
 
