@@ -91,6 +91,51 @@ export interface TrialStatusResult {
   };
 }
 
+export interface UserSessionPlanSummary {
+  id: string;
+  name: string;
+  duration: number;
+  price: number;
+  speedLimit: string;
+  dataLimit: string;
+}
+
+export interface UserSessionRouterSummary {
+  id: string;
+  name: string;
+  location: string;
+}
+
+export interface UserSessionSummary {
+  id: string;
+  userId?: string | null;
+  status: string;
+  dataUsed: number;
+  sessionToken?: string;
+  startTime?: Date;
+  endTime?: Date | null;
+  plan?: UserSessionPlanSummary | null;
+  router?: UserSessionRouterSummary | null;
+}
+
+export interface UserSessionRecord extends UserSessionSummary {
+  userId: string | null;
+  planId: string | null;
+  routerId: string | null;
+  macAddress: string | null;
+  ipAddress: string | null;
+  phone: string | null;
+  email: string | null;
+  startTime: Date;
+  endTime: Date | null;
+  sessionToken: string;
+  routerSessionId: string | null;
+  isTrial: boolean;
+  wasTrial: boolean;
+  plan: UserSessionPlanSummary | null;
+  router: UserSessionRouterSummary | null;
+}
+
 function mikrotikServiceForRouter(router: MikrotikRouterRecord): MikrotikService {
   return new MikrotikService({
     host: router.host,
@@ -523,7 +568,7 @@ export class SessionService {
     }
   }
 
-  async listUserSessions(userId: string): Promise<any[]> {
+  async listUserSessions(userId: string): Promise<UserSessionRecord[]> {
     const sessions = await this.prisma.session.findMany({
       where: { userId },
       orderBy: { startTime: 'desc' },
@@ -548,7 +593,7 @@ export class SessionService {
       },
     });
 
-    return sessions.map((session: any) => ({
+    return sessions.map((session) => ({
       ...session,
       dataUsed: Number(session.dataUsed),
     }));

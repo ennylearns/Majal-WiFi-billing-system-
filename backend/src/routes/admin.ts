@@ -122,15 +122,19 @@ router.get('/users', async (req: AuthRequest, res: Response) => {
   }
 });
 
+function handleUserActionError(res: Response, error: unknown, fallbackMessage: string) {
+  if (error instanceof UserNotFoundError) {
+    return res.status(404).json({ success: false, error: error.message });
+  }
+  return res.status(500).json({ success: false, error: fallbackMessage });
+}
+
 router.get('/users/:id/sessions', async (req: AuthRequest, res: Response) => {
   try {
     const sessions = await userAuthService.listUserSessions(req.params.id);
     res.json({ success: true, data: sessions });
   } catch (error) {
-    if (error instanceof UserNotFoundError) {
-      return res.status(404).json({ success: false, error: error.message });
-    }
-    res.status(500).json({ success: false, error: 'Failed to get user sessions' });
+    handleUserActionError(res, error, 'Failed to get user sessions');
   }
 });
 
@@ -143,10 +147,7 @@ router.post('/users/:id/terminate-sessions', async (req: AuthRequest, res: Respo
       message: `${terminatedCount} active session(s) terminated successfully`,
     });
   } catch (error) {
-    if (error instanceof UserNotFoundError) {
-      return res.status(404).json({ success: false, error: error.message });
-    }
-    res.status(500).json({ success: false, error: 'Failed to terminate user sessions' });
+    handleUserActionError(res, error, 'Failed to terminate user sessions');
   }
 });
 
@@ -160,10 +161,7 @@ router.post('/users/:id/toggle-active', async (req: AuthRequest, res: Response) 
       message: `User ${result.isActive ? 'activated' : 'deactivated'} successfully`,
     });
   } catch (error) {
-    if (error instanceof UserNotFoundError) {
-      return res.status(404).json({ success: false, error: error.message });
-    }
-    res.status(500).json({ success: false, error: 'Failed to toggle user status' });
+    handleUserActionError(res, error, 'Failed to toggle user status');
   }
 });
 
@@ -172,10 +170,7 @@ router.get('/users/:id/mac-bindings', async (req: AuthRequest, res: Response) =>
     const bindings = await userAuthService.getUserMacBindings(req.params.id);
     res.json({ success: true, data: bindings });
   } catch (error) {
-    if (error instanceof UserNotFoundError) {
-      return res.status(404).json({ success: false, error: error.message });
-    }
-    res.status(500).json({ success: false, error: 'Failed to get user MAC bindings' });
+    handleUserActionError(res, error, 'Failed to get user MAC bindings');
   }
 });
 

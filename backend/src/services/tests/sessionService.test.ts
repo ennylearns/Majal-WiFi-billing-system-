@@ -358,8 +358,8 @@ describe('SessionService - UserSessionCollaborator methods', () => {
     assert.equal(sessions[0].sessionToken, 'sess-newer');
     assert.equal(sessions[0].dataUsed, 2048);
     assert.equal(typeof sessions[0].dataUsed, 'number');
-    assert.equal(sessions[0].plan.name, '2hr Express');
-    assert.equal(sessions[0].router.name, 'Main Hotspot');
+    assert.equal(sessions[0].plan?.name, '2hr Express');
+    assert.equal(sessions[0].router?.name, 'Main Hotspot');
     assert.equal(sessions[1].sessionToken, 'sess-older');
     assert.equal(sessions[1].dataUsed, 1024);
   });

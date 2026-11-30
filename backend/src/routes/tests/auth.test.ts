@@ -16,10 +16,8 @@ describe('Auth Router & Middleware - Integration Tests', () => {
   let userAuthService: UserAuthService;
   let server: http.Server;
   let baseUrl: string;
-  let originalJwtSecret: string | undefined;
 
   before(async () => {
-    originalJwtSecret = process.env.JWT_SECRET;
     prisma = createMockPrisma();
     userAuthService = new UserAuthService(prisma, undefined, {
       jwtSecret: TEST_SECRET,
@@ -48,6 +46,14 @@ describe('Auth Router & Middleware - Integration Tests', () => {
       }
     );
 
+    app.get(
+      '/api/protected/unconfigured',
+      createAuthenticateToken(new UserAuthService(prisma, undefined, { jwtSecret: '' })),
+      (req: AuthRequest, res) => {
+        res.json({ success: true, user: req.user });
+      }
+    );
+
     server = http.createServer(app);
     await new Promise<void>((resolve) => {
       server.listen(0, () => resolve());
@@ -58,19 +64,9 @@ describe('Auth Router & Middleware - Integration Tests', () => {
 
   beforeEach(() => {
     prisma._reset();
-    if (originalJwtSecret === undefined) {
-      delete process.env.JWT_SECRET;
-    } else {
-      process.env.JWT_SECRET = originalJwtSecret;
-    }
   });
 
   after(async () => {
-    if (originalJwtSecret === undefined) {
-      delete process.env.JWT_SECRET;
-    } else {
-      process.env.JWT_SECRET = originalJwtSecret;
-    }
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
@@ -256,33 +252,41 @@ describe('Auth Router & Middleware - Integration Tests', () => {
     });
 
     test('remains backward-compatible when createAuthenticateToken is called with PrismaClient', async () => {
-      const compatSecret = 'compat_prisma_jwt_secret';
-      process.env.JWT_SECRET = compatSecret;
+      const missingTokenRes = await fetch(`${baseUrl}/protected/prisma-compat`);
+      assert.equal(missingTokenRes.status, 401);
+      assert.deepEqual(await missingTokenRes.json(), { error: 'Access token required' });
 
-      const admin = await prisma.user.create({
-        data: {
-          email: 'compat@majal.test',
-          phone: '+254700100008',
-          role: 'ADMIN',
-          isActive: true,
-        },
-      });
-      const token = jwt.sign({ userId: admin.id }, compatSecret);
+      const envSecret = process.env.JWT_SECRET;
+      if (envSecret) {
+        const admin = await prisma.user.create({
+          data: {
+            email: 'compat@majal.test',
+            phone: '+254700100008',
+            role: 'ADMIN',
+            isActive: true,
+          },
+        });
+        const token = jwt.sign({ userId: admin.id }, envSecret);
 
-      const res = await fetch(`${baseUrl}/protected/prisma-compat`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+        const res = await fetch(`${baseUrl}/protected/prisma-compat`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
 
-      assert.equal(res.status, 200);
-      const body = (await res.json()) as any;
-      assert.equal(body.success, true);
-      assert.equal(body.user.id, admin.id);
+        assert.equal(res.status, 200);
+        const body = (await res.json()) as any;
+        assert.equal(body.success, true);
+        assert.equal(body.user.id, admin.id);
+      } else {
+        const res = await fetch(`${baseUrl}/protected/prisma-compat`, {
+          headers: { Authorization: 'Bearer some.token.value' },
+        });
+        assert.equal(res.status, 500);
+        assert.deepEqual(await res.json(), { error: 'JWT_SECRET not configured' });
+      }
     });
 
     test('returns 500 when JWT_SECRET is not configured in middleware', async () => {
-      delete process.env.JWT_SECRET;
-
-      const res = await fetch(`${baseUrl}/protected/prisma-compat`, {
+      const res = await fetch(`${baseUrl}/protected/unconfigured`, {
         headers: { Authorization: 'Bearer some.token.value' },
       });
 

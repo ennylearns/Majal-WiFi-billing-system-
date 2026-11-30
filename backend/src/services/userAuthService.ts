@@ -1,9 +1,10 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, Session, User } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { prisma as defaultPrisma } from '../database/db';
 import defaultSessionService, {
   SessionService,
+  UserSessionSummary,
   isValidMac,
   normalizeMac,
 } from './sessionService';
@@ -52,10 +53,12 @@ export interface UserAuthConfig {
   jwtExpiresIn?: string;
 }
 
-export type UserAuthConfigSource = UserAuthConfig | (() => UserAuthConfig);
+export type JwtConfigProvider = () => UserAuthConfig;
+
+export type UserAuthConfigSource = UserAuthConfig | JwtConfigProvider;
 
 export interface UserSessionCollaborator {
-  listUserSessions(userId: string): Promise<any[]>;
+  listUserSessions(userId: string): Promise<UserSessionSummary[]>;
   terminateActiveSessions(userId: string): Promise<number>;
 }
 
@@ -128,8 +131,20 @@ export interface ListUsersInput {
   search?: string;
 }
 
+export type UserListSession = Omit<Session, 'dataUsed'> & {
+  dataUsed: number;
+};
+
+export type UserListItem = User & {
+  sessions: UserListSession[];
+  _count: {
+    sessions: number;
+    payments: number;
+  };
+};
+
 export interface ListUsersResult {
-  users: any[];
+  users: UserListItem[];
   pagination: {
     page: number;
     limit: number;
@@ -144,7 +159,7 @@ export interface TerminateUserSessionsResult {
 
 export interface ToggleUserActiveResult {
   isActive: boolean;
-  user: any;
+  user: User;
   terminatedCount: number;
 }
 
@@ -155,7 +170,20 @@ export interface MacBinding {
   routerId?: string | null;
 }
 
-const readEnvJwtConfig = (): UserAuthConfig => ({
+interface MacBindingSourceRecord {
+  macAddress: string | null;
+  seenAt: Date;
+  ipAddress?: string | null;
+  routerId?: string | null;
+  hasSessionMetadata: boolean;
+}
+
+interface MacBindingEntry {
+  binding: MacBinding;
+  latestSessionTime: number;
+}
+
+const defaultJwtConfigProvider: JwtConfigProvider = () => ({
   jwtSecret: process.env.JWT_SECRET,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN,
 });
@@ -170,7 +198,7 @@ const canonicalizeBindingMac = (macAddress: string | null | undefined): string |
 export class UserAuthService {
   private readonly prisma: PrismaClient;
   protected readonly sessionCollaborator: UserSessionCollaborator;
-  private readonly configSource: () => UserAuthConfig;
+  private readonly jwtConfigProvider: JwtConfigProvider;
 
   constructor(
     prismaClient: PrismaClient = defaultPrisma,
@@ -182,20 +210,20 @@ export class UserAuthService {
       sessionCollaborator ??
       (prismaClient === defaultPrisma ? defaultSessionService : new SessionService(prismaClient));
     if (typeof config === 'function') {
-      this.configSource = config;
+      this.jwtConfigProvider = config;
     } else if (config) {
-      this.configSource = () => ({
-        jwtSecret: config.jwtSecret !== undefined ? config.jwtSecret : readEnvJwtConfig().jwtSecret,
-        jwtExpiresIn:
-          config.jwtExpiresIn !== undefined ? config.jwtExpiresIn : readEnvJwtConfig().jwtExpiresIn,
-      });
+      const staticConfig: UserAuthConfig = {
+        jwtSecret: config.jwtSecret,
+        jwtExpiresIn: config.jwtExpiresIn,
+      };
+      this.jwtConfigProvider = () => staticConfig;
     } else {
-      this.configSource = readEnvJwtConfig;
+      this.jwtConfigProvider = defaultJwtConfigProvider;
     }
   }
 
   private resolveJwtConfig(): { jwtSecret: string; jwtExpiresIn: string } {
-    const resolved = this.configSource();
+    const resolved = this.jwtConfigProvider();
     if (!resolved.jwtSecret) {
       throw new AuthConfigurationError('JWT_SECRET not configured');
     }
@@ -209,7 +237,7 @@ export class UserAuthService {
     };
   }
 
-  issueToken(userId: string): string {
+  private issueToken(userId: string): string {
     const { jwtSecret, jwtExpiresIn } = this.resolveJwtConfig();
     return jwt.sign({ userId }, jwtSecret, { expiresIn: jwtExpiresIn } as jwt.SignOptions);
   }
@@ -394,9 +422,9 @@ export class UserAuthService {
       this.prisma.user.count({ where }),
     ]);
 
-    const formattedUsers = users.map((user: any) => ({
+    const formattedUsers: UserListItem[] = users.map((user) => ({
       ...user,
-      sessions: user.sessions.map((session: any) => ({
+      sessions: user.sessions.map((session) => ({
         ...session,
         dataUsed: Number(session.dataUsed),
       })),
@@ -421,7 +449,7 @@ export class UserAuthService {
     return user;
   }
 
-  async listUserSessions(userId: string): Promise<any[]> {
+  async listUserSessions(userId: string): Promise<UserSessionSummary[]> {
     await this.requireUser(userId);
     return this.sessionCollaborator.listUserSessions(userId);
   }
@@ -452,6 +480,48 @@ export class UserAuthService {
     };
   }
 
+  private recordMacBinding(
+    macMap: Map<string, MacBindingEntry>,
+    source: MacBindingSourceRecord
+  ): void {
+    const mac = canonicalizeBindingMac(source.macAddress);
+    if (!mac) return;
+
+    const existing = macMap.get(mac);
+    const sessionTime = source.hasSessionMetadata ? source.seenAt.getTime() : -Infinity;
+
+    if (!existing) {
+      macMap.set(mac, {
+        binding: {
+          macAddress: mac,
+          lastSeen: source.seenAt,
+          ...(source.hasSessionMetadata
+            ? { ipAddress: source.ipAddress, routerId: source.routerId }
+            : {}),
+        },
+        latestSessionTime: sessionTime,
+      });
+      return;
+    }
+
+    if (source.seenAt > existing.binding.lastSeen) {
+      existing.binding.lastSeen = source.seenAt;
+    }
+
+    if (!source.hasSessionMetadata) {
+      return;
+    }
+
+    if (sessionTime >= existing.latestSessionTime) {
+      existing.latestSessionTime = sessionTime;
+      existing.binding.ipAddress = source.ipAddress ?? existing.binding.ipAddress;
+      existing.binding.routerId = source.routerId ?? existing.binding.routerId;
+    } else {
+      existing.binding.ipAddress = existing.binding.ipAddress ?? source.ipAddress;
+      existing.binding.routerId = existing.binding.routerId ?? source.routerId;
+    }
+  }
+
   async getUserMacBindings(userId: string): Promise<MacBinding[]> {
     await this.requireUser(userId);
 
@@ -476,53 +546,24 @@ export class UserAuthService {
       }),
     ]);
 
-    const macMap = new Map<string, { binding: MacBinding; latestSessionTime: number }>();
+    const macMap = new Map<string, MacBindingEntry>();
+    const sources: MacBindingSourceRecord[] = [
+      ...sessions.map((s) => ({
+        macAddress: s.macAddress,
+        seenAt: s.startTime,
+        ipAddress: s.ipAddress,
+        routerId: s.routerId,
+        hasSessionMetadata: true,
+      })),
+      ...payments.map((p) => ({
+        macAddress: p.macAddress,
+        seenAt: p.createdAt,
+        hasSessionMetadata: false,
+      })),
+    ];
 
-    for (const s of sessions) {
-      const mac = canonicalizeBindingMac(s.macAddress);
-      if (!mac) continue;
-      const sTime = s.startTime.getTime();
-      const existing = macMap.get(mac);
-      if (!existing) {
-        macMap.set(mac, {
-          binding: {
-            macAddress: mac,
-            lastSeen: s.startTime,
-            ipAddress: s.ipAddress,
-            routerId: s.routerId,
-          },
-          latestSessionTime: sTime,
-        });
-      } else {
-        if (s.startTime > existing.binding.lastSeen) {
-          existing.binding.lastSeen = s.startTime;
-        }
-        if (sTime >= existing.latestSessionTime) {
-          existing.latestSessionTime = sTime;
-          existing.binding.ipAddress = s.ipAddress ?? existing.binding.ipAddress;
-          existing.binding.routerId = s.routerId ?? existing.binding.routerId;
-        } else {
-          existing.binding.ipAddress = existing.binding.ipAddress ?? s.ipAddress;
-          existing.binding.routerId = existing.binding.routerId ?? s.routerId;
-        }
-      }
-    }
-
-    for (const p of payments) {
-      const mac = canonicalizeBindingMac(p.macAddress);
-      if (!mac) continue;
-      const existing = macMap.get(mac);
-      if (!existing) {
-        macMap.set(mac, {
-          binding: {
-            macAddress: mac,
-            lastSeen: p.createdAt,
-          },
-          latestSessionTime: -Infinity,
-        });
-      } else if (p.createdAt > existing.binding.lastSeen) {
-        existing.binding.lastSeen = p.createdAt;
-      }
+    for (const source of sources) {
+      this.recordMacBinding(macMap, source);
     }
 
     return Array.from(macMap.values())

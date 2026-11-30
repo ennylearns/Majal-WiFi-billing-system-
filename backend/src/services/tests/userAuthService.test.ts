@@ -257,13 +257,13 @@ describe('UserAuthService', () => {
       const user = await prisma.user.create({
         data: {
           phone: '+254700000011',
-          role: 'ADMIN',
+          role: 'CUSTOMER',
           isActive: true,
         },
       });
 
       currentSecret = 'late_loaded_secret';
-      const token = lazyService.issueToken(user.id);
+      const { token } = await lazyService.customerLogin({ phone: '+254700000011' });
       const verified = await lazyService.verifyToken(token);
 
       assert.equal(verified.id, user.id);

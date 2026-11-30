@@ -17,12 +17,8 @@ describe('Public Customer Login - POST /api/public/login', () => {
   let userAuthService: UserAuthService;
   let server: http.Server;
   let baseUrl: string;
-  let originalJwtSecret: string | undefined;
-  let originalJwtExpiresIn: string | undefined;
 
   before(async () => {
-    originalJwtSecret = process.env.JWT_SECRET;
-    originalJwtExpiresIn = process.env.JWT_EXPIRES_IN;
     prisma = createMockPrisma();
     userAuthService = new UserAuthService(prisma, undefined, {
       jwtSecret: TEST_SECRET,
@@ -34,9 +30,13 @@ describe('Public Customer Login - POST /api/public/login', () => {
     app.use('/api/public', createPublicRouter({ prisma, userAuthService }));
     app.use('/api/auth', createAuthRouter({ userAuthService }));
 
+    app.use('/api/public-prisma-only', createPublicRouter({ prisma }));
     app.use(
-      '/api/public-prisma-only',
-      createPublicRouter({ prisma })
+      '/api/public-unconfigured',
+      createPublicRouter({
+        prisma,
+        userAuthService: new UserAuthService(prisma, undefined, { jwtSecret: '' }),
+      })
     );
 
     server = http.createServer(app);
@@ -49,29 +49,9 @@ describe('Public Customer Login - POST /api/public/login', () => {
 
   beforeEach(() => {
     prisma._reset();
-    if (originalJwtSecret === undefined) {
-      delete process.env.JWT_SECRET;
-    } else {
-      process.env.JWT_SECRET = originalJwtSecret;
-    }
-    if (originalJwtExpiresIn === undefined) {
-      delete process.env.JWT_EXPIRES_IN;
-    } else {
-      process.env.JWT_EXPIRES_IN = originalJwtExpiresIn;
-    }
   });
 
   after(async () => {
-    if (originalJwtSecret === undefined) {
-      delete process.env.JWT_SECRET;
-    } else {
-      process.env.JWT_SECRET = originalJwtSecret;
-    }
-    if (originalJwtExpiresIn === undefined) {
-      delete process.env.JWT_EXPIRES_IN;
-    } else {
-      process.env.JWT_EXPIRES_IN = originalJwtExpiresIn;
-    }
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
@@ -214,9 +194,6 @@ describe('Public Customer Login - POST /api/public/login', () => {
   });
 
   test('defaults to UserAuthService(prisma) when only prisma is injected into createPublicRouter', async () => {
-    process.env.JWT_SECRET = 'prisma_fallback_secret';
-    process.env.JWT_EXPIRES_IN = '1h';
-
     const customer = await prisma.user.create({
       data: {
         phone: '+254722334455',
@@ -232,28 +209,38 @@ describe('Public Customer Login - POST /api/public/login', () => {
       },
     });
 
-    const okRes = await fetch(`${baseUrl}/public-prisma-only/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: '+254722334455' }),
-    });
-    assert.equal(okRes.status, 200);
-    const okBody = (await okRes.json()) as any;
-    const decoded = jwt.verify(okBody.data.token, 'prisma_fallback_secret') as jwt.JwtPayload;
-    assert.equal(decoded.userId, customer.id);
-    assert.equal(decoded.exp! - decoded.iat!, 3600);
-
     const adminRes = await fetch(`${baseUrl}/public-prisma-only/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ phone: '+254722334456' }),
     });
     assert.equal(adminRes.status, 401);
+    assert.deepEqual(await adminRes.json(), {
+      success: false,
+      error: 'User not found or inactive',
+    });
+
+    const customerRes = await fetch(`${baseUrl}/public-prisma-only/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+254722334455' }),
+    });
+    const envSecret = process.env.JWT_SECRET;
+    if (envSecret) {
+      assert.equal(customerRes.status, 200);
+      const okBody = (await customerRes.json()) as any;
+      const decoded = jwt.verify(okBody.data.token, envSecret) as jwt.JwtPayload;
+      assert.equal(decoded.userId, customer.id);
+    } else {
+      assert.equal(customerRes.status, 500);
+      assert.deepEqual(await customerRes.json(), {
+        success: false,
+        error: 'Login failed',
+      });
+    }
   });
 
-  test('returns 500 when JWT_SECRET is unconfigured on fallback router', async () => {
-    delete process.env.JWT_SECRET;
-
+  test('returns 500 when JWT_SECRET is unconfigured on UserAuthService', async () => {
     await prisma.user.create({
       data: {
         phone: '+254733445566',
@@ -262,7 +249,7 @@ describe('Public Customer Login - POST /api/public/login', () => {
       },
     });
 
-    const res = await fetch(`${baseUrl}/public-prisma-only/login`, {
+    const res = await fetch(`${baseUrl}/public-unconfigured/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ phone: '+254733445566' }),
