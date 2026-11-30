@@ -342,4 +342,92 @@ describe('UserAuthService', () => {
       assert.ok(withCollaborator instanceof UserAuthService);
     });
   });
+
+  describe('customerLogin', () => {
+    test('authenticates active CUSTOMER by phone and issues JWT with shared secret and expiry', async () => {
+      const customer = await prisma.user.create({
+        data: {
+          phone: '+254712345678',
+          email: 'cust@majal.test',
+          firstName: 'Zuri',
+          lastName: 'Mwangi',
+          role: 'CUSTOMER',
+          isActive: true,
+        },
+      });
+
+      const result = await service.customerLogin({ phone: '+254712345678' });
+
+      assert.deepEqual(result.user, {
+        id: customer.id,
+        phone: '+254712345678',
+        email: 'cust@majal.test',
+        firstName: 'Zuri',
+        lastName: 'Mwangi',
+      });
+      const decoded = jwt.verify(result.token, TEST_SECRET) as jwt.JwtPayload;
+      assert.equal(decoded.userId, customer.id);
+      assert.ok(typeof decoded.exp === 'number' && typeof decoded.iat === 'number');
+      assert.equal(decoded.exp! - decoded.iat!, 7200);
+    });
+
+    test('rejects unknown phone and inactive CUSTOMER with InactiveOrMissingUserError', async () => {
+      await prisma.user.create({
+        data: {
+          phone: '+254711111111',
+          role: 'CUSTOMER',
+          isActive: false,
+        },
+      });
+
+      await assert.rejects(
+        () => service.customerLogin({ phone: '+254799999999' }),
+        (err: unknown) => err instanceof InactiveOrMissingUserError
+      );
+      await assert.rejects(
+        () => service.customerLogin({ phone: '+254711111111' }),
+        (err: unknown) => err instanceof InactiveOrMissingUserError
+      );
+    });
+
+    test('rejects ADMIN, SUPER_ADMIN, TECHNICIAN, and SUPPORT roles with InactiveOrMissingUserError', async () => {
+      const nonCustomerRoles = [
+        { phone: '+254700000101', role: 'ADMIN' },
+        { phone: '+254700000102', role: 'SUPER_ADMIN' },
+        { phone: '+254700000103', role: 'TECHNICIAN' },
+        { phone: '+254700000104', role: 'SUPPORT' },
+      ];
+
+      for (const entry of nonCustomerRoles) {
+        await prisma.user.create({
+          data: {
+            phone: entry.phone,
+            role: entry.role,
+            isActive: true,
+          },
+        });
+
+        await assert.rejects(
+          () => service.customerLogin({ phone: entry.phone }),
+          (err: unknown) => err instanceof InactiveOrMissingUserError
+        );
+      }
+    });
+
+    test('throws AuthConfigurationError when jwtSecret is missing', async () => {
+      const unconfigured = new UserAuthService(prisma, undefined, { jwtSecret: '' });
+      await prisma.user.create({
+        data: {
+          phone: '+254712345679',
+          role: 'CUSTOMER',
+          isActive: true,
+        },
+      });
+
+      await assert.rejects(
+        () => unconfigured.customerLogin({ phone: '+254712345679' }),
+        (err: unknown) => err instanceof AuthConfigurationError
+      );
+    });
+  });
 });

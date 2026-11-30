@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { prisma as defaultPrisma } from '../database/db';
 
 const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN'];
+const CUSTOMER_ROLE = 'CUSTOMER';
 const DEFAULT_JWT_EXPIRES_IN = '7d';
 
 export class AuthConfigurationError extends Error {
@@ -65,6 +66,21 @@ export interface AdminLoginResult {
     firstName: string | null;
     lastName: string | null;
     role: string;
+  };
+  token: string;
+}
+
+export interface CustomerLoginInput {
+  phone: string;
+}
+
+export interface CustomerLoginResult {
+  user: {
+    id: string;
+    phone: string;
+    email: string | null;
+    firstName: string | null;
+    lastName: string | null;
   };
   token: string;
 }
@@ -216,6 +232,29 @@ export class UserAuthService {
         firstName: user.firstName,
         lastName: user.lastName,
         role: user.role,
+      },
+      token,
+    };
+  }
+
+  async customerLogin(input: CustomerLoginInput): Promise<CustomerLoginResult> {
+    const user = await this.prisma.user.findUnique({
+      where: { phone: input.phone },
+    });
+
+    if (!user || !user.isActive || user.role !== CUSTOMER_ROLE) {
+      throw new InactiveOrMissingUserError('User not found or inactive');
+    }
+
+    const token = this.issueToken(user.id);
+
+    return {
+      user: {
+        id: user.id,
+        phone: user.phone,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
       },
       token,
     };
