@@ -2,7 +2,11 @@ import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { prisma as defaultPrisma } from '../database/db';
-import { isValidMac, normalizeMac } from './sessionService';
+import defaultSessionService, {
+  SessionService,
+  isValidMac,
+  normalizeMac,
+} from './sessionService';
 
 const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN'];
 const CUSTOMER_ROLE = 'CUSTOMER';
@@ -118,6 +122,32 @@ export interface UpdatedUserProfile {
   role: string;
 }
 
+export interface ListUsersInput {
+  page?: number;
+  limit?: number;
+  search?: string;
+}
+
+export interface ListUsersResult {
+  users: any[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    pages: number;
+  };
+}
+
+export interface TerminateUserSessionsResult {
+  terminatedCount: number;
+}
+
+export interface ToggleUserActiveResult {
+  isActive: boolean;
+  user: any;
+  terminatedCount: number;
+}
+
 export interface MacBinding {
   macAddress: string;
   lastSeen: Date;
@@ -139,7 +169,7 @@ const canonicalizeBindingMac = (macAddress: string | null | undefined): string |
 
 export class UserAuthService {
   private readonly prisma: PrismaClient;
-  protected readonly sessionCollaborator?: UserSessionCollaborator;
+  protected readonly sessionCollaborator: UserSessionCollaborator;
   private readonly configSource: () => UserAuthConfig;
 
   constructor(
@@ -148,7 +178,9 @@ export class UserAuthService {
     config?: UserAuthConfigSource
   ) {
     this.prisma = prismaClient;
-    this.sessionCollaborator = sessionCollaborator;
+    this.sessionCollaborator =
+      sessionCollaborator ??
+      (prismaClient === defaultPrisma ? defaultSessionService : new SessionService(prismaClient));
     if (typeof config === 'function') {
       this.configSource = config;
     } else if (config) {
@@ -317,11 +349,111 @@ export class UserAuthService {
     });
   }
 
-  async getUserMacBindings(userId: string): Promise<MacBinding[]> {
+  async listUsers(input: ListUsersInput = {}): Promise<ListUsersResult> {
+    const page =
+      input.page !== undefined && Number.isFinite(input.page) && input.page > 0
+        ? Math.floor(input.page)
+        : 1;
+    const limit =
+      input.limit !== undefined && Number.isFinite(input.limit) && input.limit > 0
+        ? Math.floor(input.limit)
+        : 20;
+    const skip = (page - 1) * limit;
+    const search = input.search?.trim();
+
+    const where = search
+      ? {
+          OR: [
+            { phone: { contains: search, mode: 'insensitive' as const } },
+            { email: { contains: search, mode: 'insensitive' as const } },
+            { firstName: { contains: search, mode: 'insensitive' as const } },
+            { lastName: { contains: search, mode: 'insensitive' as const } },
+          ],
+        }
+      : {};
+
+    const [users, total] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          sessions: {
+            where: { status: 'ACTIVE' },
+            take: 1,
+          },
+          _count: {
+            select: {
+              sessions: true,
+              payments: true,
+            },
+          },
+        },
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+
+    const formattedUsers = users.map((user: any) => ({
+      ...user,
+      sessions: user.sessions.map((session: any) => ({
+        ...session,
+        dataUsed: Number(session.dataUsed),
+      })),
+    }));
+
+    return {
+      users: formattedUsers,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  private async requireUser(userId: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) {
       throw new UserNotFoundError('User not found');
     }
+    return user;
+  }
+
+  async listUserSessions(userId: string): Promise<any[]> {
+    await this.requireUser(userId);
+    return this.sessionCollaborator.listUserSessions(userId);
+  }
+
+  async terminateUserSessions(userId: string): Promise<TerminateUserSessionsResult> {
+    await this.requireUser(userId);
+    const terminatedCount = await this.sessionCollaborator.terminateActiveSessions(userId);
+    return { terminatedCount };
+  }
+
+  async toggleUserActive(userId: string): Promise<ToggleUserActiveResult> {
+    const user = await this.requireUser(userId);
+    const nextIsActive = !user.isActive;
+
+    const updatedUser = await this.prisma.user.update({
+      where: { id: userId },
+      data: { isActive: nextIsActive },
+    });
+
+    const terminatedCount = nextIsActive
+      ? 0
+      : await this.sessionCollaborator.terminateActiveSessions(userId);
+
+    return {
+      isActive: updatedUser.isActive,
+      user: updatedUser,
+      terminatedCount,
+    };
+  }
+
+  async getUserMacBindings(userId: string): Promise<MacBinding[]> {
+    await this.requireUser(userId);
 
     const [sessions, payments] = await Promise.all([
       this.prisma.session.findMany({

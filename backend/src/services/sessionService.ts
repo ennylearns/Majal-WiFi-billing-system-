@@ -523,6 +523,56 @@ export class SessionService {
     }
   }
 
+  async listUserSessions(userId: string): Promise<any[]> {
+    const sessions = await this.prisma.session.findMany({
+      where: { userId },
+      orderBy: { startTime: 'desc' },
+      include: {
+        plan: {
+          select: {
+            id: true,
+            name: true,
+            duration: true,
+            price: true,
+            speedLimit: true,
+            dataLimit: true,
+          },
+        },
+        router: {
+          select: {
+            id: true,
+            name: true,
+            location: true,
+          },
+        },
+      },
+    });
+
+    return sessions.map((session: any) => ({
+      ...session,
+      dataUsed: Number(session.dataUsed),
+    }));
+  }
+
+  async terminateActiveSessions(userId: string): Promise<number> {
+    const activeSessions = await this.prisma.session.findMany({
+      where: { userId, status: 'ACTIVE' },
+    });
+
+    for (const session of activeSessions) {
+      try {
+        await this.terminateSession(session.id);
+      } catch {
+        await this.prisma.session.update({
+          where: { id: session.id },
+          data: { status: 'TERMINATED', endTime: new Date() },
+        });
+      }
+    }
+
+    return activeSessions.length;
+  }
+
   private parseSpeedLimit(speedLimit: string): string {
     const speed = speedLimit.replace(/[^\d]/g, '');
     const unit = speedLimit.includes('Gbps') ? 'G' : 'M';

@@ -639,4 +639,246 @@ describe('UserAuthService', () => {
       );
     });
   });
+
+  describe('listUsers', () => {
+    test('paginates users, converts active session dataUsed to Number, and includes session/payment counts', async () => {
+      const plan = await prisma.plan.create({
+        data: { name: '1hr', price: 20, duration: 1, dataLimit: '500MB', speedLimit: '5Mbps' },
+      });
+      const u1 = await prisma.user.create({
+        data: {
+          phone: '+254700001001',
+          email: 'alice@majal.test',
+          firstName: 'Alice',
+          lastName: 'Wonder',
+          createdAt: new Date('2026-01-01T00:00:00Z'),
+        },
+      });
+      const u2 = await prisma.user.create({
+        data: {
+          phone: '+254700001002',
+          email: 'bob@majal.test',
+          firstName: 'Bob',
+          lastName: 'Builder',
+          createdAt: new Date('2026-01-02T00:00:00Z'),
+        },
+      });
+      const u3 = await prisma.user.create({
+        data: {
+          phone: '+254700001003',
+          email: 'carol@majal.test',
+          firstName: 'Carol',
+          lastName: 'Danvers',
+          createdAt: new Date('2026-01-03T00:00:00Z'),
+        },
+      });
+
+      await prisma.session.create({
+        data: {
+          userId: u2.id,
+          planId: plan.id,
+          sessionToken: 'u2-active',
+          status: 'ACTIVE',
+          dataUsed: BigInt(4096),
+        },
+      });
+      await prisma.session.create({
+        data: {
+          userId: u2.id,
+          planId: plan.id,
+          sessionToken: 'u2-expired',
+          status: 'EXPIRED',
+          dataUsed: BigInt(1000),
+        },
+      });
+      await prisma.payment.create({
+        data: { userId: u2.id, planId: plan.id, amount: 20, status: 'COMPLETED' },
+      });
+
+      const page1 = await service.listUsers({ page: 1, limit: 2 });
+      assert.equal(page1.pagination.page, 1);
+      assert.equal(page1.pagination.limit, 2);
+      assert.equal(page1.pagination.total, 3);
+      assert.equal(page1.pagination.pages, 2);
+      assert.equal(page1.users.length, 2);
+      assert.equal(page1.users[0].id, u3.id);
+      assert.equal(page1.users[1].id, u2.id);
+      assert.equal(page1.users[1].sessions.length, 1);
+      assert.equal(page1.users[1].sessions[0].dataUsed, 4096);
+      assert.equal(typeof page1.users[1].sessions[0].dataUsed, 'number');
+      assert.deepEqual(page1.users[1]._count, { sessions: 2, payments: 1 });
+
+      const page2 = await service.listUsers({ page: 2, limit: 2 });
+      assert.equal(page2.users.length, 1);
+      assert.equal(page2.users[0].id, u1.id);
+    });
+
+    test('searches users by phone, email, firstName, or lastName', async () => {
+      await prisma.user.create({
+        data: { phone: '+254799111222', email: 'alpha@majal.test', firstName: 'Alpha', lastName: 'One' },
+      });
+      await prisma.user.create({
+        data: { phone: '+254788333444', email: 'beta@majal.test', firstName: 'Beta', lastName: 'Two' },
+      });
+
+      const byPhone = await service.listUsers({ search: '799111' });
+      assert.equal(byPhone.users.length, 1);
+      assert.equal(byPhone.users[0].firstName, 'Alpha');
+
+      const byEmail = await service.listUsers({ search: 'beta@' });
+      assert.equal(byEmail.users.length, 1);
+      assert.equal(byEmail.users[0].firstName, 'Beta');
+
+      const byFirst = await service.listUsers({ search: 'alpha' });
+      assert.equal(byFirst.users.length, 1);
+      assert.equal(byFirst.users[0].firstName, 'Alpha');
+
+      const byLast = await service.listUsers({ search: 'Two' });
+      assert.equal(byLast.users.length, 1);
+      assert.equal(byLast.users[0].firstName, 'Beta');
+    });
+  });
+
+  describe('listUserSessions', () => {
+    test('throws UserNotFoundError when user does not exist without calling collaborator', async () => {
+      let collaboratorCalled = false;
+      const collaborator: UserSessionCollaborator = {
+        listUserSessions: async () => {
+          collaboratorCalled = true;
+          return [];
+        },
+        terminateActiveSessions: async () => 0,
+      };
+      const svc = new UserAuthService(prisma, collaborator, { jwtSecret: TEST_SECRET });
+
+      await assert.rejects(
+        () => svc.listUserSessions('missing-user-id'),
+        (err: unknown) => err instanceof UserNotFoundError
+      );
+      assert.equal(collaboratorCalled, false);
+    });
+
+    test('delegates session lookup to sessionCollaborator when user exists', async () => {
+      const user = await prisma.user.create({
+        data: { phone: '+254700002001', role: 'CUSTOMER', isActive: true },
+      });
+      const expectedSessions = [{ id: 'sess-1', status: 'ACTIVE', dataUsed: 128 }];
+      let receivedUserId: string | null = null;
+      const collaborator: UserSessionCollaborator = {
+        listUserSessions: async (uid: string) => {
+          receivedUserId = uid;
+          return expectedSessions;
+        },
+        terminateActiveSessions: async () => 0,
+      };
+      const svc = new UserAuthService(prisma, collaborator, { jwtSecret: TEST_SECRET });
+
+      const sessions = await svc.listUserSessions(user.id);
+      assert.equal(receivedUserId, user.id);
+      assert.deepEqual(sessions, expectedSessions);
+    });
+  });
+
+  describe('terminateUserSessions', () => {
+    test('throws UserNotFoundError when user does not exist without calling collaborator', async () => {
+      let collaboratorCalled = false;
+      const collaborator: UserSessionCollaborator = {
+        listUserSessions: async () => [],
+        terminateActiveSessions: async () => {
+          collaboratorCalled = true;
+          return 0;
+        },
+      };
+      const svc = new UserAuthService(prisma, collaborator, { jwtSecret: TEST_SECRET });
+
+      await assert.rejects(
+        () => svc.terminateUserSessions('missing-user-id'),
+        (err: unknown) => err instanceof UserNotFoundError
+      );
+      assert.equal(collaboratorCalled, false);
+    });
+
+    test('delegates active session termination to sessionCollaborator and returns terminatedCount', async () => {
+      const user = await prisma.user.create({
+        data: { phone: '+254700003001', role: 'CUSTOMER', isActive: true },
+      });
+      let receivedUserId: string | null = null;
+      const collaborator: UserSessionCollaborator = {
+        listUserSessions: async () => [],
+        terminateActiveSessions: async (uid: string) => {
+          receivedUserId = uid;
+          return 3;
+        },
+      };
+      const svc = new UserAuthService(prisma, collaborator, { jwtSecret: TEST_SECRET });
+
+      const result = await svc.terminateUserSessions(user.id);
+      assert.equal(receivedUserId, user.id);
+      assert.deepEqual(result, { terminatedCount: 3 });
+    });
+  });
+
+  describe('toggleUserActive', () => {
+    test('throws UserNotFoundError when user does not exist', async () => {
+      await assert.rejects(
+        () => service.toggleUserActive('missing-user-id'),
+        (err: unknown) => err instanceof UserNotFoundError
+      );
+    });
+
+    test('deactivating an active user flips isActive to false and triggers session kill-switch via collaborator', async () => {
+      const user = await prisma.user.create({
+        data: { phone: '+254700004001', role: 'CUSTOMER', isActive: true },
+      });
+      const terminateCalls: string[] = [];
+      const collaborator: UserSessionCollaborator = {
+        listUserSessions: async () => [],
+        terminateActiveSessions: async (uid: string) => {
+          terminateCalls.push(uid);
+          return 2;
+        },
+      };
+      const svc = new UserAuthService(prisma, collaborator, { jwtSecret: TEST_SECRET });
+
+      const result = await svc.toggleUserActive(user.id);
+
+      assert.equal(result.isActive, false);
+      assert.equal(result.user.isActive, false);
+      assert.equal(result.terminatedCount, 2);
+      assert.deepEqual(terminateCalls, [user.id]);
+      const inDb = await prisma.user.findUnique({ where: { id: user.id } });
+      assert.equal(inDb?.isActive, false);
+    });
+
+    test('reactivating an inactive user flips isActive to true without calling terminateActiveSessions or altering historical sessions', async () => {
+      const user = await prisma.user.create({
+        data: { phone: '+254700004002', role: 'CUSTOMER', isActive: false },
+      });
+      const historical = await prisma.session.create({
+        data: {
+          userId: user.id,
+          sessionToken: 'historical-terminated',
+          status: 'TERMINATED',
+        },
+      });
+      const terminateCalls: string[] = [];
+      const collaborator: UserSessionCollaborator = {
+        listUserSessions: async () => [],
+        terminateActiveSessions: async (uid: string) => {
+          terminateCalls.push(uid);
+          return 0;
+        },
+      };
+      const svc = new UserAuthService(prisma, collaborator, { jwtSecret: TEST_SECRET });
+
+      const result = await svc.toggleUserActive(user.id);
+
+      assert.equal(result.isActive, true);
+      assert.equal(result.user.isActive, true);
+      assert.equal(result.terminatedCount, 0);
+      assert.deepEqual(terminateCalls, []);
+      const sessionInDb = await prisma.session.findUnique({ where: { id: historical.id } });
+      assert.equal(sessionInDb?.status, 'TERMINATED');
+    });
+  });
 });
