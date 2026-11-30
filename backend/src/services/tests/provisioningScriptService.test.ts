@@ -17,6 +17,16 @@ describe('ProvisioningScriptService - generateProvisioningScript', () => {
     assert.ok(script.includes('/system/identity set name="Downtown Hotspot"'));
   });
 
+  test('escapes RouterOS special characters in router name and password', () => {
+    const script = generateProvisioningScript({
+      ...baseRouter,
+      name: 'Cafe "North" $1',
+      password: 'p@ss$"\\123'
+    });
+    assert.ok(script.includes('/system/identity set name="Cafe \\"North\\" \\$1"'));
+    assert.ok(script.includes('password="p@ss\\$\\"\\\\123"'));
+  });
+
   test('configures WireGuard interface wg-majal with private key and tunnel IP', () => {
     const script = generateProvisioningScript(baseRouter);
     assert.ok(script.includes(':if ([:len [/interface/wireguard find name="wg-majal"]] = 0)'));
@@ -39,11 +49,16 @@ describe('ProvisioningScriptService - generateProvisioningScript', () => {
     assert.ok(script.includes('persistent-keepalive=25s'));
   });
 
-  test('configures API service enabled on port 8728 and strictly locked to server IP', () => {
+  test('configures API service lockdown and WireGuard firewall input accept rule', () => {
     const script = generateProvisioningScript(baseRouter, {
       serverIp: '10.250.0.1'
     });
     assert.ok(script.includes('/ip/service set api port=8728 address="10.250.0.1/32" disabled=no'));
+    assert.ok(
+      script.includes(
+        '/ip/firewall/filter add chain=input in-interface="wg-majal" src-address="10.250.0.1" protocol=tcp dst-port=8728 action=accept comment="majal-wg-api" place-before=0'
+      )
+    );
   });
 
   test('configures dedicated billing-api user group and API user', () => {
@@ -54,35 +69,40 @@ describe('ProvisioningScriptService - generateProvisioningScript', () => {
     assert.ok(script.includes('/user add name="api_user_downtown" group="billing-api" password="secure_password_999"'));
   });
 
-  test('configures Walled Garden entries for portal domain and Paystack domains', () => {
+  test('configures Walled Garden entries for portal domain, API domain, and Bachs', () => {
     const script = generateProvisioningScript(baseRouter, {
-      portalDomain: 'wifi.majal.net'
+      portalDomain: 'isp.majalhq.com',
+      apiDomain: 'mvisp.tech'
     });
-    assert.ok(script.includes('/ip/hotspot/walled-garden add dst-host="wifi.majal.net" action=allow'));
-    assert.ok(script.includes('/ip/hotspot/walled-garden add dst-host="*paystack.com*" action=allow'));
-    assert.ok(script.includes('/ip/hotspot/walled-garden add dst-host="*paystack.co*" action=allow'));
+    assert.ok(script.includes('/ip/hotspot/walled-garden add dst-host="isp.majalhq.com" action=allow'));
+    assert.ok(script.includes('/ip/hotspot/walled-garden add dst-host="mvisp.tech" action=allow'));
+    assert.ok(script.includes('/ip/hotspot/walled-garden add dst-host="*bachs.io*" action=allow'));
+    assert.ok(!script.includes('paystack'));
   });
 
-  test('configures Hotspot login.html redirect to portal domain with routerId, router identity, mac, and ip parameters', () => {
+  test('escapes quotes and hotspot tokens in login.html and handles flash/hotspot', () => {
     const script = generateProvisioningScript(baseRouter, {
-      portalDomain: 'wifi.majal.net'
+      portalDomain: 'isp.majalhq.com'
     });
-    assert.ok(script.includes('/ip/hotspot/profile set [find default=yes] html-directory=hotspot'));
-    assert.ok(script.includes('hotspot/login.html'));
-    const expectedUrl = 'https://wifi.majal.net/?routerId=router-uuid-1234&router=$(identity)&mac=$(mac)&ip=$(ip)';
+    assert.ok(script.includes(':if ([:len [/file find name="flash/hotspot"]] > 0)'));
+    assert.ok(script.includes('/ip/hotspot/profile set [find default=yes] html-directory=$hsDir'));
+    assert.ok(script.includes('/file set [find name=$loginFile] contents="'));
+    const escapedUrl =
+      'https://isp.majalhq.com/?routerId=router-uuid-1234&router=\\$(identity)&mac=\\$(mac)&ip=\\$(ip)';
     assert.ok(
-      script.includes(`<meta http-equiv="refresh" content="0; url=${expectedUrl}">`),
-      'meta refresh redirect should include routerId, router identity, mac, and ip'
+      script.includes(`<meta http-equiv=\\"refresh\\" content=\\"0; url=${escapedUrl}\\">`),
+      'meta refresh redirect should escape quotes and hotspot tokens for RouterOS'
     );
     assert.ok(
-      script.includes(`window.location.href='${expectedUrl}';`),
-      'javascript redirect should include routerId, router identity, mac, and ip'
+      script.includes(`window.location.href='${escapedUrl}';`),
+      'javascript redirect should escape hotspot tokens for RouterOS'
     );
   });
 
   test('ensures all resource creation blocks are idempotent', () => {
     const script = generateProvisioningScript(baseRouter);
     assert.ok(!script.includes('add name="wg-majal"\n'));
-    assert.ok(script.includes(':if ([:len [/file find name="hotspot/login.html"]] > 0)'));
+    assert.ok(script.includes(':if ([:len [/ip/firewall/filter find comment="majal-wg-api"]] = 0)'));
+    assert.ok(script.includes(':if ([:len [/file find name=$loginFile]] > 0)'));
   });
 });
