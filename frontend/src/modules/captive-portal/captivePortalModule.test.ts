@@ -1139,4 +1139,224 @@ describe('captivePortalModule', () => {
     retryHarness.portal.dispose()
     expect(retryHarness.fakeClock.activeTimeoutCount()).toBe(0)
   })
+
+  it('does not overwrite an active paid session when in-flight startTrial or trial connect completes late', async () => {
+    const startNow = 1_700_000_000_000
+    const paidEnd = new Date(startNow + 3_600_000).toISOString()
+
+    let resolveStartTrial!: (outcome: TrialStartOutcome) => void
+    const harnessA = createHarness({
+      initialNow: startNow,
+      startTrial: () =>
+        new Promise<TrialStartOutcome>((resolve) => {
+          resolveStartTrial = resolve
+        }),
+      initiatePayment: async () => ({ kind: 'poll', reference: 'chk_race_1' }),
+      getPaymentStatus: async () => ({
+        status: 'COMPLETED',
+        sessionToken: 'tok-paid-race-1',
+        plan: planA,
+      }),
+      connect: async () => ({
+        planName: '1 Hour Pass',
+        endTime: paidEnd,
+      }),
+    })
+
+    await harnessA.portal.syncQuery({
+      routerId: 'router-1',
+      mac: '00:11:22:33:44:55',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
+
+    const trialPromiseA = harnessA.portal.startTrial()
+    await harnessA.portal.pay(planA)
+    expect(harnessA.portal.getSnapshot().session?.kind).toBe('paid')
+
+    resolveStartTrial({
+      kind: 'started',
+      session: {
+        id: 'trial-late-1',
+        sessionToken: 'tok-trial-late-1',
+        startTime: new Date(startNow).toISOString(),
+        endTime: new Date(startNow + 600_000).toISOString(),
+        durationMinutes: 10,
+      },
+    })
+    await trialPromiseA
+
+    expect(harnessA.portal.getSnapshot().session).toEqual({
+      kind: 'paid',
+      status: 'ACTIVE',
+      planName: '1 Hour Pass',
+      endTime: paidEnd,
+    })
+    expect(harnessA.portal.getSnapshot().checkout).toEqual({ phase: 'completed', plan: planA })
+    expect(harnessA.portal.getSnapshot().trialLoading).toBe(false)
+    expect(harnessA.portal.getSnapshot().trialStatus).toBeNull()
+    expect(harnessA.fakeClock.activeIntervalCount()).toBe(0)
+    expect(harnessA.notices).toEqual([
+      { level: 'success', message: 'Payment confirmed!' },
+      { level: 'success', message: 'Connected to internet successfully!' },
+    ])
+
+    let resolveTrialConnect!: (result: ConnectResult) => void
+    const harnessB = createHarness({
+      initialNow: startNow,
+      initiatePayment: async () => ({ kind: 'poll', reference: 'chk_race_2' }),
+      getPaymentStatus: async () => ({
+        status: 'COMPLETED',
+        sessionToken: 'tok-paid-race-2',
+        plan: planA,
+      }),
+      connect: (token) => {
+        if (token === 'tok-trial-1') {
+          return new Promise<ConnectResult>((resolve) => {
+            resolveTrialConnect = resolve
+          })
+        }
+        return Promise.resolve({
+          planName: '1 Hour Pass',
+          endTime: paidEnd,
+        })
+      },
+    })
+
+    await harnessB.portal.syncQuery({
+      routerId: 'router-1',
+      mac: '00:11:22:33:44:55',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
+
+    const trialPromiseB = harnessB.portal.startTrial()
+    await flushMicrotasks()
+    await harnessB.portal.pay(planA)
+    expect(harnessB.portal.getSnapshot().session?.kind).toBe('paid')
+
+    resolveTrialConnect({
+      planName: '10-Minute Free Trial',
+      endTime: new Date(startNow + 600_000).toISOString(),
+    })
+    await trialPromiseB
+
+    expect(harnessB.portal.getSnapshot().session).toEqual({
+      kind: 'paid',
+      status: 'ACTIVE',
+      planName: '1 Hour Pass',
+      endTime: paidEnd,
+    })
+    expect(harnessB.portal.getSnapshot().checkout).toEqual({ phase: 'completed', plan: planA })
+    expect(harnessB.portal.getSnapshot().trialLoading).toBe(false)
+    expect(harnessB.portal.getSnapshot().trialStatus).toBeNull()
+    expect(harnessB.fakeClock.activeIntervalCount()).toBe(0)
+    expect(harnessB.notices).toEqual([
+      { level: 'success', message: 'Payment confirmed!' },
+      { level: 'success', message: 'Connected to internet successfully!' },
+    ])
+  })
+
+  it('cancels in-flight fulfillment polling when startTrial activates a trial session', async () => {
+    const startNow = 1_700_000_000_000
+    let pollAttempt = 0
+    let resolveInFlightPoll!: (value: NormalizedPaymentStatus) => void
+    const { portal, fakeClock, connectCalls, notices } = createHarness({
+      initialNow: startNow,
+      initiatePayment: async () => ({ kind: 'poll', reference: 'chk_poll_vs_trial' }),
+      getPaymentStatus: async () => {
+        pollAttempt += 1
+        if (pollAttempt === 1) {
+          return { status: 'PENDING' }
+        }
+        return new Promise<NormalizedPaymentStatus>((resolve) => {
+          resolveInFlightPoll = resolve
+        })
+      },
+    })
+
+    await portal.syncQuery({
+      routerId: 'router-1',
+      mac: '00:11:22:33:44:55',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
+
+    await portal.pay(planA)
+    expect(fakeClock.activeTimeoutCount()).toBe(1)
+
+    fakeClock.advanceBy(10_000)
+    await portal.startTrial()
+
+    expect(fakeClock.activeTimeoutCount()).toBe(0)
+    expect(portal.getSnapshot().session?.kind).toBe('trial')
+    expect(portal.getSnapshot().checkout).toEqual({ phase: 'completed' })
+
+    resolveInFlightPoll({
+      status: 'COMPLETED',
+      sessionToken: 'tok-stale-paid',
+      plan: planA,
+    })
+    await flushMicrotasks()
+
+    expect(portal.getSnapshot().session?.kind).toBe('trial')
+    expect(portal.getSnapshot().checkout).toEqual({ phase: 'completed' })
+    expect(connectCalls).toEqual(['tok-trial-1'])
+    expect(notices).toEqual([{ level: 'success', message: '10-minute free trial activated!' }])
+  })
+
+  it('re-prompts for Guest Contact on pay when user clears a URL-prefilled field and dismisses', async () => {
+    const { portal, initiatePaymentCalls } = createHarness()
+
+    await portal.syncQuery({
+      routerId: 'router-1',
+      phone: '0712345678',
+    })
+
+    await portal.pay(planA)
+    expect(portal.getSnapshot().guestContact.isOpen).toBe(true)
+
+    portal.setGuestContact({ phone: '', email: 'guest@example.com' })
+    portal.dismissGuestContact()
+    expect(portal.getSnapshot().guestContact.isOpen).toBe(false)
+
+    await portal.pay(planA)
+    expect(initiatePaymentCalls).toHaveLength(0)
+    expect(portal.getSnapshot().guestContact).toEqual({
+      isOpen: true,
+      phone: '',
+      email: 'guest@example.com',
+      errors: {},
+      pendingPlan: planA,
+    })
+  })
+
+  it('falls back to secondary URL params when primary params are whitespace-only', async () => {
+    const { portal, trialStatusCalls, startTrialCalls, notices } = createHarness()
+
+    await portal.syncQuery({
+      routerId: '   ',
+      router: 'router-1',
+      mac: '   ',
+      macAddress: 'AA:BB:CC:DD:EE:01',
+      ip: '  ',
+      ipAddress: '10.0.0.42',
+      paymentCancelled: '   ',
+      cancelled: 'true',
+    })
+
+    expect(portal.getSnapshot().selectedRouter).toEqual(routerA)
+    expect(trialStatusCalls).toEqual(['AA:BB:CC:DD:EE:01'])
+    expect(portal.getSnapshot().checkout).toEqual({ phase: 'cancelled' })
+    expect(notices).toEqual([{ level: 'error', message: 'Payment cancelled — try again' }])
+
+    await portal.startTrial()
+    expect(startTrialCalls).toEqual([
+      {
+        routerId: 'router-1',
+        macAddress: 'AA:BB:CC:DD:EE:01',
+        ipAddress: '10.0.0.42',
+      },
+    ])
+  })
 })

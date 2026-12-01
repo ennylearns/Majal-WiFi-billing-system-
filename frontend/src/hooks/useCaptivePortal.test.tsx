@@ -11,6 +11,8 @@ vi.mock('../services/api', () => ({
     getPlans: vi.fn(),
     getTrialStatus: vi.fn(),
     startTrial: vi.fn(),
+    makePayment: vi.fn(),
+    getPaymentStatus: vi.fn(),
     connect: vi.fn(),
   },
 }))

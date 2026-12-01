@@ -93,11 +93,15 @@ function deriveRoutersFromPlans(plans: Plan[]): PublicRouter[] {
   return Array.from(map.values())
 }
 
+function planMatchesRouter(plan: Plan, routerId: string): boolean {
+  return plan.routerId === routerId || plan.router?.id === routerId
+}
+
 function filterPlansForRouter(plans: Plan[], router: PublicRouter | null): Plan[] {
   if (!router) {
     return []
   }
-  return plans.filter((p) => p.routerId === router.id || p.router?.id === router.id)
+  return plans.filter((p) => planMatchesRouter(p, router.id))
 }
 
 function findMatchingRouter(routers: PublicRouter[], rawParam: string): PublicRouter | null {
@@ -123,7 +127,19 @@ function readOptionalParam(raw: string | null | undefined): string | null {
 }
 
 function readRouterParam(query: CaptivePortalQuery): string | null {
-  return readOptionalParam(query.routerId || query.router)
+  return readOptionalParam(query.routerId) ?? readOptionalParam(query.router)
+}
+
+function readMacParam(query: CaptivePortalQuery): string | null {
+  return readOptionalParam(query.mac) ?? readOptionalParam(query.macAddress)
+}
+
+function readIpParam(query: CaptivePortalQuery): string | null {
+  return readOptionalParam(query.ip) ?? readOptionalParam(query.ipAddress)
+}
+
+function readPaymentCancelledParam(query: CaptivePortalQuery): string | null {
+  return readOptionalParam(query.paymentCancelled) ?? readOptionalParam(query.cancelled)
 }
 
 export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): CaptivePortalModule {
@@ -172,6 +188,10 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
     stopPollTimer()
   }
 
+  function isPaidSessionActive(): boolean {
+    return snapshot.session?.kind === 'paid'
+  }
+
   function handleTrialExpiry() {
     if (disposed || trialExpiryFired) {
       return
@@ -186,7 +206,24 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
     })
   }
 
-  function activateTrialSession(trialStatus: TrialStatus, planName: string, endTime: string, openModal: boolean) {
+  function resolveEffectiveContact(): { phone: string; email: string } {
+    const phone =
+      snapshot.guestContact.phone.trim() ||
+      (!guestContactEdited.phone ? readOptionalParam(latestQuery.phone) : null) ||
+      ''
+    const email =
+      snapshot.guestContact.email.trim() ||
+      (!guestContactEdited.email ? readOptionalParam(latestQuery.email) : null) ||
+      ''
+    return { phone, email }
+  }
+
+  function activateTrialSession(
+    trialStatus: TrialStatus,
+    planName: string,
+    endTime: string,
+    options: { showActivationModal: boolean }
+  ) {
     stopCountdownTimer()
     trialExpiryFired = false
     const remaining = computeRemainingSeconds(endTime, deps.clock.now())
@@ -198,7 +235,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         trialCountdown: buildCountdownState(0),
         trialExpiredBanner: true,
         trialLoading: false,
-        ...(openModal ? { checkout: { phase: 'completed' as const } } : {}),
+        ...(options.showActivationModal ? { checkout: { phase: 'completed' as const } } : {}),
       })
       return
     }
@@ -215,7 +252,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
       trialCountdown: buildCountdownState(remaining),
       trialExpiredBanner: false,
       trialLoading: false,
-      ...(openModal ? { checkout: { phase: 'completed' as const } } : {}),
+      ...(options.showActivationModal ? { checkout: { phase: 'completed' as const } } : {}),
     })
 
     cancelCountdownTimer = deps.clock.setInterval(() => {
@@ -238,8 +275,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
       const match = findMatchingRouter(routers, rawParam)
       if (match) {
         const nextSelectedPlan =
-          snapshot.selectedPlan &&
-          (snapshot.selectedPlan.routerId === match.id || snapshot.selectedPlan.router?.id === match.id)
+          snapshot.selectedPlan && planMatchesRouter(snapshot.selectedPlan, match.id)
             ? snapshot.selectedPlan
             : null
         commit({
@@ -317,9 +353,6 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
   }
 
   async function hydrateTrialStatus(macAddress: string) {
-    if (!deps.transport.getTrialStatus) {
-      return
-    }
     const generation = ++trialHydrationGeneration
     try {
       const status = await deps.transport.getTrialStatus(macAddress)
@@ -330,7 +363,9 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         return
       }
       if (status.status === 'ACTIVE' && status.session) {
-        activateTrialSession(status, TRIAL_PLAN_NAME, status.session.endTime, false)
+        activateTrialSession(status, TRIAL_PLAN_NAME, status.session.endTime, {
+          showActivationModal: false,
+        })
         return
       }
       stopCountdownTimer()
@@ -358,24 +393,31 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
   async function startFulfillmentPolling(
     reference: string,
     plan?: Plan,
-    phone?: string,
-    email?: string
+    contact?: { phone?: string; email?: string }
   ) {
     cancelFulfillmentPolling()
-    if (!deps.transport.getPaymentStatus) {
-      return
-    }
     const opGeneration = pollGeneration
     commit({
       checkout: { phase: 'verifying', reference, plan },
     })
+
+    const scheduleNextPoll = (attempt: number): boolean => {
+      if (attempt >= MAX_POLL_ATTEMPTS) {
+        stopPollTimer()
+        return false
+      }
+      cancelPollTimer = deps.clock.setTimeout(() => {
+        void runAttempt(attempt + 1)
+      }, POLL_INTERVAL_MS)
+      return true
+    }
 
     const runAttempt = async (attempt: number): Promise<void> => {
       if (disposed || opGeneration !== pollGeneration) {
         return
       }
       try {
-        const statusResult = await deps.transport.getPaymentStatus!(reference, { phone, email })
+        const statusResult = await deps.transport.getPaymentStatus(reference, contact)
         if (disposed || opGeneration !== pollGeneration) {
           return
         }
@@ -391,7 +433,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
           let finalPlanName = resolvedPlan?.name || 'WiFi Plan'
           let finalEndTime = fallbackEndTime
 
-          if (statusResult.sessionToken && deps.transport.connect) {
+          if (statusResult.sessionToken) {
             try {
               const connectResult = await deps.transport.connect(statusResult.sessionToken)
               if (disposed || opGeneration !== pollGeneration) {
@@ -436,12 +478,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
           return
         }
 
-        if (attempt < MAX_POLL_ATTEMPTS) {
-          cancelPollTimer = deps.clock.setTimeout(() => {
-            void runAttempt(attempt + 1)
-          }, POLL_INTERVAL_MS)
-        } else {
-          stopPollTimer()
+        if (!scheduleNextPoll(attempt)) {
           commit({ checkout: { phase: 'timeout' } })
           deps.notifier({
             level: 'error',
@@ -452,12 +489,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         if (disposed || opGeneration !== pollGeneration) {
           return
         }
-        if (attempt < MAX_POLL_ATTEMPTS) {
-          cancelPollTimer = deps.clock.setTimeout(() => {
-            void runAttempt(attempt + 1)
-          }, POLL_INTERVAL_MS)
-        } else {
-          stopPollTimer()
+        if (!scheduleNextPoll(attempt)) {
           commit({ checkout: { phase: 'failed', message: 'Unable to verify payment status' } })
           deps.notifier({ level: 'error', message: 'Unable to verify payment status' })
         }
@@ -467,13 +499,10 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
     await runAttempt(1)
   }
 
-  async function initiatePaymentForPlan(plan: Plan, phone: string, email: string) {
+  async function initiatePaymentForPlan(plan: Plan, contact: { phone: string; email: string }) {
     cancelFulfillmentPolling()
-    if (!deps.transport.initiatePayment) {
-      return
-    }
     const opGeneration = pollGeneration
-    const macAddress = readOptionalParam(latestQuery.mac || latestQuery.macAddress) ?? undefined
+    const macAddress = readMacParam(latestQuery) ?? undefined
 
     commit({
       selectedPlan: plan,
@@ -485,8 +514,8 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         planId: plan.id,
         amount: plan.price,
         macAddress,
-        phone,
-        email,
+        phone: contact.phone,
+        email: contact.email,
       })
       if (disposed || opGeneration !== pollGeneration) {
         return
@@ -495,10 +524,10 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         commit({
           checkout: { phase: 'redirecting', plan, reference: outcome.reference },
         })
-        deps.navigation.redirectTo?.(outcome.authorizationUrl)
+        deps.navigation.redirectTo(outcome.authorizationUrl)
         return
       }
-      await startFulfillmentPolling(outcome.reference, plan, phone, email)
+      await startFulfillmentPolling(outcome.reference, plan, contact)
     } catch (error) {
       if (disposed || opGeneration !== pollGeneration) {
         return
@@ -527,7 +556,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
       }
       latestQuery = query
       const nextRouterParam = readRouterParam(query)
-      const nextMac = readOptionalParam(query.mac || query.macAddress)
+      const nextMac = readMacParam(query)
       const urlPhone = readOptionalParam(query.phone)
       const urlEmail = readOptionalParam(query.email)
       const prefilledPhone = !guestContactEdited.phone && urlPhone ? urlPhone : snapshot.guestContact.phone
@@ -568,22 +597,17 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
       }
 
       const checkoutId = readOptionalParam(query.checkoutId)
-      const paymentCancelled = readOptionalParam(query.paymentCancelled)
+      const paymentCancelled = readPaymentCancelledParam(query)
 
       if (checkoutId) {
         const key = `checkout:${checkoutId}`
         if (lastHandledRedirectKey !== key) {
           lastHandledRedirectKey = key
-          const contactPhone =
-            snapshot.guestContact.phone.trim() || readOptionalParam(query.phone) || undefined
-          const contactEmail =
-            snapshot.guestContact.email.trim() || readOptionalParam(query.email) || undefined
-          await startFulfillmentPolling(
-            checkoutId,
-            snapshot.selectedPlan ?? undefined,
-            contactPhone,
-            contactEmail
-          )
+          const contact = resolveEffectiveContact()
+          await startFulfillmentPolling(checkoutId, snapshot.selectedPlan ?? undefined, {
+            phone: contact.phone || undefined,
+            email: contact.email || undefined,
+          })
         }
       } else if (paymentCancelled) {
         const key = `cancelled:${paymentCancelled}`
@@ -606,8 +630,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
       }
       lastMatchedRouterParam = chosen.id
       const nextSelectedPlan =
-        snapshot.selectedPlan &&
-        (snapshot.selectedPlan.routerId === chosen.id || snapshot.selectedPlan.router?.id === chosen.id)
+        snapshot.selectedPlan && planMatchesRouter(snapshot.selectedPlan, chosen.id)
           ? snapshot.selectedPlan
           : null
       commit({
@@ -638,18 +661,15 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
       if (disposed) {
         return
       }
-      const effectivePhone =
-        snapshot.guestContact.phone.trim() || readOptionalParam(latestQuery.phone) || ''
-      const effectiveEmail =
-        snapshot.guestContact.email.trim() || readOptionalParam(latestQuery.email) || ''
+      const contact = resolveEffectiveContact()
 
-      if (!effectivePhone || !effectiveEmail) {
+      if (!contact.phone || !contact.email) {
         commit({
           selectedPlan: plan,
           guestContact: {
             isOpen: true,
-            phone: effectivePhone,
-            email: effectiveEmail,
+            phone: contact.phone,
+            email: contact.email,
             errors: {},
             pendingPlan: plan,
           },
@@ -657,7 +677,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         return
       }
 
-      await initiatePaymentForPlan(plan, effectivePhone, effectiveEmail)
+      await initiatePaymentForPlan(plan, contact)
     },
 
     setGuestContact(patch) {
@@ -721,7 +741,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
       })
 
       if (pendingPlan) {
-        await initiatePaymentForPlan(pendingPlan, phone, email)
+        await initiatePaymentForPlan(pendingPlan, { phone, email })
       }
     },
 
@@ -747,7 +767,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         deps.notifier({ level: 'error', message: 'Please select your hotspot location first' })
         return
       }
-      const macAddress = readOptionalParam(latestQuery.mac || latestQuery.macAddress)
+      const macAddress = readMacParam(latestQuery)
       if (!macAddress) {
         deps.notifier({
           level: 'error',
@@ -755,11 +775,11 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         })
         return
       }
-      if (!deps.transport.startTrial || snapshot.trialLoading) {
+      if (snapshot.trialLoading) {
         return
       }
 
-      const ipAddress = readOptionalParam(latestQuery.ip || latestQuery.ipAddress) ?? undefined
+      const ipAddress = readIpParam(latestQuery) ?? undefined
       commit({ trialLoading: true })
 
       try {
@@ -768,7 +788,10 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
           macAddress,
           ipAddress,
         })
-        if (disposed) {
+        if (disposed || isPaidSessionActive()) {
+          if (!disposed && snapshot.trialLoading) {
+            commit({ trialLoading: false })
+          }
           return
         }
 
@@ -798,17 +821,19 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         }
 
         let connectResult: ConnectResult | null = null
-        if (deps.transport.connect) {
-          try {
-            connectResult = await deps.transport.connect(outcome.session.sessionToken)
-          } catch {
-            connectResult = null
-          }
+        try {
+          connectResult = await deps.transport.connect(outcome.session.sessionToken)
+        } catch {
+          connectResult = null
         }
-        if (disposed) {
+        if (disposed || isPaidSessionActive()) {
+          if (!disposed && snapshot.trialLoading) {
+            commit({ trialLoading: false })
+          }
           return
         }
 
+        cancelFulfillmentPolling()
         const planName = connectResult?.planName || TRIAL_PLAN_NAME
         const endTime = connectResult?.endTime || outcome.session.endTime
         activateTrialSession(
@@ -820,7 +845,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
           },
           planName,
           endTime,
-          true
+          { showActivationModal: true }
         )
         deps.notifier({ level: 'success', message: '10-minute free trial activated!' })
       } catch (error) {
@@ -828,6 +853,9 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
           return
         }
         commit({ trialLoading: false })
+        if (isPaidSessionActive()) {
+          return
+        }
         const message = error instanceof Error ? error.message : 'Failed to activate trial'
         deps.notifier({ level: 'error', message })
       }
