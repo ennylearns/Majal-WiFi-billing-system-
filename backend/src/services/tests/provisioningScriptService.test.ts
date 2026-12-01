@@ -146,8 +146,8 @@ describe('ProvisioningScriptService - provisioning token helpers', () => {
   });
 
   test('signs and verifies a valid 30-minute provisioning token', () => {
-    const token = signProvisioningToken('router-abc-123');
-    const payload = verifyProvisioningToken(token);
+    const token = signProvisioningToken('router-abc-123', TEST_SECRET);
+    const payload = verifyProvisioningToken(token, TEST_SECRET);
     assert.deepEqual(payload, {
       routerId: 'router-abc-123',
       purpose: 'provision'
@@ -158,13 +158,21 @@ describe('ProvisioningScriptService - provisioning token helpers', () => {
     assert.equal(decoded.exp - decoded.iat, 1800);
   });
 
+  test('throws when jwtSecret is omitted', () => {
+    assert.throws(() => signProvisioningToken('router-abc-123'), /JWT_SECRET not configured/);
+    assert.throws(() => verifyProvisioningToken('any.token.here'), /JWT_SECRET not configured/);
+  });
+
   test('rejects token with wrong purpose', () => {
     const wrongPurposeToken = jwt.sign(
       { routerId: 'router-abc-123', purpose: 'auth' },
       TEST_SECRET,
       { expiresIn: '30m' }
     );
-    assert.throws(() => verifyProvisioningToken(wrongPurposeToken), /Invalid provisioning token/);
+    assert.throws(
+      () => verifyProvisioningToken(wrongPurposeToken, TEST_SECRET),
+      /Invalid provisioning token/
+    );
   });
 
   test('rejects token missing routerId', () => {
@@ -173,7 +181,10 @@ describe('ProvisioningScriptService - provisioning token helpers', () => {
       TEST_SECRET,
       { expiresIn: '30m' }
     );
-    assert.throws(() => verifyProvisioningToken(missingRouterToken), /Invalid provisioning token/);
+    assert.throws(
+      () => verifyProvisioningToken(missingRouterToken, TEST_SECRET),
+      /Invalid provisioning token/
+    );
   });
 
   test('rejects expired token', () => {
@@ -182,14 +193,14 @@ describe('ProvisioningScriptService - provisioning token helpers', () => {
       TEST_SECRET,
       { expiresIn: -10 }
     );
-    assert.throws(() => verifyProvisioningToken(expiredToken));
+    assert.throws(() => verifyProvisioningToken(expiredToken, TEST_SECRET));
   });
 
   test('rejects tampered token', () => {
-    const token = signProvisioningToken('router-abc-123');
+    const token = signProvisioningToken('router-abc-123', TEST_SECRET);
     const parts = token.split('.');
     const tampered = `${parts[0]}.${parts[1]}.tampered_sig`;
-    assert.throws(() => verifyProvisioningToken(tampered));
+    assert.throws(() => verifyProvisioningToken(tampered, TEST_SECRET));
   });
 
   test('resolves base URL from API_DOMAIN or fallback and builds one-liner', () => {

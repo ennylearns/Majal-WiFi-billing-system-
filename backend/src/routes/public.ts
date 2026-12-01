@@ -9,7 +9,9 @@ import { PaymentService } from '../services/paymentService';
 import defaultRouterService, {
   ProvisioningTokenError,
   RouterInactiveError,
+  RouterNotFoundError,
   RouterService,
+  resolveProvisioningConfigFromEnv,
 } from '../services/routerService';
 
 export interface PublicRouterDeps {
@@ -25,7 +27,15 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
   const sessionService = deps.sessionService ?? defaultSessionService;
   const routerService =
     deps.routerService ??
-    (deps.prisma ? new RouterService(prisma) : defaultRouterService);
+    (deps.prisma
+      ? new RouterService(
+          prisma,
+          undefined,
+          undefined,
+          undefined,
+          resolveProvisioningConfigFromEnv()
+        )
+      : defaultRouterService);
   const paymentsRouter =
     deps.paymentsRouter ??
     (deps.paymentService || deps.prisma || deps.sessionService
@@ -278,7 +288,7 @@ router.get('/provision/:token', async (req: Request, res: Response) => {
         error: 'Router is inactive',
       });
     }
-    if (err?.message && err.message.startsWith('Router not found')) {
+    if (err instanceof RouterNotFoundError) {
       return res.status(404).json({ success: false, error: 'Router not found' });
     }
     return res.status(500).json({

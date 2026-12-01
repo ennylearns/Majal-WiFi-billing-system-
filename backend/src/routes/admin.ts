@@ -4,7 +4,7 @@ import { prisma as defaultPrisma } from '../database/db';
 import { createAuthenticateToken, requireRole, AuthRequest } from '../middleware/auth';
 import { body, validationResult } from 'express-validator';
 import defaultSessionService, { SessionService } from '../services/sessionService';
-import defaultRouterService, { RouterService } from '../services/routerService';
+import defaultRouterService, { RouterNotFoundError, RouterService } from '../services/routerService';
 import defaultPaymentService, { PaymentService } from '../services/paymentService';
 import defaultHealthService, { HealthService } from '../services/healthService';
 
@@ -542,7 +542,7 @@ router.get('/routers/:id/status', async (req: AuthRequest, res: Response) => {
         data,
       });
     } catch (err: any) {
-      if (err.message && err.message.startsWith('Router not found')) {
+      if (err instanceof RouterNotFoundError) {
         return res.status(404).json({ success: false, error: 'Router not found' });
       }
       throw err;
@@ -633,7 +633,7 @@ router.put('/routers/:id', [
 
       res.json({ success: true, data: updatedRouter });
     } catch (err: any) {
-      if (err.message === 'Router not found') {
+      if (err instanceof RouterNotFoundError) {
         return res.status(404).json({ success: false, error: 'Router not found' });
       }
       throw err;
@@ -660,7 +660,7 @@ router.delete('/routers/:id', async (req: AuthRequest, res: Response) => {
 
       return res.json({ success: true, message: 'Router deleted successfully' });
     } catch (err: any) {
-      if (err.message && err.message.startsWith('Router not found:')) {
+      if (err instanceof RouterNotFoundError) {
         return res.status(404).json({ success: false, error: 'Router not found' });
       }
       throw err;
@@ -673,31 +673,14 @@ router.delete('/routers/:id', async (req: AuthRequest, res: Response) => {
 router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
+    const fallbackBaseUrl = `${req.protocol}://${req.get('host')}`;
+    const bundle = await routerService.getProvisioningBundle(id, fallbackBaseUrl);
 
     if (req.headers.accept === 'text/plain' || req.query.format === 'text') {
-      try {
-        const script = await routerService.generateProvisioningScript(id);
-        return res.type('text/plain').send(script);
-      } catch (err: any) {
-        if (err.message && err.message.startsWith('Router not found')) {
-          return res.status(404).json({ success: false, error: 'Router not found' });
-        }
-        throw err;
-      }
+      return res.type('text/plain').send(bundle.script);
     }
 
-    const fallbackBaseUrl = `${req.protocol}://${req.get('host')}`;
-    let bundle;
-    try {
-      bundle = await routerService.getProvisioningBundle(id, fallbackBaseUrl);
-    } catch (err: any) {
-      if (err.message && err.message.startsWith('Router not found')) {
-        return res.status(404).json({ success: false, error: 'Router not found' });
-      }
-      throw err;
-    }
-
-    res.json({
+    return res.json({
       success: true,
       data: {
         script: bundle.script,
@@ -706,8 +689,11 @@ router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Respon
       script: bundle.script,
       oneLiner: bundle.oneLiner
     });
-  } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to generate provisioning script' });
+  } catch (err: any) {
+    if (err instanceof RouterNotFoundError) {
+      return res.status(404).json({ success: false, error: 'Router not found' });
+    }
+    return res.status(500).json({ success: false, error: 'Failed to generate provisioning script' });
   }
 });
 
@@ -719,7 +705,7 @@ router.post('/routers/:id/test-connection', async (req: AuthRequest, res: Respon
       const result = await routerService.testConnection(id);
       res.json(result);
     } catch (err: any) {
-      if (err.message && err.message.startsWith('Router not found')) {
+      if (err instanceof RouterNotFoundError) {
         return res.status(404).json({ success: false, error: 'Router not found' });
       }
       throw err;

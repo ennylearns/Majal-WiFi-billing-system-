@@ -9,12 +9,18 @@ export interface ProvisioningTokenPayload {
   purpose: 'provision';
 }
 
-function resolveJwtSecret(jwtSecret?: string): string {
-  const secret = jwtSecret !== undefined ? jwtSecret : process.env.JWT_SECRET;
-  if (!secret) {
-    throw new Error('JWT_SECRET not configured');
+export class ProvisioningConfigError extends Error {
+  constructor(message = 'JWT_SECRET not configured') {
+    super(message);
+    this.name = 'ProvisioningConfigError';
   }
-  return secret;
+}
+
+function resolveJwtSecret(jwtSecret?: string): string {
+  if (!jwtSecret) {
+    throw new ProvisioningConfigError('JWT_SECRET not configured');
+  }
+  return jwtSecret;
 }
 
 export function signProvisioningToken(routerId: string, jwtSecret?: string): string {
