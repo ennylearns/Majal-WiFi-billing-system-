@@ -54,6 +54,7 @@ export type CaptivePortalQuery = {
   email?: string | null
   checkoutId?: string | null
   paymentCancelled?: string | null
+  cancelled?: string | null
 }
 
 export type PortalNotice = {
@@ -100,19 +101,19 @@ export type ConnectResult = {
 export interface CaptivePortalTransport {
   getRouters(): Promise<PublicRouter[]>
   getPlans(): Promise<Plan[]>
-  getTrialStatus?(macAddress: string): Promise<TrialStatus>
-  startTrial?(request: StartTrialRequest): Promise<TrialStartOutcome>
-  initiatePayment?(request: PaymentRequest): Promise<PaymentInitiateOutcome>
-  getPaymentStatus?(
+  getTrialStatus(macAddress: string): Promise<TrialStatus>
+  startTrial(request: StartTrialRequest): Promise<TrialStartOutcome>
+  initiatePayment(request: PaymentRequest): Promise<PaymentInitiateOutcome>
+  getPaymentStatus(
     reference: string,
     contact?: { phone?: string; email?: string }
   ): Promise<NormalizedPaymentStatus>
-  connect?(sessionToken: string): Promise<ConnectResult>
+  connect(sessionToken: string): Promise<ConnectResult>
 }
 
 export interface CaptivePortalNavigation {
   setRouterId(routerId: string): void
-  redirectTo?(url: string): void
+  redirectTo(url: string): void
 }
 
 export interface CaptivePortalClock {

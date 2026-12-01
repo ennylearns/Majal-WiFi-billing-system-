@@ -43,7 +43,8 @@ function readQueryFromSearchParams(searchParams: URLSearchParams): CaptivePortal
     phone: searchParams.get('phone'),
     email: searchParams.get('email'),
     checkoutId: searchParams.get('checkout_id'),
-    paymentCancelled: searchParams.get('payment_cancelled') ?? searchParams.get('cancelled'),
+    paymentCancelled: searchParams.get('payment_cancelled'),
+    cancelled: searchParams.get('cancelled'),
   }
 }
 
