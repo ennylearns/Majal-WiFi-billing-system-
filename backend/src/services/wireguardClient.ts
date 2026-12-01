@@ -199,6 +199,8 @@ export class FakeWireguard implements WireguardClient {
   };
   private failAddPeerError: Error | null = null;
   private failRemovePeerError: Error | null = null;
+  private failGetPeerHandshakeError: Error | null = null;
+  private failGetAllPeerHandshakesError: Error | null = null;
 
   constructor(config?: WireguardClientConfig) {
     this.interfaceName = config?.interfaceName || 'wg0';
@@ -253,6 +255,10 @@ export class FakeWireguard implements WireguardClient {
   }
 
   public async getPeerHandshake(publicKey: string): Promise<PeerHandshakeStatus> {
+    if (this.failGetPeerHandshakeError) {
+      throw this.failGetPeerHandshakeError;
+    }
+
     const peer = this.peers.get(publicKey);
     if (peer?.lastHandshakeTime) {
       return {
@@ -264,6 +270,10 @@ export class FakeWireguard implements WireguardClient {
   }
 
   public async getAllPeerHandshakes(): Promise<Map<string, PeerHandshakeStatus>> {
+    if (this.failGetAllPeerHandshakesError) {
+      throw this.failGetAllPeerHandshakesError;
+    }
+
     const now = Date.now();
     const handshakes = new Map<string, PeerHandshakeStatus>();
 
@@ -320,11 +330,21 @@ export class FakeWireguard implements WireguardClient {
     this.failRemovePeerError = typeof error === 'string' ? new Error(error) : error;
   }
 
+  public setFailGetPeerHandshake(error: Error | string | null): void {
+    this.failGetPeerHandshakeError = typeof error === 'string' ? new Error(error) : error;
+  }
+
+  public setFailGetAllPeerHandshakes(error: Error | string | null): void {
+    this.failGetAllPeerHandshakesError = typeof error === 'string' ? new Error(error) : error;
+  }
+
   public clear(): void {
     this.peers.clear();
     this.healthResult = { status: 'ok', message: 'Interface active' };
     this.failAddPeerError = null;
     this.failRemovePeerError = null;
+    this.failGetPeerHandshakeError = null;
+    this.failGetAllPeerHandshakesError = null;
   }
 }
 

@@ -2,16 +2,11 @@ import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import {
   HotspotClientFactory,
+  HotspotRouterRecord,
   defaultHotspotClientFactory,
+  toHotspotCredentials,
 } from './hotspotClient';
 import { prisma as defaultPrisma } from '../database/db';
-
-export type MikrotikRouterRecord = {
-  host: string;
-  port: number;
-  username: string;
-  password: string;
-};
 
 export function isValidMac(mac: string): boolean {
   if (!mac || typeof mac !== 'string') return false;
@@ -157,12 +152,7 @@ export class SessionService {
         },
       });
 
-      const hotspot = this.hotspotClientFactory({
-        host: plan.router.host,
-        port: plan.router.port,
-        username: plan.router.username,
-        password: plan.router.password,
-      });
+      const hotspot = this.hotspotClientFactory(toHotspotCredentials(plan.router));
       const profileName = `plan_${plan.id}`;
       const speedLimit = this.parseSpeedLimit(plan.speedLimit);
       const sessionTimeout = hotspot.formatSessionTimeout(plan.duration);
@@ -279,12 +269,7 @@ export class SessionService {
     const endTime = new Date(startTime.getTime() + durationMinutes * 60 * 1000);
     const sessionToken = `trial_${crypto.randomBytes(4).toString('hex')}`;
 
-    const hotspot = this.hotspotClientFactory({
-      host: router.host,
-      port: router.port,
-      username: router.username,
-      password: router.password,
-    });
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
     const profileName = 'trial_10m';
 
     try {
@@ -340,9 +325,9 @@ export class SessionService {
       throw new Error('Plan not found');
     }
 
-    let routerRecord: MikrotikRouterRecord | null =
-      (plan.router as MikrotikRouterRecord) ||
-      (session.router as MikrotikRouterRecord) ||
+    let routerRecord: HotspotRouterRecord | null =
+      (plan.router as HotspotRouterRecord) ||
+      (session.router as HotspotRouterRecord) ||
       null;
 
     if (!routerRecord && (plan.routerId || session.routerId)) {
@@ -358,12 +343,7 @@ export class SessionService {
     const upgradedAt = new Date();
     const endTime = new Date(upgradedAt.getTime() + plan.duration * 3600 * 1000);
 
-    const hotspot = this.hotspotClientFactory({
-      host: routerRecord.host,
-      port: routerRecord.port,
-      username: routerRecord.username,
-      password: routerRecord.password,
-    });
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(routerRecord));
     const profileName = `plan_${plan.id}`;
     const speedLimit = this.parseSpeedLimit(plan.speedLimit);
     const sessionTimeout = hotspot.formatSessionTimeout(plan.duration);
@@ -432,7 +412,7 @@ export class SessionService {
         throw new Error('Session not found');
       }
 
-      let router: MikrotikRouterRecord | null = null;
+      let router: HotspotRouterRecord | null = null;
 
       if (session.routerId) {
         router = await this.prisma.router.findUnique({ where: { id: session.routerId } });
@@ -452,12 +432,7 @@ export class SessionService {
 
       if (router) {
         try {
-          const hotspot = this.hotspotClientFactory({
-            host: router.host,
-            port: router.port,
-            username: router.username,
-            password: router.password,
-          });
+          const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
           await hotspot.removeHotspotUser(session.sessionToken);
         } catch (routerError) {
           console.warn(`⚠️ Failed to remove hotspot user ${session.sessionToken} on router ${router.host}:`, routerError);

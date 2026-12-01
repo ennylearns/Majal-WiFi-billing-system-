@@ -33,7 +33,9 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     prisma = createMockPrisma();
     fakeHotspot = new FakeHotspot();
     fakeWireguard = new FakeWireguard();
-    const routerService = new RouterService(prisma, fakeWireguard, () => fakeHotspot);
+    const routerService = new RouterService(prisma, fakeWireguard, () => fakeHotspot, undefined, {
+      jwtSecret: JWT_SECRET,
+    });
 
     const app = express();
     app.use(express.json());
@@ -480,10 +482,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 
-  test('GET /api/admin/routers/:id/provision-script uses API_DOMAIN for oneLiner when configured', async () => {
-    const prevApiDomain = process.env.API_DOMAIN;
-    process.env.API_DOMAIN = 'mvisp.tech';
-
+  test('GET /api/admin/routers/:id/provision-script uses apiDomain for oneLiner when configured', async () => {
     const router = await prisma.router.create({
       data: {
         name: 'Domain OneLiner Router',
@@ -496,10 +495,29 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
+    const domainRouterService = new RouterService(
+      prisma,
+      fakeWireguard,
+      () => fakeHotspot,
+      undefined,
+      { jwtSecret: JWT_SECRET, apiDomain: 'mvisp.tech' }
+    );
+    const domainApp = express();
+    domainApp.use(express.json());
+    domainApp.use('/api/admin', createAdminRouter({ prisma, routerService: domainRouterService }));
+    const domainServer = http.createServer(domainApp);
+    await new Promise<void>((resolve) => {
+      domainServer.listen(0, () => resolve());
+    });
+    const domainPort = (domainServer.address() as AddressInfo).port;
+
     try {
-      const res = await fetch(`${baseUrl}/routers/${router.id}/provision-script`, {
-        headers: { Authorization: `Bearer ${adminToken}` }
-      });
+      const res = await fetch(
+        `http://127.0.0.1:${domainPort}/api/admin/routers/${router.id}/provision-script`,
+        {
+          headers: { Authorization: `Bearer ${adminToken}` }
+        }
+      );
       assert.equal(res.status, 200);
       const json = await res.json() as any;
       assert.ok(
@@ -509,11 +527,9 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       );
       assert.ok(json.oneLiner.endsWith('dst-path=majal-provision.rsc;:delay 2s;/import majal-provision.rsc'));
     } finally {
-      if (prevApiDomain === undefined) {
-        delete process.env.API_DOMAIN;
-      } else {
-        process.env.API_DOMAIN = prevApiDomain;
-      }
+      await new Promise<void>((resolve) => {
+        domainServer.close(() => resolve());
+      });
       await prisma.router.delete({ where: { id: router.id } });
     }
   });
@@ -532,7 +548,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     });
 
     try {
-      const token = signProvisioningToken(router.id);
+      const token = signProvisioningToken(router.id, JWT_SECRET);
       const res = await fetch(`${publicBaseUrl}/provision/${token}`);
       assert.equal(res.status, 200);
       assert.ok(res.headers.get('content-type')?.includes('text/plain'));
@@ -568,7 +584,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
   });
 
   test('GET /api/public/provision/:token returns 404 when router is missing or deleted', async () => {
-    const token = signProvisioningToken('deleted-router-id');
+    const token = signProvisioningToken('deleted-router-id', JWT_SECRET);
     const res = await fetch(`${publicBaseUrl}/provision/${token}`);
     assert.equal(res.status, 404);
     const json = await res.json() as any;

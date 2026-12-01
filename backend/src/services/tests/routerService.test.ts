@@ -71,6 +71,23 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     assert.equal(result[3].provisioningStatus, 'inactive');
   });
 
+  test('listRouters degrades gracefully when WireGuard handshake lookup fails', async () => {
+    mockPrisma.router.findMany = async () => [
+      { id: 'r1', name: 'Active WG Router', isActive: true, wgPublicKey: 'pk-1', createdAt: new Date() },
+      { id: 'r2', name: 'Inactive Router', isActive: false, wgPublicKey: 'pk-2', createdAt: new Date() },
+    ];
+    fakeWireguard.setFailGetAllPeerHandshakes(new Error('wg binary missing'));
+
+    const result = await service.listRouters();
+
+    assert.equal(result.length, 2);
+    assert.equal(result[0].provisioningStatus, 'pending');
+    assert.equal(result[0].tunnelConnected, false);
+    assert.equal(result[0].lastHandshakeAt, null);
+    assert.equal(result[1].provisioningStatus, 'inactive');
+    assert.equal(result[1].tunnelConnected, false);
+  });
+
   test('getRouterById returns router if found', async () => {
     const mockRouter = { id: 'r1', name: 'Router 1' };
     mockPrisma.router.findUnique = async ({ where }: any) => {
@@ -321,6 +338,33 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       assert.equal(hotspotCreated, false, 'Should not attempt RouterOS connection when tunnel offline');
     });
 
+    test('returns tunnel_offline when WireGuard handshake lookup throws', async () => {
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-wg-err',
+        wgPublicKey: 'errorKey=',
+        host: '10.250.0.5',
+        port: 8728,
+        username: 'admin',
+        password: 'password',
+      });
+
+      fakeWireguard.setFailGetPeerHandshake(new Error('wg show failed'));
+
+      let hotspotCreated = false;
+      const hotspotFactory: HotspotClientFactory = (creds) => {
+        hotspotCreated = true;
+        return new FakeHotspot(creds);
+      };
+      const customService = new RouterService(mockPrisma, fakeWireguard, hotspotFactory);
+
+      const result = await customService.testConnection('r-wg-err');
+
+      assert.equal(result.success, false);
+      assert.equal(result.status, 'tunnel_offline');
+      assert.ok(result.error?.includes('WireGuard tunnel offline'));
+      assert.equal(hotspotCreated, false);
+    });
+
     test('returns online and disconnects cleanly on successful connection when handshake active', async () => {
       mockPrisma.router.findUnique = async () => ({
         id: 'r-online',
@@ -492,10 +536,10 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         return '# Custom Script Output';
       };
 
-      const customService = new RouterService(mockPrisma, fakeWireguard, undefined, customGenerator);
-      const script = await customService.generateProvisioningScript('r-prov-custom', {
+      const customService = new RouterService(mockPrisma, fakeWireguard, undefined, customGenerator, {
         portalDomain: 'custom.portal.com',
       });
+      const script = await customService.generateProvisioningScript('r-prov-custom');
 
       assert.equal(script, '# Custom Script Output');
       assert.deepEqual(passedRouter, mockRouter);
@@ -613,10 +657,11 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       assert.ok(bundle.script.includes('public-key="bundleServerPubKey="'));
       assert.ok(bundle.script.includes('dst-host="portal.bundle.test"'));
       assert.ok(bundle.script.includes('dst-host="api.bundle.test"'));
-      assert.ok(bundle.token.length > 0);
+      const match = bundle.oneLiner.match(/\/api\/public\/provision\/([^"]+)"/);
+      assert.ok(match && match[1]);
       assert.equal(
         bundle.oneLiner,
-        `/tool fetch mode=https check-certificate=no url="https://api.bundle.test/api/public/provision/${bundle.token}" dst-path=majal-provision.rsc;:delay 2s;/import majal-provision.rsc`
+        `/tool fetch mode=https check-certificate=no url="https://api.bundle.test/api/public/provision/${match[1]}" dst-path=majal-provision.rsc;:delay 2s;/import majal-provision.rsc`
       );
     });
 
@@ -650,9 +695,11 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
           'http://127.0.0.1:5000/'
         );
 
+        const match = bundle.oneLiner.match(/\/api\/public\/provision\/([^"]+)"/);
+        assert.ok(match && match[1]);
         assert.equal(
           bundle.oneLiner,
-          `/tool fetch mode=https check-certificate=no url="http://127.0.0.1:5000/api/public/provision/${bundle.token}" dst-path=majal-provision.rsc;:delay 2s;/import majal-provision.rsc`
+          `/tool fetch mode=https check-certificate=no url="http://127.0.0.1:5000/api/public/provision/${match[1]}" dst-path=majal-provision.rsc;:delay 2s;/import majal-provision.rsc`
         );
       } finally {
         if (prevApi === undefined) delete process.env.API_DOMAIN;
@@ -690,9 +737,12 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         'r-redeem-1',
         'http://127.0.0.1:5000'
       );
+      const tokenMatch = bundle.oneLiner.match(/\/api\/public\/provision\/([^"]+)"/);
+      assert.ok(tokenMatch && tokenMatch[1]);
+      const token = tokenMatch[1];
 
-      const firstScript = await configuredService.redeemProvisioningToken(bundle.token);
-      const retryScript = await configuredService.redeemProvisioningToken(bundle.token);
+      const firstScript = await configuredService.redeemProvisioningToken(token);
+      const retryScript = await configuredService.redeemProvisioningToken(token);
 
       assert.ok(firstScript.includes('/system/identity set name="Redeem Router"'));
       assert.ok(firstScript.includes('endpoint-address="vpn.redeem.test"'));

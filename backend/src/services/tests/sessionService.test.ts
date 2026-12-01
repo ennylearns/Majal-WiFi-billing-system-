@@ -2,8 +2,7 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { RouterOSAPI } from 'node-routeros';
 import { SessionService, sessionCleanup } from '../sessionService';
-import { MikrotikService } from '../mikrotikService';
-import { FakeHotspot, HotspotClientFactory } from '../hotspotClient';
+import { FakeHotspot, HotspotClientFactory, MikrotikHotspot } from '../hotspotClient';
 
 let connectCalls: number;
 let closeCalls: number;
@@ -46,7 +45,7 @@ describe('Per-router MikrotikService credential wiring', () => {
   });
 
   test('MikrotikService built from router record carries correct host/port/username/password', () => {
-    const svc = new MikrotikService({ host: '10.0.0.1', port: 8728, username: 'routerAdmin', password: 's3cr3t' });
+    const svc = new MikrotikHotspot({ host: '10.0.0.1', port: 8728, username: 'routerAdmin', password: 's3cr3t' });
     assert.equal(svc.host, '10.0.0.1');
     assert.equal(svc.port, 8728);
     assert.equal(svc.username, 'routerAdmin');
@@ -54,12 +53,12 @@ describe('Per-router MikrotikService credential wiring', () => {
   });
 
   test('MikrotikService port coerced from string', () => {
-    const svc = new MikrotikService({ host: '10.0.0.2', port: '9999' as any, username: 'u', password: 'p' });
+    const svc = new MikrotikHotspot({ host: '10.0.0.2', port: '9999' as any, username: 'u', password: 'p' });
     assert.equal(svc.port, 9999);
   });
 
   test('createHotspotUser issued to the correct per-router host', async () => {
-    const svc = new MikrotikService({ host: 'router-A', port: 8728, username: 'a', password: 'b' });
+    const svc = new MikrotikHotspot({ host: 'router-A', port: 8728, username: 'a', password: 'b' });
     await svc.createHotspotUser('tok-1', 'tok-1', 'plan_abc');
 
     assert.equal(svc.host, 'router-A');
@@ -73,7 +72,7 @@ describe('Per-router MikrotikService credential wiring', () => {
   test('removeHotspotUser issued to the correct per-router host', async () => {
     mockWriteResponses['/ip/hotspot/user/print'] = [{ '.id': '*Z9', name: 'tok-2' }];
 
-    const svc = new MikrotikService({ host: 'router-B', port: 8728, username: 'b', password: 'c' });
+    const svc = new MikrotikHotspot({ host: 'router-B', port: 8728, username: 'b', password: 'c' });
     await svc.removeHotspotUser('tok-2');
 
     assert.equal(svc.host, 'router-B');
@@ -84,7 +83,7 @@ describe('Per-router MikrotikService credential wiring', () => {
   });
 
   test('createUserProfile writes correct rate-limit arg', async () => {
-    const svc = new MikrotikService({ host: 'h', port: 8728, username: 'u', password: 'p' });
+    const svc = new MikrotikHotspot({ host: 'h', port: 8728, username: 'u', password: 'p' });
     await svc.createUserProfile('plan_xyz', '20M/20M', '3600s');
 
     assert.equal(writtenCommands[0].command, '/ip/hotspot/user/profile/add');
@@ -93,8 +92,8 @@ describe('Per-router MikrotikService credential wiring', () => {
   });
 
   test('two independent MikrotikService instances do not share state', async () => {
-    const svcA = new MikrotikService({ host: 'router-A', port: 8728, username: 'a', password: 'p' });
-    const svcB = new MikrotikService({ host: 'router-B', port: 9728, username: 'b', password: 'q' });
+    const svcA = new MikrotikHotspot({ host: 'router-A', port: 8728, username: 'a', password: 'p' });
+    const svcB = new MikrotikHotspot({ host: 'router-B', port: 9728, username: 'b', password: 'q' });
 
     assert.notEqual(svcA.host, svcB.host);
     assert.notEqual(svcA.port, svcB.port);

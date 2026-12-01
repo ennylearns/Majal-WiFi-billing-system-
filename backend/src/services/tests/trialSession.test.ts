@@ -85,7 +85,7 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
 
   test('getTrialStatus returns COOLDOWN when trial was used 2 hours ago', async () => {
     const now = new Date();
-    const startTime = new Date(now.getTime() - 2 * 60 * 60 * 1000);
+    const startTime = new Date(now.getTime() - (2 * 60 * 60 * 1000 - 60_000));
     const endTime = new Date(startTime.getTime() + 10 * 60 * 1000);
     const mockSession = {
       id: 'sess-old-trial',

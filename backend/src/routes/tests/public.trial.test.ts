@@ -16,10 +16,8 @@ describe('Public Trial Routes - /api/public/trial', () => {
   let server: http.Server;
   let baseUrl: string;
   let testRouterId: string;
-  const originalEnv = { ...process.env };
 
   before(async () => {
-    process.env.MOCK_SERVICES = 'true';
     fakeHotspot = new FakeHotspot();
 
     prisma = createMockPrisma();

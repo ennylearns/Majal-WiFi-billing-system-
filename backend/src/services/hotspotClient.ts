@@ -7,6 +7,22 @@ export interface HotspotCredentials {
   password?: string;
 }
 
+export interface HotspotRouterRecord {
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+}
+
+export function toHotspotCredentials(router: HotspotRouterRecord): HotspotCredentials {
+  return {
+    host: router.host,
+    port: router.port,
+    username: router.username,
+    password: router.password,
+  };
+}
+
 export interface UserSession {
   sessionId: string;
   username: string;

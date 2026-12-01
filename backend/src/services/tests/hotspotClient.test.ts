@@ -74,25 +74,15 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     assert.throws(() => new MikrotikHotspot({ host: '10.0.0.1', username: '  ' }), /requires explicit credentials/);
   });
 
-  test('connect and disconnect delegate to RouterOS transport even when MOCK_MIKROTIK is true', async () => {
-    const originalMock = process.env.MOCK_MIKROTIK;
-    process.env.MOCK_MIKROTIK = 'true';
-    try {
-      const transport = new FakeRouterOSTransport();
-      const client = new MikrotikHotspot(credentials, transport);
+  test('connect and disconnect delegate to RouterOS transport', async () => {
+    const transport = new FakeRouterOSTransport();
+    const client = new MikrotikHotspot(credentials, transport);
 
-      await client.connect();
-      await client.disconnect();
+    await client.connect();
+    await client.disconnect();
 
-      assert.equal(transport.connectCalls, 1);
-      assert.equal(transport.closeCalls, 1);
-    } finally {
-      if (originalMock === undefined) {
-        delete process.env.MOCK_MIKROTIK;
-      } else {
-        process.env.MOCK_MIKROTIK = originalMock;
-      }
-    }
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
   });
 
   test('createHotspotUser writes add command and disconnects in finally', async () => {

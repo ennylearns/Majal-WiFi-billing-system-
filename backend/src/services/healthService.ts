@@ -1,5 +1,6 @@
 import defaultPrisma from '../database/db';
-import wireguardService, { WireguardClient } from './wireguardService';
+import wireguardService from './wireguardService';
+import { WireguardClient } from './wireguardClient';
 
 export type HealthStatus = 'ok' | 'error';
 

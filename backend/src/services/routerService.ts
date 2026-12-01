@@ -1,16 +1,19 @@
 import crypto from 'crypto';
 import { PrismaClient, Router } from '@prisma/client';
-import wireguardService, { WireguardClient } from './wireguardService';
+import wireguardService from './wireguardService';
+import { PeerHandshakeStatus, WireguardClient } from './wireguardClient';
 import { generateWireguardKeyPair, allocateWireguardTunnelIp } from './wireguardUtils';
 import {
   HotspotClientFactory,
   UserSession,
   defaultHotspotClientFactory,
+  toHotspotCredentials,
 } from './hotspotClient';
 import {
   appendProvisioningSelfCleanup,
   buildProvisioningOneLiner,
   generateProvisioningScript,
+  ProvisioningConfigError,
   ProvisioningRouterInfo,
   ProvisioningScriptOptions,
   resolveProvisionBaseUrl,
@@ -46,9 +49,6 @@ export interface RouterStatusResult {
   activeUsers: number;
   users: UserSession[];
 }
-
-export { HotspotClientFactory };
-export type MikrotikServiceFactory = HotspotClientFactory;
 
 export type ProvisioningScriptGenerator = (
   router: ProvisioningRouterInfo,
@@ -87,7 +87,13 @@ export interface ProvisioningConfig {
 export interface ProvisioningBundle {
   script: string;
   oneLiner: string;
-  token: string;
+}
+
+export class RouterNotFoundError extends Error {
+  constructor(message = 'Router not found') {
+    super(message);
+    this.name = 'RouterNotFoundError';
+  }
 }
 
 export class ProvisioningTokenError extends Error {
@@ -104,19 +110,32 @@ export class RouterInactiveError extends Error {
   }
 }
 
+export function resolveProvisioningConfigFromEnv(
+  env: NodeJS.ProcessEnv = process.env
+): ProvisioningConfig {
+  return {
+    jwtSecret: env.JWT_SECRET,
+    portalDomain: env.PORTAL_DOMAIN,
+    apiDomain: env.API_DOMAIN,
+    serverEndpoint: env.WIREGUARD_SERVER_ENDPOINT,
+    serverPublicKey: env.WIREGUARD_SERVER_PUBLIC_KEY,
+    tunnelSubnet: env.WIREGUARD_SUBNET,
+  };
+}
+
 export class RouterService {
   private prisma: PrismaClient;
   private wireguard: WireguardClient;
   private hotspotClientFactory: HotspotClientFactory;
   private provisioningScriptGenerator: ProvisioningScriptGenerator;
-  private provisioningConfig?: ProvisioningConfig;
+  private provisioningConfig: ProvisioningConfig;
 
   constructor(
     prismaClient: PrismaClient = defaultPrisma,
     wireguardClient: WireguardClient = wireguardService,
     hotspotClientFactory: HotspotClientFactory = defaultHotspotClientFactory,
     provisioningScriptGenerator: ProvisioningScriptGenerator = generateProvisioningScript,
-    provisioningConfig?: ProvisioningConfig
+    provisioningConfig: ProvisioningConfig = {}
   ) {
     this.prisma = prismaClient;
     this.wireguard = wireguardClient;
@@ -130,7 +149,11 @@ export class RouterService {
       orderBy: { createdAt: 'desc' },
     });
 
-    const handshakes = await this.wireguard.getAllPeerHandshakes();
+    let handshakes = new Map<string, PeerHandshakeStatus>();
+    try {
+      handshakes = await this.wireguard.getAllPeerHandshakes();
+    } catch {
+    }
 
     return routers.map((router) => {
       if (!router.isActive) {
@@ -229,10 +252,7 @@ export class RouterService {
   }
 
   async updateRouter(id: string, data: UpdateRouterInput): Promise<Router> {
-    const existingRouter = await this.prisma.router.findUnique({ where: { id } });
-    if (!existingRouter) {
-      throw new Error('Router not found');
-    }
+    await this.requireRouter(id);
 
     const updateData: any = {};
     if (data.name !== undefined) updateData.name = data.name;
@@ -252,7 +272,7 @@ export class RouterService {
   async deleteRouter(id: string): Promise<DeleteRouterResult> {
     const existingRouter = await this.prisma.router.findUnique({ where: { id } });
     if (!existingRouter) {
-      throw new Error(`Router not found: ${id}`);
+      throw new RouterNotFoundError(`Router not found: ${id}`);
     }
 
     const activeSessionsCount = await this.prisma.session.count({
@@ -276,14 +296,17 @@ export class RouterService {
   }
 
   async testConnection(id: string): Promise<TestConnectionResult> {
-    const routerRecord = await this.prisma.router.findUnique({ where: { id } });
-    if (!routerRecord) {
-      throw new Error('Router not found');
-    }
+    const routerRecord = await this.requireRouter(id);
 
     if (routerRecord.wgPublicKey) {
-      const handshake = await this.wireguard.getPeerHandshake(routerRecord.wgPublicKey);
-      if (!handshake.isConnected) {
+      let isConnected = false;
+      try {
+        const handshake = await this.wireguard.getPeerHandshake(routerRecord.wgPublicKey);
+        isConnected = handshake.isConnected;
+      } catch {
+        isConnected = false;
+      }
+      if (!isConnected) {
         return {
           success: false,
           status: 'tunnel_offline',
@@ -292,12 +315,7 @@ export class RouterService {
       }
     }
 
-    const hotspot = this.hotspotClientFactory({
-      host: routerRecord.host,
-      port: routerRecord.port,
-      username: routerRecord.username,
-      password: routerRecord.password,
-    });
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(routerRecord));
 
     try {
       await hotspot.connect();
@@ -326,17 +344,8 @@ export class RouterService {
   }
 
   async getActiveUsers(id: string): Promise<UserSession[]> {
-    const routerRecord = await this.prisma.router.findUnique({ where: { id } });
-    if (!routerRecord) {
-      throw new Error('Router not found');
-    }
-
-    const hotspot = this.hotspotClientFactory({
-      host: routerRecord.host,
-      port: routerRecord.port,
-      username: routerRecord.username,
-      password: routerRecord.password,
-    });
+    const routerRecord = await this.requireRouter(id);
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(routerRecord));
 
     return await hotspot.getActiveUsers();
   }
@@ -349,122 +358,69 @@ export class RouterService {
     };
   }
 
-  private resolveProvisioningConfig(): ProvisioningConfig {
-    if (this.provisioningConfig !== undefined) {
-      return this.provisioningConfig;
-    }
-    return {
-      jwtSecret: process.env.JWT_SECRET,
-      portalDomain: process.env.PORTAL_DOMAIN,
-      apiDomain: process.env.API_DOMAIN,
-    };
-  }
-
-  private buildProvisioningScriptOptions(
-    overrides?: ProvisioningScriptOptions
-  ): ProvisioningScriptOptions {
-    const config = this.resolveProvisioningConfig();
-    const serverEndpoint =
-      overrides?.serverEndpoint ??
-      config.serverEndpoint ??
-      (this.wireguard.getServerEndpoint() || undefined);
-    const serverPublicKey =
-      overrides?.serverPublicKey ??
-      config.serverPublicKey ??
-      (this.wireguard.getServerPublicKey() || undefined);
-    const serverIp =
-      overrides?.serverIp ??
-      config.serverIp ??
-      (this.wireguard.getServerIp() || undefined);
-    const tunnelSubnet =
-      overrides?.tunnelSubnet ??
-      config.tunnelSubnet ??
-      (this.wireguard.getSubnet() || undefined);
-    const portalDomain = overrides?.portalDomain ?? config.portalDomain;
-    const apiDomain = overrides?.apiDomain ?? config.apiDomain;
-
-    return {
-      ...(serverEndpoint !== undefined ? { serverEndpoint } : {}),
-      ...(serverPublicKey !== undefined ? { serverPublicKey } : {}),
-      ...(serverIp !== undefined ? { serverIp } : {}),
-      ...(tunnelSubnet !== undefined ? { tunnelSubnet } : {}),
-      ...(portalDomain !== undefined ? { portalDomain } : {}),
-      ...(apiDomain !== undefined ? { apiDomain } : {}),
-    };
-  }
-
-  async generateProvisioningScript(
-    id: string,
-    options?: ProvisioningScriptOptions
-  ): Promise<string> {
+  private async requireRouter(id: string): Promise<Router> {
     const routerRecord = await this.prisma.router.findUnique({ where: { id } });
     if (!routerRecord) {
-      throw new Error('Router not found');
+      throw new RouterNotFoundError();
     }
+    return routerRecord;
+  }
 
-    return this.provisioningScriptGenerator(
-      routerRecord,
-      this.buildProvisioningScriptOptions(options)
-    );
+  private buildProvisioningScriptOptions(): ProvisioningScriptOptions {
+    const config = this.provisioningConfig;
+    return {
+      serverEndpoint: config.serverEndpoint || this.wireguard.getServerEndpoint() || undefined,
+      serverPublicKey: config.serverPublicKey || this.wireguard.getServerPublicKey() || undefined,
+      serverIp: config.serverIp || this.wireguard.getServerIp() || undefined,
+      tunnelSubnet: config.tunnelSubnet || this.wireguard.getSubnet() || undefined,
+      portalDomain: config.portalDomain,
+      apiDomain: config.apiDomain,
+    };
+  }
+
+  private renderScriptFor(record: ProvisioningRouterInfo): string {
+    return this.provisioningScriptGenerator(record, this.buildProvisioningScriptOptions());
+  }
+
+  async generateProvisioningScript(id: string): Promise<string> {
+    const routerRecord = await this.requireRouter(id);
+    return this.renderScriptFor(routerRecord);
   }
 
   async getProvisioningBundle(
     id: string,
-    fallbackBaseUrl = '',
-    options?: ProvisioningScriptOptions
+    fallbackBaseUrl = ''
   ): Promise<ProvisioningBundle> {
-    const routerRecord = await this.prisma.router.findUnique({ where: { id } });
-    if (!routerRecord) {
-      throw new Error('Router not found');
-    }
-
-    const config = this.resolveProvisioningConfig();
-    const script = this.provisioningScriptGenerator(
-      routerRecord,
-      this.buildProvisioningScriptOptions(options)
-    );
-    const token = signProvisioningToken(routerRecord.id, config.jwtSecret);
-    const apiDomain = options?.apiDomain ?? config.apiDomain ?? '';
-    const baseUrl = resolveProvisionBaseUrl(fallbackBaseUrl, apiDomain);
+    const routerRecord = await this.requireRouter(id);
+    const script = this.renderScriptFor(routerRecord);
+    const token = signProvisioningToken(routerRecord.id, this.provisioningConfig.jwtSecret);
+    const baseUrl = resolveProvisionBaseUrl(fallbackBaseUrl, this.provisioningConfig.apiDomain ?? '');
     const oneLiner = buildProvisioningOneLiner(baseUrl, token);
 
     return {
       script,
       oneLiner,
-      token,
     };
   }
 
-  async redeemProvisioningToken(
-    token: string,
-    options?: ProvisioningScriptOptions
-  ): Promise<string> {
-    const config = this.resolveProvisioningConfig();
+  async redeemProvisioningToken(token: string): Promise<string> {
     let routerId: string;
     try {
-      const payload = verifyProvisioningToken(token, config.jwtSecret);
+      const payload = verifyProvisioningToken(token, this.provisioningConfig.jwtSecret);
       routerId = payload.routerId;
     } catch (err: any) {
-      if (err?.message === 'JWT_SECRET not configured') {
+      if (err instanceof ProvisioningConfigError) {
         throw err;
       }
       throw new ProvisioningTokenError();
     }
 
-    const routerRecord = await this.prisma.router.findUnique({ where: { id: routerId } });
-    if (!routerRecord) {
-      throw new Error('Router not found');
-    }
-
+    const routerRecord = await this.requireRouter(routerId);
     if (!routerRecord.isActive) {
       throw new RouterInactiveError();
     }
 
-    const script = this.provisioningScriptGenerator(
-      routerRecord,
-      this.buildProvisioningScriptOptions(options)
-    );
-    return appendProvisioningSelfCleanup(script);
+    return appendProvisioningSelfCleanup(this.renderScriptFor(routerRecord));
   }
 }
 
@@ -472,7 +428,8 @@ export const defaultRouterService = new RouterService(
   defaultPrisma,
   wireguardService,
   defaultHotspotClientFactory,
-  generateProvisioningScript
+  generateProvisioningScript,
+  resolveProvisioningConfigFromEnv()
 );
 export default defaultRouterService;
 
