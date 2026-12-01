@@ -28,6 +28,8 @@ function createMockApi(overrides?: Partial<Parameters<typeof createHttpCaptivePo
     getPlans: vi.fn().mockResolvedValue({ success: true, data: samplePlans }),
     getTrialStatus: vi.fn(),
     startTrial: vi.fn(),
+    makePayment: vi.fn(),
+    getPaymentStatus: vi.fn(),
     connect: vi.fn(),
     ...overrides,
   }
@@ -169,5 +171,173 @@ describe('httpTransport', () => {
     })
     expect(api.connect).toHaveBeenCalledWith({ sessionToken: 'tok-trial-1' })
     await expect(transport.connect?.('bad-tok')).rejects.toThrow('Invalid or expired session')
+  })
+
+  it('classifies initiatePayment responses into redirect or poll outcomes across nested and flat envelopes', async () => {
+    const api = createMockApi({
+      makePayment: vi
+        .fn()
+        .mockResolvedValueOnce({
+          success: true,
+          data: {
+            reference: 'ref_live_1',
+            access_code: 'ac_1',
+            authorization_url: 'https://checkout.bachs.io/live_1',
+          },
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          reference: 'ref_flat_2',
+          access_code: 'ac_2',
+          authorization_url: 'https://checkout.bachs.io/live_2',
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          data: {
+            reference: 'ref_mock_3',
+            access_code: 'ac_3',
+            authorization_url: 'https://checkout.bachs.io/mock/ref_mock_3',
+          },
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          data: {
+            reference: 'ref_no_url_4',
+            access_code: 'ac_4',
+          },
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          data: {
+            access_code: 'ac_missing_ref',
+          },
+        })
+        .mockRejectedValueOnce({ response: { data: { error: 'Plan not found or inactive' } } }),
+    })
+    const transport = createHttpCaptivePortalTransport(api)
+
+    await expect(
+      transport.initiatePayment?.({
+        planId: 'p1',
+        amount: 50,
+        phone: '0712345678',
+        email: 'guest@example.com',
+      })
+    ).resolves.toEqual({
+      kind: 'redirect',
+      reference: 'ref_live_1',
+      authorizationUrl: 'https://checkout.bachs.io/live_1',
+    })
+
+    await expect(
+      transport.initiatePayment?.({
+        planId: 'p1',
+        amount: 50,
+      })
+    ).resolves.toEqual({
+      kind: 'redirect',
+      reference: 'ref_flat_2',
+      authorizationUrl: 'https://checkout.bachs.io/live_2',
+    })
+
+    await expect(
+      transport.initiatePayment?.({
+        planId: 'p1',
+        amount: 50,
+      })
+    ).resolves.toEqual({
+      kind: 'poll',
+      reference: 'ref_mock_3',
+    })
+
+    await expect(
+      transport.initiatePayment?.({
+        planId: 'p1',
+        amount: 50,
+      })
+    ).resolves.toEqual({
+      kind: 'poll',
+      reference: 'ref_no_url_4',
+    })
+
+    await expect(
+      transport.initiatePayment?.({
+        planId: 'p1',
+        amount: 50,
+      })
+    ).rejects.toThrow('No payment reference returned from server')
+
+    await expect(
+      transport.initiatePayment?.({
+        planId: 'p1',
+        amount: 50,
+      })
+    ).rejects.toThrow('Plan not found or inactive')
+  })
+
+  it('normalizes lowercase backend payment statuses and preserves sessionToken and payment plan', async () => {
+    const api = createMockApi({
+      getPaymentStatus: vi
+        .fn()
+        .mockResolvedValueOnce({
+          success: true,
+          data: { status: 'pending' },
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          data: {
+            status: 'completed',
+            sessionToken: 'tok-paid-1',
+            payment: {
+              id: 'pay-1',
+              userId: 'u-1',
+              planId: 'p1',
+              amount: 50,
+              status: 'COMPLETED',
+              paymentMethod: 'BACHS',
+              createdAt: '2026-01-01',
+              updatedAt: '2026-01-01',
+              plan: samplePlans[0],
+            },
+          },
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          data: { status: 'failed' },
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          data: { status: 'cancelled' },
+        })
+        .mockRejectedValueOnce({ response: { data: { error: 'Payment not found' } } }),
+    })
+    const transport = createHttpCaptivePortalTransport(api)
+
+    await expect(transport.getPaymentStatus?.('ref-1', { phone: '0712345678' })).resolves.toEqual({
+      status: 'PENDING',
+      sessionToken: undefined,
+      plan: undefined,
+    })
+    expect(api.getPaymentStatus).toHaveBeenCalledWith('ref-1', { phone: '0712345678' })
+
+    await expect(transport.getPaymentStatus?.('ref-1')).resolves.toEqual({
+      status: 'COMPLETED',
+      sessionToken: 'tok-paid-1',
+      plan: samplePlans[0],
+    })
+
+    await expect(transport.getPaymentStatus?.('ref-1')).resolves.toEqual({
+      status: 'FAILED',
+      sessionToken: undefined,
+      plan: undefined,
+    })
+
+    await expect(transport.getPaymentStatus?.('ref-1')).resolves.toEqual({
+      status: 'CANCELLED',
+      sessionToken: undefined,
+      plan: undefined,
+    })
+
+    await expect(transport.getPaymentStatus?.('missing')).rejects.toThrow('Payment not found')
   })
 })

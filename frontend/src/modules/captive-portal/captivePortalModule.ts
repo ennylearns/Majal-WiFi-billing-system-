@@ -22,6 +22,8 @@ export interface CaptivePortalModuleDeps {
 const TRIAL_PLAN_NAME = '10-Minute Free Trial'
 const TRIAL_WARNING_THRESHOLD_SECONDS = 120
 const COUNTDOWN_INTERVAL_MS = 1000
+const POLL_INTERVAL_MS = 10_000
+const MAX_POLL_ATTEMPTS = 30
 
 const EMPTY_TRIAL_COUNTDOWN: TrialCountdownState = {
   display: '',
@@ -136,6 +138,10 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
   let trialHydrationGeneration = 0
   let cancelCountdownTimer: (() => void) | null = null
   let trialExpiryFired = false
+  let pollGeneration = 0
+  let cancelPollTimer: (() => void) | null = null
+  let lastHandledRedirectKey: string | null = null
+  const guestContactEdited = { phone: false, email: false }
 
   function commit(patch: Partial<CaptivePortalSnapshot>) {
     if (disposed) {
@@ -152,6 +158,18 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
       cancelCountdownTimer()
       cancelCountdownTimer = null
     }
+  }
+
+  function stopPollTimer() {
+    if (cancelPollTimer) {
+      cancelPollTimer()
+      cancelPollTimer = null
+    }
+  }
+
+  function cancelFulfillmentPolling() {
+    pollGeneration += 1
+    stopPollTimer()
   }
 
   function handleTrialExpiry() {
@@ -337,6 +355,160 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
     }
   }
 
+  async function startFulfillmentPolling(
+    reference: string,
+    plan?: Plan,
+    phone?: string,
+    email?: string
+  ) {
+    cancelFulfillmentPolling()
+    if (!deps.transport.getPaymentStatus) {
+      return
+    }
+    const opGeneration = pollGeneration
+    commit({
+      checkout: { phase: 'verifying', reference, plan },
+    })
+
+    const runAttempt = async (attempt: number): Promise<void> => {
+      if (disposed || opGeneration !== pollGeneration) {
+        return
+      }
+      try {
+        const statusResult = await deps.transport.getPaymentStatus!(reference, { phone, email })
+        if (disposed || opGeneration !== pollGeneration) {
+          return
+        }
+
+        if (statusResult.status === 'COMPLETED') {
+          stopPollTimer()
+          deps.notifier({ level: 'success', message: 'Payment confirmed!' })
+
+          const resolvedPlan = plan || statusResult.plan
+          const fallbackEndTime = new Date(
+            deps.clock.now() + (resolvedPlan?.duration ?? 1) * 3_600_000
+          ).toISOString()
+          let finalPlanName = resolvedPlan?.name || 'WiFi Plan'
+          let finalEndTime = fallbackEndTime
+
+          if (statusResult.sessionToken && deps.transport.connect) {
+            try {
+              const connectResult = await deps.transport.connect(statusResult.sessionToken)
+              if (disposed || opGeneration !== pollGeneration) {
+                return
+              }
+              finalPlanName = connectResult.planName || finalPlanName
+              finalEndTime = connectResult.endTime || finalEndTime
+              deps.notifier({ level: 'success', message: 'Connected to internet successfully!' })
+            } catch {
+              finalPlanName = resolvedPlan?.name || 'WiFi Plan'
+            }
+          }
+
+          stopCountdownTimer()
+          trialExpiryFired = false
+          commit({
+            session: {
+              kind: 'paid',
+              status: 'ACTIVE',
+              planName: finalPlanName,
+              endTime: finalEndTime,
+            },
+            trialStatus: null,
+            trialCountdown: EMPTY_TRIAL_COUNTDOWN,
+            trialExpiredBanner: false,
+            checkout: { phase: 'completed', plan: resolvedPlan },
+          })
+          return
+        }
+
+        if (statusResult.status === 'FAILED') {
+          stopPollTimer()
+          commit({ checkout: { phase: 'failed', message: 'Payment failed. Please try again.' } })
+          deps.notifier({ level: 'error', message: 'Payment failed. Please try again.' })
+          return
+        }
+
+        if (statusResult.status === 'CANCELLED') {
+          stopPollTimer()
+          commit({ checkout: { phase: 'cancelled' } })
+          deps.notifier({ level: 'error', message: 'Payment cancelled — try again' })
+          return
+        }
+
+        if (attempt < MAX_POLL_ATTEMPTS) {
+          cancelPollTimer = deps.clock.setTimeout(() => {
+            void runAttempt(attempt + 1)
+          }, POLL_INTERVAL_MS)
+        } else {
+          stopPollTimer()
+          commit({ checkout: { phase: 'timeout' } })
+          deps.notifier({
+            level: 'error',
+            message: 'Payment verification timed out. Please contact support.',
+          })
+        }
+      } catch {
+        if (disposed || opGeneration !== pollGeneration) {
+          return
+        }
+        if (attempt < MAX_POLL_ATTEMPTS) {
+          cancelPollTimer = deps.clock.setTimeout(() => {
+            void runAttempt(attempt + 1)
+          }, POLL_INTERVAL_MS)
+        } else {
+          stopPollTimer()
+          commit({ checkout: { phase: 'failed', message: 'Unable to verify payment status' } })
+          deps.notifier({ level: 'error', message: 'Unable to verify payment status' })
+        }
+      }
+    }
+
+    await runAttempt(1)
+  }
+
+  async function initiatePaymentForPlan(plan: Plan, phone: string, email: string) {
+    cancelFulfillmentPolling()
+    if (!deps.transport.initiatePayment) {
+      return
+    }
+    const opGeneration = pollGeneration
+    const macAddress = readOptionalParam(latestQuery.mac || latestQuery.macAddress) ?? undefined
+
+    commit({
+      selectedPlan: plan,
+      checkout: { phase: 'initiating', plan },
+    })
+
+    try {
+      const outcome = await deps.transport.initiatePayment({
+        planId: plan.id,
+        amount: plan.price,
+        macAddress,
+        phone,
+        email,
+      })
+      if (disposed || opGeneration !== pollGeneration) {
+        return
+      }
+      if (outcome.kind === 'redirect') {
+        commit({
+          checkout: { phase: 'redirecting', plan, reference: outcome.reference },
+        })
+        deps.navigation.redirectTo?.(outcome.authorizationUrl)
+        return
+      }
+      await startFulfillmentPolling(outcome.reference, plan, phone, email)
+    } catch (error) {
+      if (disposed || opGeneration !== pollGeneration) {
+        return
+      }
+      commit({ checkout: { phase: 'idle' } })
+      const message = error instanceof Error ? error.message : 'Payment initiation failed'
+      deps.notifier({ level: 'error', message })
+    }
+  }
+
   return {
     getSnapshot() {
       return snapshot
@@ -356,6 +528,23 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
       latestQuery = query
       const nextRouterParam = readRouterParam(query)
       const nextMac = readOptionalParam(query.mac || query.macAddress)
+      const urlPhone = readOptionalParam(query.phone)
+      const urlEmail = readOptionalParam(query.email)
+      const prefilledPhone = !guestContactEdited.phone && urlPhone ? urlPhone : snapshot.guestContact.phone
+      const prefilledEmail = !guestContactEdited.email && urlEmail ? urlEmail : snapshot.guestContact.email
+
+      if (
+        prefilledPhone !== snapshot.guestContact.phone ||
+        prefilledEmail !== snapshot.guestContact.email
+      ) {
+        commit({
+          guestContact: {
+            ...snapshot.guestContact,
+            phone: prefilledPhone,
+            email: prefilledEmail,
+          },
+        })
+      }
 
       if (!catalogLoaded) {
         await ensureCatalogLoaded()
@@ -371,6 +560,38 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         lastHydratedMac = nextMac
         if (nextMac) {
           await hydrateTrialStatus(nextMac)
+        }
+      }
+
+      if (disposed) {
+        return
+      }
+
+      const checkoutId = readOptionalParam(query.checkoutId)
+      const paymentCancelled = readOptionalParam(query.paymentCancelled)
+
+      if (checkoutId) {
+        const key = `checkout:${checkoutId}`
+        if (lastHandledRedirectKey !== key) {
+          lastHandledRedirectKey = key
+          const contactPhone =
+            snapshot.guestContact.phone.trim() || readOptionalParam(query.phone) || undefined
+          const contactEmail =
+            snapshot.guestContact.email.trim() || readOptionalParam(query.email) || undefined
+          await startFulfillmentPolling(
+            checkoutId,
+            snapshot.selectedPlan ?? undefined,
+            contactPhone,
+            contactEmail
+          )
+        }
+      } else if (paymentCancelled) {
+        const key = `cancelled:${paymentCancelled}`
+        if (lastHandledRedirectKey !== key) {
+          lastHandledRedirectKey = key
+          cancelFulfillmentPolling()
+          commit({ checkout: { phase: 'cancelled' } })
+          deps.notifier({ level: 'error', message: 'Payment cancelled — try again' })
         }
       }
     },
@@ -411,6 +632,111 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         return
       }
       commit({ selectedPlan: plan })
+    },
+
+    async pay(plan) {
+      if (disposed) {
+        return
+      }
+      const effectivePhone =
+        snapshot.guestContact.phone.trim() || readOptionalParam(latestQuery.phone) || ''
+      const effectiveEmail =
+        snapshot.guestContact.email.trim() || readOptionalParam(latestQuery.email) || ''
+
+      if (!effectivePhone || !effectiveEmail) {
+        commit({
+          selectedPlan: plan,
+          guestContact: {
+            isOpen: true,
+            phone: effectivePhone,
+            email: effectiveEmail,
+            errors: {},
+            pendingPlan: plan,
+          },
+        })
+        return
+      }
+
+      await initiatePaymentForPlan(plan, effectivePhone, effectiveEmail)
+    },
+
+    setGuestContact(patch) {
+      if (disposed) {
+        return
+      }
+      if (patch.phone !== undefined) {
+        guestContactEdited.phone = true
+      }
+      if (patch.email !== undefined) {
+        guestContactEdited.email = true
+      }
+      const nextPhone = patch.phone ?? snapshot.guestContact.phone
+      const nextEmail = patch.email ?? snapshot.guestContact.email
+      const nextErrors = {
+        ...snapshot.guestContact.errors,
+        ...(patch.phone !== undefined ? { phone: undefined } : {}),
+        ...(patch.email !== undefined ? { email: undefined } : {}),
+      }
+      commit({
+        guestContact: {
+          ...snapshot.guestContact,
+          phone: nextPhone,
+          email: nextEmail,
+          errors: nextErrors,
+        },
+      })
+    },
+
+    async submitGuestContact() {
+      if (disposed) {
+        return
+      }
+      const phone = snapshot.guestContact.phone.trim()
+      const email = snapshot.guestContact.email.trim()
+      const errors: { phone?: string; email?: string } = {}
+      if (!phone) {
+        errors.phone = 'Phone number is required'
+      }
+      if (!email) {
+        errors.email = 'Email address is required'
+      }
+      if (errors.phone || errors.email) {
+        commit({
+          guestContact: {
+            ...snapshot.guestContact,
+            errors,
+          },
+        })
+        return
+      }
+
+      const pendingPlan = snapshot.guestContact.pendingPlan
+      commit({
+        guestContact: {
+          ...snapshot.guestContact,
+          isOpen: false,
+          errors: {},
+          pendingPlan: null,
+        },
+      })
+
+      if (pendingPlan) {
+        await initiatePaymentForPlan(pendingPlan, phone, email)
+      }
+    },
+
+    dismissGuestContact() {
+      if (disposed || (!snapshot.guestContact.isOpen && snapshot.guestContact.pendingPlan === null)) {
+        return
+      }
+      commit({
+        guestContact: {
+          ...snapshot.guestContact,
+          isOpen: false,
+          errors: {},
+          pendingPlan: null,
+        },
+      })
     },
 
     async startTrial() {
@@ -508,34 +834,20 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
     },
 
     dismissPayment() {
-      if (disposed || snapshot.checkout.phase === 'idle') {
+      if (disposed) {
+        return
+      }
+      cancelFulfillmentPolling()
+      if (snapshot.checkout.phase === 'idle') {
         return
       }
       commit({ checkout: { phase: 'idle' } })
     },
 
-    activatePaidSession(planName, endTime) {
-      if (disposed) {
-        return
-      }
-      stopCountdownTimer()
-      trialExpiryFired = false
-      commit({
-        session: {
-          kind: 'paid',
-          status: 'ACTIVE',
-          planName,
-          endTime,
-        },
-        trialStatus: null,
-        trialCountdown: EMPTY_TRIAL_COUNTDOWN,
-        trialExpiredBanner: false,
-      })
-    },
-
     dispose() {
       disposed = true
       stopCountdownTimer()
+      cancelFulfillmentPolling()
       listeners.clear()
     },
   }
