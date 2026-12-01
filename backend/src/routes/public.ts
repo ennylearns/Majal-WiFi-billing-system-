@@ -1,7 +1,6 @@
 import express, { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { prisma as defaultPrisma } from '../database/db';
-import jwt from 'jsonwebtoken';
 import { body, validationResult } from 'express-validator';
 import defaultSessionService, { SessionService, isValidMac, normalizeMac, TrialCooldownError } from '../services/sessionService';
 import defaultPaymentsRouter, { createPaymentsRouter } from './payments';
@@ -13,6 +12,10 @@ import defaultRouterService, {
   RouterService,
   resolveProvisioningConfigFromEnv,
 } from '../services/routerService';
+import defaultUserAuthService, {
+  InactiveOrMissingUserError,
+  UserAuthService,
+} from '../services/userAuthService';
 
 export interface PublicRouterDeps {
   prisma?: PrismaClient;
@@ -20,11 +23,15 @@ export interface PublicRouterDeps {
   paymentService?: PaymentService;
   paymentsRouter?: express.Router;
   routerService?: RouterService;
+  userAuthService?: UserAuthService;
 }
 
 export function createPublicRouter(deps: PublicRouterDeps = {}) {
   const prisma = deps.prisma ?? defaultPrisma;
   const sessionService = deps.sessionService ?? defaultSessionService;
+  const userAuthService =
+    deps.userAuthService ??
+    (deps.prisma ? new UserAuthService(prisma) : defaultUserAuthService);
   const routerService =
     deps.routerService ??
     (deps.prisma
@@ -126,39 +133,16 @@ router.post('/login', [
     }
 
     const { phone } = req.body;
-
-    const user = await prisma.user.findUnique({
-      where: { phone }
-    });
-
-    if (!user || !user.isActive) {
-      return res.status(401).json({ success: false, error: 'User not found or inactive' });
-    }
-
-    const jwtSecret = process.env.JWT_SECRET;
-    if (!jwtSecret) {
-      throw new Error('JWT_SECRET not configured');
-    }
-    const token = jwt.sign(
-      { userId: user.id },
-      jwtSecret,
-      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' } as jwt.SignOptions
-    );
+    const data = await userAuthService.customerLogin({ phone });
 
     res.json({
       success: true,
-      data: {
-        user: {
-          id: user.id,
-          phone: user.phone,
-          email: user.email,
-          firstName: user.firstName,
-          lastName: user.lastName
-        },
-        token
-      }
+      data,
     });
   } catch (error) {
+    if (error instanceof InactiveOrMissingUserError) {
+      return res.status(401).json({ success: false, error: error.message });
+    }
     console.error('Login error:', error);
     res.status(500).json({ success: false, error: 'Login failed' });
   }

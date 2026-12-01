@@ -1,121 +1,95 @@
-import express, { Request, Response } from 'express';
-import { prisma } from '../database/db';
-import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
+import express, { Request, Response, RequestHandler } from 'express';
+import { PrismaClient } from '@prisma/client';
 import { body, validationResult } from 'express-validator';
-import { authenticateToken, AuthRequest } from '../middleware/auth';
+import { createAuthenticateToken, AuthRequest } from '../middleware/auth';
+import defaultUserAuthService, {
+  InvalidCredentialsError,
+  UserAuthService,
+} from '../services/userAuthService';
 
-const router = express.Router();
+export interface AuthRouterDeps {
+  userAuthService?: UserAuthService;
+  prisma?: PrismaClient;
+  authenticateToken?: RequestHandler;
+}
 
-router.post('/admin/login', [
-  body('email').isEmail().withMessage('Valid email required'),
-  body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters')
-], async (req: Request, res: Response) => {
-  try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({ success: false, errors: errors.array() });
-    }
+export function createAuthRouter(deps: AuthRouterDeps = {}) {
+  const userAuthService =
+    deps.userAuthService ??
+    (deps.prisma ? new UserAuthService(deps.prisma) : defaultUserAuthService);
+  const authenticate = deps.authenticateToken ?? createAuthenticateToken(userAuthService);
 
-    const { email, password } = req.body;
+  const router = express.Router();
 
-    const user = await prisma.user.findUnique({
-      where: { email }
-    });
+  router.post(
+    '/admin/login',
+    [
+      body('email').isEmail().withMessage('Valid email required'),
+      body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
+    ],
+    async (req: Request, res: Response) => {
+      try {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+          return res.status(400).json({ success: false, errors: errors.array() });
+        }
 
-    if (!user || !user.password || !['ADMIN', 'SUPER_ADMIN'].includes(user.role)) {
-      return res.status(401).json({ success: false, error: 'Invalid credentials' });
-    }
+        const { email, password } = req.body;
+        const result = await userAuthService.adminLogin({ email, password });
 
-    const isValidPassword = await bcrypt.compare(password, user.password);
-    if (!isValidPassword) {
-      return res.status(401).json({ success: false, error: 'Invalid credentials' });
-    }
-
-    const jwtSecret = process.env.JWT_SECRET;
-    if (!jwtSecret) {
-      throw new Error('JWT_SECRET not configured');
-    }
-    const token = jwt.sign(
-      { userId: user.id },
-      jwtSecret,
-      { expiresIn: '7d' } as jwt.SignOptions
-    );
-
-    res.json({
-      success: true,
-      data: {
-        user: {
-          id: user.id,
-          email: user.email,
-          firstName: user.firstName,
-          lastName: user.lastName,
-          role: user.role
-        },
-        token
+        res.json({
+          success: true,
+          data: result,
+        });
+      } catch (error) {
+        if (error instanceof InvalidCredentialsError) {
+          return res.status(401).json({ success: false, error: error.message });
+        }
+        console.error('Admin login error:', error);
+        res.status(500).json({ success: false, error: 'Login failed' });
       }
-    });
-  } catch (error) {
-    console.error('Admin login error:', error);
-    res.status(500).json({ success: false, error: 'Login failed' });
-  }
-});
-
-router.get('/me', authenticateToken, async (req: AuthRequest, res: Response) => {
-  try {
-    const user = await prisma.user.findUnique({
-      where: { id: req.user!.id },
-      select: {
-        id: true,
-        email: true,
-        phone: true,
-        firstName: true,
-        lastName: true,
-        role: true,
-        createdAt: true
-      }
-    });
-
-    res.json({ success: true, data: user });
-  } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to get user info' });
-  }
-});
-
-router.put('/profile', authenticateToken, [
-  body('firstName').optional().isLength({ min: 2 }),
-  body('lastName').optional().isLength({ min: 2 }),
-  body('email').optional().isEmail()
-], async (req: AuthRequest, res: Response) => {
-  try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({ success: false, errors: errors.array() });
     }
+  );
 
-    const { firstName, lastName, email } = req.body;
+  router.get('/me', authenticate, async (req: AuthRequest, res: Response) => {
+    try {
+      const user = await userAuthService.getProfile(req.user!.id);
+      res.json({ success: true, data: user });
+    } catch (error) {
+      res.status(500).json({ success: false, error: 'Failed to get user info' });
+    }
+  });
 
-    const user = await prisma.user.update({
-      where: { id: req.user!.id },
-      data: {
-        firstName,
-        lastName,
-        email
-      },
-      select: {
-        id: true,
-        email: true,
-        phone: true,
-        firstName: true,
-        lastName: true,
-        role: true
+  router.put(
+    '/profile',
+    authenticate,
+    [
+      body('firstName').optional().isLength({ min: 2 }),
+      body('lastName').optional().isLength({ min: 2 }),
+      body('email').optional().isEmail(),
+    ],
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+          return res.status(400).json({ success: false, errors: errors.array() });
+        }
+
+        const { firstName, lastName, email } = req.body;
+        const user = await userAuthService.updateProfile(req.user!.id, {
+          firstName,
+          lastName,
+          email,
+        });
+
+        res.json({ success: true, data: user });
+      } catch (error) {
+        res.status(500).json({ success: false, error: 'Failed to update profile' });
       }
-    });
+    }
+  );
 
-    res.json({ success: true, data: user });
-  } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to update profile' });
-  }
-});
+  return router;
+}
 
-export default router;
+export default createAuthRouter();

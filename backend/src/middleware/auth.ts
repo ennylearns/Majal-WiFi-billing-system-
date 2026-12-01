@@ -1,18 +1,43 @@
 import { Request, Response, NextFunction, RequestHandler } from 'express';
 import { PrismaClient } from '@prisma/client';
-import jwt from 'jsonwebtoken';
-import { prisma as defaultPrisma } from '../database/db';
+import defaultUserAuthService, {
+  AuthConfigurationError,
+  AuthenticatedUser,
+  InactiveOrMissingUserError,
+  UserAuthService,
+} from '../services/userAuthService';
 
 export interface AuthRequest extends Request {
-  user?: {
-    id: string;
-    email?: string | null;
-    phone: string;
-    role: string;
-  };
+  user?: AuthenticatedUser;
 }
 
-export const createAuthenticateToken = (prismaClient: PrismaClient = defaultPrisma): RequestHandler => {
+interface TokenVerifier {
+  verifyToken(token: string): Promise<AuthenticatedUser>;
+}
+
+function isTokenVerifier(dep: unknown): dep is TokenVerifier {
+  return (
+    typeof dep === 'object' &&
+    dep !== null &&
+    typeof (dep as TokenVerifier).verifyToken === 'function'
+  );
+}
+
+function resolveUserAuthService(dep?: UserAuthService | PrismaClient): TokenVerifier {
+  if (!dep) {
+    return defaultUserAuthService;
+  }
+  if (dep instanceof UserAuthService || isTokenVerifier(dep)) {
+    return dep;
+  }
+  return new UserAuthService(dep);
+}
+
+export const createAuthenticateToken = (
+  dep?: UserAuthService | PrismaClient
+): RequestHandler => {
+  const userAuthService = resolveUserAuthService(dep);
+
   return async (req: AuthRequest, res: Response, next: NextFunction) => {
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.split(' ')[1];
@@ -22,29 +47,15 @@ export const createAuthenticateToken = (prismaClient: PrismaClient = defaultPris
     }
 
     try {
-      const jwtSecret = process.env.JWT_SECRET;
-      if (!jwtSecret) {
-        return res.status(500).json({ error: 'JWT_SECRET not configured' });
-      }
-      const decoded = jwt.verify(token, jwtSecret) as any;
-
-      const user = await prismaClient.user.findUnique({
-        where: { id: decoded.userId },
-        select: { id: true, email: true, phone: true, role: true, isActive: true }
-      });
-
-      if (!user || !user.isActive) {
-        return res.status(401).json({ error: 'Invalid or inactive user' });
-      }
-
-      req.user = {
-        id: user.id,
-        email: user.email,
-        phone: user.phone,
-        role: user.role
-      };
+      req.user = await userAuthService.verifyToken(token);
       next();
     } catch (error) {
+      if (error instanceof AuthConfigurationError) {
+        return res.status(500).json({ error: error.message });
+      }
+      if (error instanceof InactiveOrMissingUserError) {
+        return res.status(401).json({ error: error.message });
+      }
       return res.status(403).json({ error: 'Invalid token' });
     }
   };
