@@ -1,11 +1,43 @@
 import { publicAPI } from '../../services/api'
-import type { ApiResponse, StartTrialRequest, StartTrialResponse, TrialStatus } from '../../types'
-import type { CaptivePortalTransport, ConnectResult, TrialStartOutcome } from './types'
+import type {
+  ApiResponse,
+  Payment,
+  PaymentRequest,
+  StartTrialRequest,
+  StartTrialResponse,
+  TrialStatus,
+} from '../../types'
+import type {
+  CaptivePortalTransport,
+  ConnectResult,
+  NormalizedPaymentStatus,
+  PaymentInitiateOutcome,
+  TrialStartOutcome,
+} from './types'
 
 type CaptivePortalPublicApi = Pick<
   typeof publicAPI,
-  'getRouters' | 'getPlans' | 'getTrialStatus' | 'startTrial' | 'connect'
+  | 'getRouters'
+  | 'getPlans'
+  | 'getTrialStatus'
+  | 'startTrial'
+  | 'makePayment'
+  | 'getPaymentStatus'
+  | 'connect'
 >
+
+const MOCK_BACHS_URL_PREFIX = 'https://checkout.bachs.io/mock/'
+
+const PAYMENT_STATUS_MAP: Record<string, Payment['status']> = {
+  PENDING: 'PENDING',
+  COMPLETED: 'COMPLETED',
+  FAILED: 'FAILED',
+  CANCELLED: 'CANCELLED',
+}
+
+function readNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined
+}
 
 type CooldownPayload = {
   error?: unknown
@@ -143,6 +175,60 @@ export function createHttpCaptivePortalTransport(
           )
         }
         throw extractError(error, 'Failed to activate trial')
+      }
+    },
+
+    async initiatePayment(request: PaymentRequest): Promise<PaymentInitiateOutcome> {
+      try {
+        const response = await api.makePayment(request)
+        if (typeof response === 'object' && response !== null && response.success === false) {
+          throw new Error(response.error || 'Payment initiation failed')
+        }
+        const raw = response as {
+          data?: { reference?: unknown; authorization_url?: unknown }
+          reference?: unknown
+          authorization_url?: unknown
+        }
+        const reference =
+          readNonEmptyString(raw.data?.reference) ?? readNonEmptyString(raw.reference)
+        if (!reference) {
+          throw new Error('No payment reference returned from server')
+        }
+        const authorizationUrl =
+          readNonEmptyString(raw.data?.authorization_url) ??
+          readNonEmptyString(raw.authorization_url)
+        if (!authorizationUrl || authorizationUrl.startsWith(MOCK_BACHS_URL_PREFIX)) {
+          return { kind: 'poll', reference }
+        }
+        return {
+          kind: 'redirect',
+          reference,
+          authorizationUrl,
+        }
+      } catch (error) {
+        throw extractError(error, 'Payment initiation failed')
+      }
+    },
+
+    async getPaymentStatus(
+      reference: string,
+      contact?: { phone?: string; email?: string }
+    ): Promise<NormalizedPaymentStatus> {
+      try {
+        const response = await api.getPaymentStatus(reference, contact)
+        const data = unwrapObjectEnvelope(response, 'Unable to verify payment status')
+        const rawStatus = typeof data?.status === 'string' ? data.status.trim().toUpperCase() : ''
+        const status = PAYMENT_STATUS_MAP[rawStatus]
+        if (!status) {
+          throw new Error('Unable to verify payment status')
+        }
+        return {
+          status,
+          sessionToken: readNonEmptyString(data.sessionToken),
+          plan: data.payment?.plan,
+        }
+      } catch (error) {
+        throw extractError(error, 'Unable to verify payment status')
       }
     },
 

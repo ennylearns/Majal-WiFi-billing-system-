@@ -49,6 +49,7 @@ describe('useCaptivePortal', () => {
 
   it('syncs search params into the module and disposes on unmount', async () => {
     let latest: ReturnType<typeof useCaptivePortal> | null = null
+    const readLatest = () => latest
     const disposeSpy = vi.fn()
     const baseSnapshot = {
       routers: [],
@@ -75,9 +76,12 @@ describe('useCaptivePortal', () => {
       selectRouter: vi.fn(),
       setChangingLocation: vi.fn(),
       selectPlan: vi.fn(),
+      pay: vi.fn().mockResolvedValue(undefined),
+      setGuestContact: vi.fn(),
+      submitGuestContact: vi.fn().mockResolvedValue(undefined),
+      dismissGuestContact: vi.fn(),
       startTrial: vi.fn().mockResolvedValue(undefined),
       dismissPayment: vi.fn(),
-      activatePaidSession: vi.fn(),
       dispose: disposeSpy,
     }
 
@@ -104,7 +108,13 @@ describe('useCaptivePortal', () => {
       )
     })
 
-    expect(latest).not.toBeNull()
+    const resolved = readLatest()
+    expect(resolved).not.toBeNull()
+    expect(typeof resolved?.pay).toBe('function')
+    expect(typeof resolved?.setGuestContact).toBe('function')
+    expect(typeof resolved?.submitGuestContact).toBe('function')
+    expect(typeof resolved?.dismissGuestContact).toBe('function')
+    expect(typeof resolved?.dismissPayment).toBe('function')
     unmount()
     expect(disposeSpy).toHaveBeenCalledTimes(1)
   })

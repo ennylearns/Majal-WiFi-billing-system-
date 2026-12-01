@@ -1,13 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react'
-import { useSearchParams, Link } from 'react-router-dom'
+import React, { useRef } from 'react'
+import { Link } from 'react-router-dom'
 import { formatCurrency, formatDuration } from '../utils/formatters'
-import { publicAPI } from '../services/api'
-import toast from 'react-hot-toast'
-import type { Plan } from '../types'
 import { useCaptivePortal } from '../hooks/useCaptivePortal'
 
 const CustomerPortal: React.FC = () => {
-  const [searchParams] = useSearchParams()
   const {
     routers,
     selectedRouter,
@@ -22,210 +18,31 @@ const CustomerPortal: React.FC = () => {
     trialCountdown,
     trialLoading,
     trialExpiredBanner,
+    guestContact,
     selectRouter,
     setChangingLocation,
     selectPlan,
+    pay,
+    setGuestContact,
+    submitGuestContact,
+    dismissGuestContact,
     startTrial,
     dismissPayment,
-    activatePaidSession,
   } = useCaptivePortal()
-
-  const [showPayment, setShowPayment] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [paymentStatus, setPaymentStatus] = useState<string | null>(null)
-  const isPaymentConfirmedRef = useRef(false)
-
-  const [guestPhone, setGuestPhone] = useState('')
-  const [guestEmail, setGuestEmail] = useState('')
-  const [showIdentityPrompt, setShowIdentityPrompt] = useState(false)
-  const [identityErrors, setIdentityErrors] = useState<{ phone?: string; email?: string }>({})
-  const pendingPlanRef = useRef<Plan | null>(null)
 
   const plansSectionRef = useRef<HTMLDivElement>(null)
 
-  const clientMac = searchParams.get('mac') || searchParams.get('macAddress')
-
-  const paramPhone = searchParams.get('phone') || ''
-  const paramEmail = searchParams.get('email') || ''
-
-  const checkoutIdParam = searchParams.get('checkout_id')
-  const paymentCancelledParam = searchParams.get('payment_cancelled') || searchParams.get('cancelled')
-  const handledRedirectRef = useRef<string | null>(null)
-
-  useEffect(() => {
-    if (checkoutIdParam && handledRedirectRef.current !== `checkout:${checkoutIdParam}`) {
-      handledRedirectRef.current = `checkout:${checkoutIdParam}`
-      setShowPayment(true)
-      setPaymentStatus('verifying')
-      setLoading(true)
-      pollPaymentStatus(
-        checkoutIdParam,
-        selectedPlan ?? undefined,
-        guestPhone || paramPhone || undefined,
-        guestEmail || paramEmail || undefined
-      )
-    } else if (paymentCancelledParam && handledRedirectRef.current !== `cancelled:${paymentCancelledParam}`) {
-      handledRedirectRef.current = `cancelled:${paymentCancelledParam}`
-      setShowPayment(true)
-      setPaymentStatus('cancelled')
-      setLoading(false)
-      toast.error('Payment cancelled — try again')
-    }
-  }, [checkoutIdParam, paymentCancelledParam])
-
-  const handlePay = async (plan: Plan) => {
-    const effectivePhone = guestPhone || paramPhone
-    const effectiveEmail = guestEmail || paramEmail
-
-    if (!effectivePhone || !effectiveEmail) {
-      pendingPlanRef.current = plan
-      selectPlan(plan)
-      setIdentityErrors({})
-      if (paramPhone && !guestPhone) setGuestPhone(paramPhone)
-      if (paramEmail && !guestEmail) setGuestEmail(paramEmail)
-      setShowIdentityPrompt(true)
-      return
-    }
-
-    await doInitiatePayment(plan, effectivePhone, effectiveEmail)
-  }
-
-  const handleIdentitySubmit = async () => {
-    const errors: { phone?: string; email?: string } = {}
-    if (!guestPhone.trim()) errors.phone = 'Phone number is required'
-    if (!guestEmail.trim()) errors.email = 'Email address is required'
-    if (Object.keys(errors).length > 0) {
-      setIdentityErrors(errors)
-      return
-    }
-    setShowIdentityPrompt(false)
-    const plan = pendingPlanRef.current
-    if (plan) {
-      await doInitiatePayment(plan, guestPhone.trim(), guestEmail.trim())
-    }
-  }
-
-  const doInitiatePayment = async (plan: Plan, phone: string, email: string) => {
-    selectPlan(plan)
-    setShowPayment(true)
-    setPaymentStatus('initiating')
-    setLoading(true)
-    isPaymentConfirmedRef.current = false
-
-    try {
-      const response = await publicAPI.makePayment({
-        planId: plan.id,
-        amount: plan.price,
-        macAddress: clientMac || undefined,
-        phone: phone || undefined,
-        email: email || undefined,
-      })
-
-      const reference = response.data?.reference || (response as any).reference
-      const authorizationUrl = response.data?.authorization_url || (response as any).authorization_url
-
-      if (!reference) {
-        throw new Error('No payment reference returned from server')
-      }
-
-      if (authorizationUrl && authorizationUrl.startsWith('https://checkout.bachs.io/mock/')) {
-        setPaymentStatus('verifying')
-        setLoading(true)
-        pollPaymentStatus(reference, plan, phone, email)
-      } else if (authorizationUrl) {
-        window.location.href = authorizationUrl
-      } else {
-        setPaymentStatus('verifying')
-        setLoading(true)
-        pollPaymentStatus(reference, plan, phone, email)
-      }
-    } catch (error: any) {
-      setLoading(false)
-      setPaymentStatus(null)
-      setShowPayment(false)
-      toast.error(error.response?.data?.error || error.message || 'Payment initiation failed')
-    }
-  }
-
-  const pollPaymentStatus = async (reference: string, plan?: Plan, phone?: string, email?: string) => {
-    const maxAttempts = 30
-    let attempts = 0
-
-    const poll = async () => {
-      try {
-        const response = await publicAPI.getPaymentStatus(reference, { phone, email })
-
-        if (response.success && response.data) {
-          const { status, sessionToken, payment } = response.data
-
-          if (status === 'completed') {
-            isPaymentConfirmedRef.current = true
-            setPaymentStatus('completed')
-            setLoading(false)
-            toast.success('Payment confirmed!')
-
-            const resolvedPlan = plan || payment?.plan
-            if (sessionToken) {
-              await connectToInternet(sessionToken, resolvedPlan)
-            } else {
-              const durationHours = resolvedPlan?.duration ?? 1
-              const defaultExpiry = new Date(Date.now() + durationHours * 3600 * 1000).toISOString()
-              markPaidSessionConnected(resolvedPlan?.name || 'WiFi Plan', defaultExpiry)
-            }
-            return
-          } else if (status === 'failed') {
-            setPaymentStatus('failed')
-            setLoading(false)
-            toast.error('Payment failed. Please try again.')
-            return
-          }
-        }
-
-        if (attempts < maxAttempts) {
-          attempts++
-          setTimeout(poll, 10000)
-        } else {
-          setPaymentStatus('timeout')
-          setLoading(false)
-          toast.error('Payment verification timed out. Please contact support.')
-        }
-      } catch (error) {
-        if (attempts < maxAttempts) {
-          attempts++
-          setTimeout(poll, 10000)
-        } else {
-          setPaymentStatus('failed')
-          setLoading(false)
-          toast.error('Unable to verify payment status')
-        }
-      }
-    }
-
-    poll()
-  }
-
-  const markPaidSessionConnected = (planName: string, endTime: string) => {
-    setPaymentStatus('connected')
-    activatePaidSession(planName, endTime)
-  }
-
-  const connectToInternet = async (sessionToken: string, plan?: Plan) => {
-    const durationHours = plan?.duration ?? 1
-    const defaultExpiry = new Date(Date.now() + durationHours * 3600 * 1000).toISOString()
-    try {
-      const response = await publicAPI.connect({ sessionToken })
-      const sessionPlan = response.data?.session?.plan || plan?.name || 'WiFi Plan'
-      const sessionEndTime = response.data?.session?.endTime || defaultExpiry
-      markPaidSessionConnected(sessionPlan, sessionEndTime)
-      toast.success('Connected to internet successfully!')
-    } catch (error) {
-      markPaidSessionConnected(plan?.name || 'WiFi Plan', defaultExpiry)
-    }
-  }
-
-  const isPaymentModalOpen = showPayment || checkout.phase !== 'idle'
-  const effectivePaymentStatus =
-    paymentStatus ?? (checkout.phase === 'idle' ? null : checkout.phase)
+  const isCheckoutBusy =
+    checkout.phase === 'initiating' ||
+    checkout.phase === 'redirecting' ||
+    checkout.phase === 'verifying'
+  const activeCheckoutPlan =
+    checkout.phase === 'initiating' ||
+    checkout.phase === 'redirecting' ||
+    checkout.phase === 'verifying' ||
+    checkout.phase === 'completed'
+      ? checkout.plan
+      : undefined
 
   const scrollToPlans = () => {
     plansSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -623,16 +440,16 @@ const CustomerPortal: React.FC = () => {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation()
-                        handlePay(plan)
+                        void pay(plan)
                       }}
-                      disabled={loading}
+                      disabled={isCheckoutBusy}
                       className={
                         isSelected
                           ? 'w-full h-10 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-sm flex items-center justify-center transition-colors shadow-sm disabled:opacity-50'
                           : 'w-full h-10 rounded-control border border-border-subtle hover:bg-surface-dim text-text-primary font-medium text-sm flex items-center justify-center transition-colors disabled:opacity-50'
                       }
                     >
-                      {loading && selectedPlan?.id === plan.id ? (
+                      {isCheckoutBusy && (activeCheckoutPlan?.id === plan.id || selectedPlan?.id === plan.id) ? (
                         <>
                           <div className="loading-spinner mr-2"></div>
                           Processing...
@@ -705,17 +522,14 @@ const CustomerPortal: React.FC = () => {
         </section>
       </main>
 
-      {showIdentityPrompt && (
+      {guestContact.isOpen && (
         <div
           data-testid="identity-prompt-modal"
           className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-150"
         >
           <div className="bg-surface-card rounded-card border border-border-subtle shadow-card p-6 max-w-sm w-full relative">
             <button
-              onClick={() => {
-                setShowIdentityPrompt(false)
-                pendingPlanRef.current = null
-              }}
+              onClick={dismissGuestContact}
               className="absolute top-4 right-4 text-text-muted hover:text-text-primary p-1 rounded transition-colors"
               aria-label="Close"
             >
@@ -737,7 +551,7 @@ const CustomerPortal: React.FC = () => {
             <form
               onSubmit={(e) => {
                 e.preventDefault()
-                handleIdentitySubmit()
+                void submitGuestContact()
               }}
               className="mt-4 space-y-4"
             >
@@ -750,21 +564,16 @@ const CustomerPortal: React.FC = () => {
                   name="phone"
                   type="tel"
                   placeholder="e.g. 08012345678"
-                  value={guestPhone}
-                  onChange={(e) => {
-                    setGuestPhone(e.target.value)
-                    if (identityErrors.phone) {
-                      setIdentityErrors((prev) => ({ ...prev, phone: undefined }))
-                    }
-                  }}
+                  value={guestContact.phone}
+                  onChange={(e) => setGuestContact({ phone: e.target.value })}
                   className={`w-full px-3 py-2 text-sm rounded-control border bg-surface-canvas text-text-primary focus:outline-none focus:ring-1 ${
-                    identityErrors.phone
+                    guestContact.errors.phone
                       ? 'border-status-danger focus:border-status-danger focus:ring-status-danger'
                       : 'border-border-subtle focus:border-primary focus:ring-primary'
                   }`}
                 />
-                {identityErrors.phone && (
-                  <p className="text-xs text-status-danger mt-1">{identityErrors.phone}</p>
+                {guestContact.errors.phone && (
+                  <p className="text-xs text-status-danger mt-1">{guestContact.errors.phone}</p>
                 )}
               </div>
 
@@ -777,21 +586,16 @@ const CustomerPortal: React.FC = () => {
                   name="email"
                   type="email"
                   placeholder="e.g. guest@example.com"
-                  value={guestEmail}
-                  onChange={(e) => {
-                    setGuestEmail(e.target.value)
-                    if (identityErrors.email) {
-                      setIdentityErrors((prev) => ({ ...prev, email: undefined }))
-                    }
-                  }}
+                  value={guestContact.email}
+                  onChange={(e) => setGuestContact({ email: e.target.value })}
                   className={`w-full px-3 py-2 text-sm rounded-control border bg-surface-canvas text-text-primary focus:outline-none focus:ring-1 ${
-                    identityErrors.email
+                    guestContact.errors.email
                       ? 'border-status-danger focus:border-status-danger focus:ring-status-danger'
                       : 'border-border-subtle focus:border-primary focus:ring-primary'
                   }`}
                 />
-                {identityErrors.email && (
-                  <p className="text-xs text-status-danger mt-1">{identityErrors.email}</p>
+                {guestContact.errors.email && (
+                  <p className="text-xs text-status-danger mt-1">{guestContact.errors.email}</p>
                 )}
               </div>
 
@@ -808,37 +612,29 @@ const CustomerPortal: React.FC = () => {
         </div>
       )}
 
-      {isPaymentModalOpen && (
+      {checkout.phase !== 'idle' && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-150">
           <div className="bg-surface-card rounded-card border border-border-subtle shadow-card p-6 max-w-sm w-full relative">
             <button
-              onClick={() => {
-                setShowPayment(false)
-                if (paymentStatus === 'cancelled' || paymentStatus === 'connected') {
-                  setPaymentStatus(null)
-                }
-                dismissPayment()
-              }}
+              onClick={dismissPayment}
               className="absolute top-4 right-4 text-text-muted hover:text-text-primary p-1 rounded transition-colors"
               aria-label="Close"
             >
               <span className="material-symbols-outlined text-[18px]">close</span>
             </button>
 
-            {effectivePaymentStatus === 'initiating' && (
+            {(checkout.phase === 'initiating' || checkout.phase === 'redirecting') && (
               <div className="space-y-4">
                 <div>
                   <span className="text-xs font-semibold text-primary uppercase tracking-wider micro-label">
                     Checkout
                   </span>
                   <h4 className="text-lg font-bold text-text-primary mt-0.5">
-                    {selectedPlan?.name || 'Internet Plan'}
+                    {checkout.plan.name || selectedPlan?.name || 'Internet Plan'}
                   </h4>
-                  {selectedPlan && (
-                    <p className="text-xs font-mono tabular-nums text-text-muted">
-                      {formatCurrency(selectedPlan.price)} • {selectedPlan.speedLimit || 'Best Effort'}
-                    </p>
-                  )}
+                  <p className="text-xs font-mono tabular-nums text-text-muted">
+                    {formatCurrency(checkout.plan.price)} • {checkout.plan.speedLimit || 'Best Effort'}
+                  </p>
                 </div>
 
                 <div className="py-6 text-center">
@@ -849,7 +645,7 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {effectivePaymentStatus === 'verifying' && (
+            {checkout.phase === 'verifying' && (
               <div className="py-8 text-center">
                 <div className="w-8 h-8 rounded-full border-2 border-primary border-t-transparent animate-spin mx-auto mb-3"></div>
                 <h5 className="text-sm font-semibold text-text-primary mb-1">Confirming Payment</h5>
@@ -859,7 +655,7 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {effectivePaymentStatus === 'cancelled' && (
+            {checkout.phase === 'cancelled' && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-status-warning-bg text-status-warning flex items-center justify-center mx-auto mb-3">
                   <span className="material-symbols-outlined text-[24px]">warning</span>
@@ -868,11 +664,7 @@ const CustomerPortal: React.FC = () => {
                 <p className="text-xs text-text-secondary mb-5">Payment was cancelled. You can try again when ready.</p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setPaymentStatus(null)
-                    setShowPayment(false)
-                    dismissPayment()
-                  }}
+                  onClick={dismissPayment}
                   className="w-full h-10 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-xs flex items-center justify-center transition-colors shadow-sm"
                 >
                   Try Again
@@ -880,7 +672,7 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {(effectivePaymentStatus === 'completed' || effectivePaymentStatus === 'connected') && (
+            {checkout.phase === 'completed' && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-status-success-bg text-status-success flex items-center justify-center mx-auto mb-3">
                   <span className="material-symbols-outlined text-[24px]">check</span>
@@ -892,7 +684,7 @@ const CustomerPortal: React.FC = () => {
                   <div className="flex justify-between items-center">
                     <span className="text-text-muted">Plan Name:</span>
                     <span className="font-semibold text-text-primary">
-                      {session?.planName || selectedPlan?.name}
+                      {session?.planName || checkout.plan?.name || selectedPlan?.name}
                     </span>
                   </div>
                   <div className="flex justify-between items-center">
@@ -913,8 +705,6 @@ const CustomerPortal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    setShowPayment(false)
-                    setPaymentStatus(null)
                     dismissPayment()
                     selectPlan(null)
                   }}
@@ -925,20 +715,18 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {effectivePaymentStatus === 'failed' && (
+            {checkout.phase === 'failed' && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-status-danger-bg text-status-danger flex items-center justify-center mx-auto mb-3">
                   <span className="material-symbols-outlined text-[24px]">error_outline</span>
                 </div>
                 <h4 className="text-base font-bold text-text-primary mb-1">Payment Failed</h4>
-                <p className="text-xs text-text-secondary mb-5">Your payment could not be completed. Please try again.</p>
+                <p className="text-xs text-text-secondary mb-5">
+                  {checkout.message || 'Your payment could not be completed. Please try again.'}
+                </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setPaymentStatus(null)
-                    setShowPayment(false)
-                    dismissPayment()
-                  }}
+                  onClick={dismissPayment}
                   className="w-full h-10 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-xs flex items-center justify-center transition-colors shadow-sm"
                 >
                   Try Again
@@ -946,7 +734,7 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {effectivePaymentStatus === 'timeout' && (
+            {checkout.phase === 'timeout' && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-status-warning-bg text-status-warning flex items-center justify-center mx-auto mb-3">
                   <span className="material-symbols-outlined text-[24px]">schedule</span>
@@ -957,10 +745,7 @@ const CustomerPortal: React.FC = () => {
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setPaymentStatus(null)
-                    setShowPayment(false)
-                  }}
+                  onClick={dismissPayment}
                   className="w-full h-10 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-xs flex items-center justify-center transition-colors shadow-sm"
                 >
                   Close

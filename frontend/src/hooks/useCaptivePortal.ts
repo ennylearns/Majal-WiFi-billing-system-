@@ -94,8 +94,11 @@ export function useCaptivePortal(overrides?: UseCaptivePortalOptions) {
     selectRouter: module.selectRouter,
     setChangingLocation: module.setChangingLocation,
     selectPlan: module.selectPlan,
+    pay: module.pay,
+    setGuestContact: module.setGuestContact,
+    submitGuestContact: module.submitGuestContact,
+    dismissGuestContact: module.dismissGuestContact,
     startTrial: module.startTrial,
     dismissPayment: module.dismissPayment,
-    activatePaidSession: module.activatePaidSession,
   }
 }

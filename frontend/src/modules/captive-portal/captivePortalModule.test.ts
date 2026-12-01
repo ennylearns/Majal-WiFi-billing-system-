@@ -6,10 +6,12 @@ import type {
   CaptivePortalNotifier,
   CaptivePortalTransport,
   ConnectResult,
+  NormalizedPaymentStatus,
+  PaymentInitiateOutcome,
   PortalNotice,
   TrialStartOutcome,
 } from './types'
-import type { Plan, PublicRouter, StartTrialRequest, TrialStatus } from '../../types'
+import type { PaymentRequest, Plan, PublicRouter, StartTrialRequest, TrialStatus } from '../../types'
 
 const routerA: PublicRouter = {
   id: 'router-1',
@@ -122,6 +124,7 @@ function createFakeClock(initialNow = 1_700_000_000_000) {
     clock,
     advanceBy,
     activeIntervalCount: () => intervals.size,
+    activeTimeoutCount: () => timeouts.size,
   }
 }
 
@@ -132,6 +135,11 @@ function createHarness(overrides?: {
   getPlans?: () => Promise<Plan[]>
   getTrialStatus?: (macAddress: string) => Promise<TrialStatus>
   startTrial?: (request: StartTrialRequest) => Promise<TrialStartOutcome>
+  initiatePayment?: (request: PaymentRequest) => Promise<PaymentInitiateOutcome>
+  getPaymentStatus?: (
+    reference: string,
+    contact?: { phone?: string; email?: string }
+  ) => Promise<NormalizedPaymentStatus>
   connect?: (sessionToken: string) => Promise<ConnectResult>
   initialNow?: number
 }) {
@@ -139,6 +147,9 @@ function createHarness(overrides?: {
   let planCalls = 0
   const trialStatusCalls: string[] = []
   const startTrialCalls: StartTrialRequest[] = []
+  const initiatePaymentCalls: PaymentRequest[] = []
+  const paymentStatusCalls: Array<{ reference: string; contact?: { phone?: string; email?: string } }> =
+    []
   const connectCalls: string[] = []
   const routerSelections: string[] = []
   const redirects: string[] = []
@@ -183,6 +194,28 @@ function createHarness(overrides?: {
         },
       }
     },
+    async initiatePayment(request) {
+      initiatePaymentCalls.push(request)
+      if (overrides?.initiatePayment) {
+        return overrides.initiatePayment(request)
+      }
+      return {
+        kind: 'redirect',
+        reference: 'chk_default_1',
+        authorizationUrl: 'https://checkout.bachs.io/chk_default_1',
+      }
+    },
+    async getPaymentStatus(reference, contact) {
+      paymentStatusCalls.push({ reference, contact })
+      if (overrides?.getPaymentStatus) {
+        return overrides.getPaymentStatus(reference, contact)
+      }
+      return {
+        status: 'COMPLETED',
+        sessionToken: 'tok-paid-default',
+        plan: planA,
+      }
+    },
     async connect(sessionToken) {
       connectCalls.push(sessionToken)
       if (overrides?.connect) {
@@ -222,9 +255,17 @@ function createHarness(overrides?: {
     redirects,
     trialStatusCalls,
     startTrialCalls,
+    initiatePaymentCalls,
+    paymentStatusCalls,
     connectCalls,
     fakeClock,
     getCallCounts: () => ({ routerCalls, planCalls }),
+  }
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 6; i += 1) {
+    await Promise.resolve()
   }
 }
 
@@ -619,13 +660,41 @@ describe('captivePortalModule', () => {
   it('clears trial state when paid session activates and never disconnects paid session on trial expiry', async () => {
     const startNow = 1_700_000_000_000
     const paidEnd = new Date(startNow + 3_600_000).toISOString()
-    const { portal, fakeClock } = createHarness({ initialNow: startNow })
+    const { portal, fakeClock } = createHarness({
+      initialNow: startNow,
+      initiatePayment: async () => ({
+        kind: 'poll',
+        reference: 'chk_upgrade_1',
+      }),
+      getPaymentStatus: async () => ({
+        status: 'COMPLETED',
+        sessionToken: 'tok-paid-upgrade',
+        plan: planA,
+      }),
+      connect: async (sessionToken) => {
+        if (sessionToken === 'tok-paid-upgrade') {
+          return {
+            planName: '1 Hour Pass',
+            endTime: paidEnd,
+          }
+        }
+        return {
+          planName: '10-Minute Free Trial',
+          endTime: new Date(startNow + 600_000).toISOString(),
+        }
+      },
+    })
 
-    await portal.syncQuery({ routerId: 'router-1', mac: '00:11:22:33:44:55' })
+    await portal.syncQuery({
+      routerId: 'router-1',
+      mac: '00:11:22:33:44:55',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
     await portal.startTrial()
     expect(fakeClock.activeIntervalCount()).toBe(1)
 
-    portal.activatePaidSession('1 Hour Pass', paidEnd)
+    await portal.pay(planA)
 
     expect(fakeClock.activeIntervalCount()).toBe(0)
     expect(portal.getSnapshot().trialStatus).toBeNull()
@@ -670,5 +739,404 @@ describe('captivePortalModule', () => {
 
     fakeClock.advanceBy(10_000)
     expect(notifications).toBe(0)
+  })
+
+  it('prompts for Guest Contact when missing, prefills URL params, validates trimmed fields, and resumes payment on valid submit', async () => {
+    const { portal, initiatePaymentCalls, redirects } = createHarness({
+      initiatePayment: async () => ({
+        kind: 'redirect',
+        reference: 'chk_live_1',
+        authorizationUrl: 'https://checkout.bachs.io/chk_live_1',
+      }),
+    })
+
+    await portal.syncQuery({
+      routerId: 'router-1',
+      mac: '00:11:22:33:44:55',
+      phone: '0712345678',
+    })
+
+    expect(portal.getSnapshot().guestContact.phone).toBe('0712345678')
+    expect(portal.getSnapshot().guestContact.email).toBe('')
+
+    await portal.pay(planA)
+    expect(initiatePaymentCalls).toHaveLength(0)
+    expect(portal.getSnapshot().guestContact).toEqual({
+      isOpen: true,
+      phone: '0712345678',
+      email: '',
+      errors: {},
+      pendingPlan: planA,
+    })
+
+    portal.setGuestContact({ phone: '   ' })
+    await portal.submitGuestContact()
+    expect(initiatePaymentCalls).toHaveLength(0)
+    expect(portal.getSnapshot().guestContact.isOpen).toBe(true)
+    expect(portal.getSnapshot().guestContact.errors).toEqual({
+      phone: 'Phone number is required',
+      email: 'Email address is required',
+    })
+
+    portal.setGuestContact({ phone: ' 0712345678 ' })
+    expect(portal.getSnapshot().guestContact.errors).toEqual({
+      phone: undefined,
+      email: 'Email address is required',
+    })
+
+    portal.setGuestContact({ email: ' guest@example.com ' })
+    expect(portal.getSnapshot().guestContact.errors).toEqual({
+      phone: undefined,
+      email: undefined,
+    })
+
+    await portal.submitGuestContact()
+    expect(portal.getSnapshot().guestContact.isOpen).toBe(false)
+    expect(portal.getSnapshot().guestContact.pendingPlan).toBeNull()
+    expect(initiatePaymentCalls).toEqual([
+      {
+        planId: 'plan-1',
+        amount: 50,
+        macAddress: '00:11:22:33:44:55',
+        phone: '0712345678',
+        email: 'guest@example.com',
+      },
+    ])
+    expect(redirects).toEqual(['https://checkout.bachs.io/chk_live_1'])
+    expect(portal.getSnapshot().checkout).toEqual({
+      phase: 'redirecting',
+      plan: planA,
+      reference: 'chk_live_1',
+    })
+  })
+
+  it('closes Guest Contact modal and clears pending plan on dismissGuestContact', async () => {
+    const { portal, initiatePaymentCalls } = createHarness()
+
+    await portal.syncQuery({ routerId: 'router-1' })
+    await portal.pay(planA)
+    expect(portal.getSnapshot().guestContact.isOpen).toBe(true)
+
+    portal.dismissGuestContact()
+    expect(portal.getSnapshot().guestContact.isOpen).toBe(false)
+    expect(portal.getSnapshot().guestContact.pendingPlan).toBeNull()
+    expect(initiatePaymentCalls).toHaveLength(0)
+  })
+
+  it('skips Guest Contact modal when phone and email are provided in URL and resets checkout on initiatePayment error', async () => {
+    const { portal, initiatePaymentCalls, notices } = createHarness({
+      initiatePayment: async () => {
+        throw new Error('Gateway unavailable')
+      },
+    })
+
+    await portal.syncQuery({
+      routerId: 'router-1',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
+    await portal.pay(planA)
+
+    expect(portal.getSnapshot().guestContact.isOpen).toBe(false)
+    expect(initiatePaymentCalls).toHaveLength(1)
+    expect(portal.getSnapshot().checkout).toEqual({ phase: 'idle' })
+    expect(notices).toEqual([{ level: 'error', message: 'Gateway unavailable' }])
+  })
+
+  it('polls every 10s on PENDING and activates paid session via best-effort connect on COMPLETED', async () => {
+    const startNow = 1_700_000_000_000
+    const connectedEnd = new Date(startNow + 3_600_000).toISOString()
+    let pollAttempt = 0
+    const { portal, paymentStatusCalls, connectCalls, notices, fakeClock } = createHarness({
+      initialNow: startNow,
+      initiatePayment: async () => ({
+        kind: 'poll',
+        reference: 'chk_mock_1',
+      }),
+      getPaymentStatus: async () => {
+        pollAttempt += 1
+        if (pollAttempt < 3) {
+          return { status: 'PENDING' }
+        }
+        return {
+          status: 'COMPLETED',
+          sessionToken: 'tok-paid-1',
+          plan: planA,
+        }
+      },
+      connect: async () => ({
+        planName: '1 Hour Pass',
+        endTime: connectedEnd,
+      }),
+    })
+
+    await portal.syncQuery({
+      routerId: 'router-1',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
+    await portal.pay(planA)
+
+    expect(paymentStatusCalls).toHaveLength(1)
+    expect(paymentStatusCalls[0]).toEqual({
+      reference: 'chk_mock_1',
+      contact: { phone: '0712345678', email: 'guest@example.com' },
+    })
+    expect(portal.getSnapshot().checkout).toEqual({
+      phase: 'verifying',
+      reference: 'chk_mock_1',
+      plan: planA,
+    })
+    expect(fakeClock.activeTimeoutCount()).toBe(1)
+
+    fakeClock.advanceBy(10_000)
+    await flushMicrotasks()
+    expect(paymentStatusCalls).toHaveLength(2)
+    expect(portal.getSnapshot().checkout.phase).toBe('verifying')
+
+    fakeClock.advanceBy(10_000)
+    await flushMicrotasks()
+
+    expect(paymentStatusCalls).toHaveLength(3)
+    expect(connectCalls).toEqual(['tok-paid-1'])
+    expect(fakeClock.activeTimeoutCount()).toBe(0)
+    expect(portal.getSnapshot().session).toEqual({
+      kind: 'paid',
+      status: 'ACTIVE',
+      planName: '1 Hour Pass',
+      endTime: connectedEnd,
+    })
+    expect(portal.getSnapshot().checkout).toEqual({
+      phase: 'completed',
+      plan: planA,
+    })
+    expect(notices).toEqual([
+      { level: 'success', message: 'Payment confirmed!' },
+      { level: 'success', message: 'Connected to internet successfully!' },
+    ])
+  })
+
+  it('falls back to clock-derived expiry when connect fails or sessionToken is missing on COMPLETED', async () => {
+    const startNow = 1_700_000_000_000
+    const { portal, connectCalls, notices } = createHarness({
+      initialNow: startNow,
+      initiatePayment: async () => ({
+        kind: 'poll',
+        reference: 'chk_mock_fallback',
+      }),
+      getPaymentStatus: async () => ({
+        status: 'COMPLETED',
+        sessionToken: 'tok-fail-connect',
+        plan: planB,
+      }),
+      connect: async () => {
+        throw new Error('Router offline')
+      },
+    })
+
+    await portal.syncQuery({
+      routerId: 'router-2',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
+    await portal.pay(planB)
+
+    expect(connectCalls).toEqual(['tok-fail-connect'])
+    expect(portal.getSnapshot().session).toEqual({
+      kind: 'paid',
+      status: 'ACTIVE',
+      planName: '24 Hours Unlimited',
+      endTime: new Date(startNow + 24 * 3_600_000).toISOString(),
+    })
+    expect(portal.getSnapshot().checkout).toEqual({
+      phase: 'completed',
+      plan: planB,
+    })
+    expect(notices).toEqual([{ level: 'success', message: 'Payment confirmed!' }])
+  })
+
+  it('stops polling immediately on FAILED and CANCELLED payment statuses', async () => {
+    const failedHarness = createHarness({
+      initiatePayment: async () => ({ kind: 'poll', reference: 'chk_fail' }),
+      getPaymentStatus: async () => ({ status: 'FAILED' }),
+    })
+
+    await failedHarness.portal.syncQuery({
+      routerId: 'router-1',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
+    await failedHarness.portal.pay(planA)
+
+    expect(failedHarness.fakeClock.activeTimeoutCount()).toBe(0)
+    expect(failedHarness.portal.getSnapshot().checkout).toEqual({
+      phase: 'failed',
+      message: 'Payment failed. Please try again.',
+    })
+    expect(failedHarness.notices).toEqual([
+      { level: 'error', message: 'Payment failed. Please try again.' },
+    ])
+
+    const cancelledHarness = createHarness({
+      initiatePayment: async () => ({ kind: 'poll', reference: 'chk_cancel' }),
+      getPaymentStatus: async () => ({ status: 'CANCELLED' }),
+    })
+
+    await cancelledHarness.portal.syncQuery({
+      routerId: 'router-1',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
+    await cancelledHarness.portal.pay(planA)
+
+    expect(cancelledHarness.fakeClock.activeTimeoutCount()).toBe(0)
+    expect(cancelledHarness.portal.getSnapshot().checkout).toEqual({ phase: 'cancelled' })
+    expect(cancelledHarness.notices).toEqual([
+      { level: 'error', message: 'Payment cancelled — try again' },
+    ])
+  })
+
+  it('times out after 30 PENDING poll attempts and transitions to failed after 30 poll errors', async () => {
+    const pendingHarness = createHarness({
+      initiatePayment: async () => ({ kind: 'poll', reference: 'chk_pending_timeout' }),
+      getPaymentStatus: async () => ({ status: 'PENDING' }),
+    })
+
+    await pendingHarness.portal.syncQuery({
+      routerId: 'router-1',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
+    await pendingHarness.portal.pay(planA)
+
+    for (let i = 0; i < 29; i += 1) {
+      expect(pendingHarness.portal.getSnapshot().checkout.phase).toBe('verifying')
+      pendingHarness.fakeClock.advanceBy(10_000)
+      await flushMicrotasks()
+    }
+
+    expect(pendingHarness.paymentStatusCalls).toHaveLength(30)
+    expect(pendingHarness.fakeClock.activeTimeoutCount()).toBe(0)
+    expect(pendingHarness.portal.getSnapshot().checkout).toEqual({ phase: 'timeout' })
+    expect(pendingHarness.notices).toEqual([
+      { level: 'error', message: 'Payment verification timed out. Please contact support.' },
+    ])
+
+    const errorHarness = createHarness({
+      initiatePayment: async () => ({ kind: 'poll', reference: 'chk_err_exhaust' }),
+      getPaymentStatus: async () => {
+        throw new Error('502 Bad Gateway')
+      },
+    })
+
+    await errorHarness.portal.syncQuery({
+      routerId: 'router-1',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
+    await errorHarness.portal.pay(planA)
+
+    for (let i = 0; i < 29; i += 1) {
+      errorHarness.fakeClock.advanceBy(10_000)
+      await flushMicrotasks()
+    }
+
+    expect(errorHarness.paymentStatusCalls).toHaveLength(30)
+    expect(errorHarness.fakeClock.activeTimeoutCount()).toBe(0)
+    expect(errorHarness.portal.getSnapshot().checkout).toEqual({
+      phase: 'failed',
+      message: 'Unable to verify payment status',
+    })
+    expect(errorHarness.notices).toEqual([
+      { level: 'error', message: 'Unable to verify payment status' },
+    ])
+  })
+
+  it('deduplicates checkoutId and paymentCancelled query parameters across repeated syncQuery calls', async () => {
+    const checkoutHarness = createHarness({
+      getPaymentStatus: async () => ({ status: 'PENDING' }),
+    })
+
+    await checkoutHarness.portal.syncQuery({ routerId: 'router-1', checkoutId: 'chk_return_1' })
+    await checkoutHarness.portal.syncQuery({ routerId: 'router-1', checkoutId: 'chk_return_1' })
+    expect(checkoutHarness.paymentStatusCalls).toHaveLength(1)
+    expect(checkoutHarness.portal.getSnapshot().checkout).toEqual({
+      phase: 'verifying',
+      reference: 'chk_return_1',
+      plan: undefined,
+    })
+
+    await checkoutHarness.portal.syncQuery({ routerId: 'router-1', checkoutId: 'chk_return_2' })
+    expect(checkoutHarness.paymentStatusCalls).toHaveLength(2)
+
+    const cancelHarness = createHarness()
+    await cancelHarness.portal.syncQuery({ routerId: 'router-1', paymentCancelled: 'true' })
+    await cancelHarness.portal.syncQuery({ routerId: 'router-1', paymentCancelled: 'true' })
+
+    expect(cancelHarness.portal.getSnapshot().checkout).toEqual({ phase: 'cancelled' })
+    expect(cancelHarness.notices).toEqual([
+      { level: 'error', message: 'Payment cancelled — try again' },
+    ])
+  })
+
+  it('cancels pending poll timers and invalidates in-flight poll responses on retry, dismissPayment, and dispose', async () => {
+    let resolveInFlight!: (value: NormalizedPaymentStatus) => void
+    let callIndex = 0
+    const { portal, paymentStatusCalls, fakeClock, notices } = createHarness({
+      initiatePayment: async () => ({
+        kind: 'poll',
+        reference: `chk_${callIndex + 1}`,
+      }),
+      getPaymentStatus: async () => {
+        callIndex += 1
+        if (callIndex === 1) {
+          return { status: 'PENDING' }
+        }
+        if (callIndex === 2) {
+          return new Promise<NormalizedPaymentStatus>((resolve) => {
+            resolveInFlight = resolve
+          })
+        }
+        return { status: 'PENDING' }
+      },
+    })
+
+    await portal.syncQuery({
+      routerId: 'router-1',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
+
+    await portal.pay(planA)
+    expect(fakeClock.activeTimeoutCount()).toBe(1)
+
+    fakeClock.advanceBy(10_000)
+    expect(paymentStatusCalls).toHaveLength(2)
+
+    portal.dismissPayment()
+    expect(portal.getSnapshot().checkout).toEqual({ phase: 'idle' })
+    expect(fakeClock.activeTimeoutCount()).toBe(0)
+
+    resolveInFlight({ status: 'COMPLETED', sessionToken: 'stale-tok', plan: planA })
+    await flushMicrotasks()
+    expect(portal.getSnapshot().session).toBeNull()
+    expect(portal.getSnapshot().checkout).toEqual({ phase: 'idle' })
+    expect(notices).toEqual([])
+
+    const retryHarness = createHarness({
+      initiatePayment: async () => ({ kind: 'poll', reference: 'chk_retry' }),
+      getPaymentStatus: async () => ({ status: 'PENDING' }),
+    })
+    await retryHarness.portal.syncQuery({
+      routerId: 'router-1',
+      phone: '0712345678',
+      email: 'guest@example.com',
+    })
+    await retryHarness.portal.pay(planA)
+    expect(retryHarness.fakeClock.activeTimeoutCount()).toBe(1)
+    await retryHarness.portal.pay(planA)
+    expect(retryHarness.fakeClock.activeTimeoutCount()).toBe(1)
+    retryHarness.portal.dispose()
+    expect(retryHarness.fakeClock.activeTimeoutCount()).toBe(0)
   })
 })
