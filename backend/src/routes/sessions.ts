@@ -1,32 +1,43 @@
-import express from 'express';
-import { prisma } from '../database/db';
-import { authenticateToken, AuthRequest } from '../middleware/auth';
-import sessionService from '../services/sessionService';
+import express, { Request, Response, RequestHandler } from 'express';
+import { authenticateToken as defaultAuthenticateToken, AuthRequest } from '../middleware/auth';
+import defaultSessionService, { SessionService } from '../services/sessionService';
 
-const router = express.Router();
+export interface SessionsRouterDeps {
+  sessionService?: SessionService;
+  authenticateToken?: RequestHandler;
+}
 
-router.get('/', authenticateToken, async (req: AuthRequest, res) => {
-  try {
-    const sessions = await sessionService.getUserActiveSessions(req.user!.id);
-    res.json({ success: true, data: sessions });
-  } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to get sessions' });
-  }
-});
+export function createSessionsRouter(deps: SessionsRouterDeps = {}) {
+  const sessionService = deps.sessionService ?? defaultSessionService;
+  const authenticate = deps.authenticateToken ?? defaultAuthenticateToken;
 
-router.get('/token/:token', async (req, res) => {
-  try {
-    const { token } = req.params;
-    const session = await sessionService.getActiveSession(token);
-    
-    if (!session) {
-      return res.status(404).json({ success: false, error: 'Session not found or expired' });
+  const router = express.Router();
+
+  router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
+    try {
+      const sessions = await sessionService.getUserActiveSessions(req.user!.id);
+      res.json({ success: true, data: sessions });
+    } catch (error) {
+      res.status(500).json({ success: false, error: 'Failed to get sessions' });
     }
+  });
 
-    res.json({ success: true, data: session });
-  } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to get session' });
-  }
-});
+  router.get('/token/:token', async (req: Request, res: Response) => {
+    try {
+      const { token } = req.params;
+      const session = await sessionService.getActiveSession(token);
 
-export default router;
+      if (!session) {
+        return res.status(404).json({ success: false, error: 'Session not found or expired' });
+      }
+
+      res.json({ success: true, data: session });
+    } catch (error) {
+      res.status(500).json({ success: false, error: 'Failed to get session' });
+    }
+  });
+
+  return router;
+}
+
+export default createSessionsRouter();

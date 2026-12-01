@@ -3,7 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { prisma as defaultPrisma } from '../database/db';
 import { createAuthenticateToken, requireRole, AuthRequest } from '../middleware/auth';
 import { body, validationResult } from 'express-validator';
-import defaultSessionService, { SessionService } from '../services/sessionService';
+import defaultSessionService, { SessionNotFoundError, SessionService } from '../services/sessionService';
 import defaultRouterService, { RouterNotFoundError, RouterService } from '../services/routerService';
 import defaultPaymentService, { PaymentService } from '../services/paymentService';
 import defaultHealthService, { HealthService } from '../services/healthService';
@@ -299,52 +299,15 @@ router.delete('/plans/:id', async (req: AuthRequest, res: Response) => {
 
 router.get('/sessions', async (req: AuthRequest, res: Response) => {
   try {
-    const { page = 1, limit = 20, status } = req.query;
-    const skip = (Number(page) - 1) * Number(limit);
+    const page = req.query.page !== undefined ? Number(req.query.page) : 1;
+    const limit = req.query.limit !== undefined ? Number(req.query.limit) : 20;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
 
-    const where = status ? { status: status as any } : {};
-
-    const [sessions, total] = await Promise.all([
-      prisma.session.findMany({
-        where,
-        skip,
-        take: Number(limit),
-        orderBy: { startTime: 'desc' },
-        include: {
-          user: {
-            select: {
-              phone: true,
-              firstName: true,
-              lastName: true
-            }
-          },
-          plan: {
-            select: {
-              name: true,
-              price: true
-            }
-          }
-        }
-      }),
-      prisma.session.count({ where })
-    ]);
-
-    const formattedSessions = sessions.map(session => ({
-      ...session,
-      dataUsed: Number(session.dataUsed)
-    }));
+    const result = await sessionService.listSessions({ page, limit, status });
 
     res.json({
       success: true,
-      data: {
-        sessions: formattedSessions,
-        pagination: {
-          page: Number(page),
-          limit: Number(limit),
-          total,
-          pages: Math.ceil(total / Number(limit))
-        }
-      }
+      data: result,
     });
   } catch (error) {
     console.error('Failed to get sessions:', error);
@@ -360,6 +323,9 @@ router.post('/sessions/:id/terminate', async (req: AuthRequest, res: Response) =
 
     res.json({ success: true, message: 'Session terminated successfully' });
   } catch (error) {
+    if (error instanceof SessionNotFoundError) {
+      return res.status(404).json({ success: false, error: 'Session not found' });
+    }
     res.status(500).json({ success: false, error: 'Failed to terminate session' });
   }
 });
