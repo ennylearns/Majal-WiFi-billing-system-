@@ -39,3 +39,15 @@ _Avoid_: Onboarding script, bootstrap
 **Hotspot**:
 The captive-portal WiFi service on a **Router** that controls user access, speed limits, and active connections.
 _Avoid_: MikroTik client, hotspot gateway, router API
+
+**Session**:
+A time-bounded network access grant on a **Router**'s **Hotspot**, identified by a session token, that is either paid (linked to a plan) or a **Free Trial**.
+_Avoid_: Connection, login record, voucher
+
+**Free Trial**:
+A 10-minute unpaid **Session** tied to a **MAC Binding** that can be upgraded in-place to a paid **Session** during **Fulfillment**.
+_Avoid_: Trial pass, demo access
+
+**Trial Cooldown**:
+The 24-hour waiting period per **MAC Binding** after a **Free Trial** starts before that device is eligible for another **Free Trial**.
+_Avoid_: Rate limit, lockout
