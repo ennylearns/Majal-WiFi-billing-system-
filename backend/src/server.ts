@@ -13,7 +13,7 @@ import adminRoutes from './routes/admin';
 import publicRoutes from './routes/public';
 
 import { errorHandler } from './middleware/errorHandler';
-import { sessionCleanup } from './services/sessionService';
+import sessionService from './services/sessionService';
 
 dotenv.config();
 
@@ -57,7 +57,7 @@ app.get('/health', (req, res) => {
 app.use(errorHandler);
 
 cron.schedule('*/5 * * * *', () => {
-  sessionCleanup();
+  void sessionService.cleanupExpiredSessions();
 });
 
 app.listen(PORT, () => {

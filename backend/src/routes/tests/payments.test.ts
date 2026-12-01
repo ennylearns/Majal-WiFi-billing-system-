@@ -8,7 +8,7 @@ import jwt from 'jsonwebtoken';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
 import { createPaymentsRouter } from '../payments';
 import { createAdminRouter } from '../admin';
-import { PaymentService } from '../../services/paymentService';
+import { PaymentService, SessionServiceLike } from '../../services/paymentService';
 import { BachsGateway } from '../../services/paymentGateway';
 
 describe('Payment History & Admin Payment Queries - Integration Tests', () => {
@@ -401,13 +401,29 @@ describe('POST /api/payments/webhook & reserved segments - Integration Tests', (
       apiKey: 'sk_sandbox_http_test',
       webhookSecret,
     });
-    const fakeSessionService = {
-      async createSession(userId: string, planId: string, sessionToken: string, phone?: string, email?: string) {
-        sessionCalls.push({ userId, planId, sessionToken, phone, email });
-        return prisma.session.create({
+    const fakeSessionService: SessionServiceLike = {
+      async findActiveSessionForFulfillment({ userId, planId, macAddress }) {
+        const orClauses: any[] = [{ userId, planId, status: 'ACTIVE' }];
+        if (macAddress) {
+          orClauses.push({ macAddress, planId, status: 'ACTIVE' });
+        }
+        return prisma.session.findFirst({
+          where: { OR: orClauses },
+          orderBy: { startTime: 'desc' },
+        });
+      },
+      async fulfillPaidSession({ userId, planId, macAddress, phone, email }) {
+        const existing = await this.findActiveSessionForFulfillment({ userId, planId, macAddress });
+        if (existing) {
+          return { session: existing, sessionToken: existing.sessionToken, outcome: 'reused' };
+        }
+        const sessionToken = crypto.randomBytes(16).toString('hex');
+        sessionCalls.push({ userId, planId, sessionToken, macAddress, phone, email });
+        const session = await prisma.session.create({
           data: {
             userId,
             planId,
+            macAddress: macAddress ?? null,
             sessionToken,
             phone,
             email,
@@ -416,6 +432,7 @@ describe('POST /api/payments/webhook & reserved segments - Integration Tests', (
             endTime: new Date(Date.now() + 60 * 60 * 1000),
           },
         });
+        return { session, sessionToken, outcome: 'created' };
       },
     };
     const paymentService = new PaymentService(prisma, gateway, fakeSessionService);

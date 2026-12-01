@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, Session } from '@prisma/client';
 import {
   HotspotClientFactory,
   HotspotRouterRecord,
@@ -22,6 +22,10 @@ export function normalizeMac(mac: string): string {
   return cleaned.match(/.{1,2}/g)!.join(':');
 }
 
+export function normalizeValidMac(macAddress?: string | null): string | null {
+  return macAddress && isValidMac(macAddress) ? normalizeMac(macAddress) : null;
+}
+
 export interface CooldownRemaining {
   remainingMs: number;
   remainingSeconds: number;
@@ -37,6 +41,13 @@ export function calculateCooldownRemaining(remainingMs: number): CooldownRemaini
     remainingHours: Math.floor(safeMs / (1000 * 60 * 60)),
     remainingMinutes: Math.floor((safeMs % (1000 * 60 * 60)) / (1000 * 60)),
   };
+}
+
+export class SessionNotFoundError extends Error {
+  constructor(message = 'Session not found') {
+    super(message);
+    this.name = 'SessionNotFoundError';
+  }
 }
 
 export class TrialCooldownError extends Error {
@@ -116,6 +127,20 @@ export interface UserSessionSummary {
   router?: UserSessionRouterSummary | null;
 }
 
+export interface FulfillPaidSessionParams {
+  userId: string;
+  planId: string;
+  macAddress?: string | null;
+  phone?: string;
+  email?: string;
+}
+
+export interface FulfillPaidSessionResult {
+  session: any;
+  sessionToken: string;
+  outcome: 'reused' | 'upgraded' | 'created';
+}
+
 export interface UserSessionRecord extends UserSessionSummary {
   userId: string | null;
   planId: string | null;
@@ -133,6 +158,41 @@ export interface UserSessionRecord extends UserSessionSummary {
   plan: UserSessionPlanSummary | null;
   router: UserSessionRouterSummary | null;
 }
+export interface ListSessionsParams {
+  page?: number;
+  limit?: number;
+  status?: string;
+}
+
+export type SessionListItem = Omit<Session, 'dataUsed'> & {
+  dataUsed: number;
+  user: {
+    phone: string;
+    firstName: string | null;
+    lastName: string | null;
+  } | null;
+  plan: {
+    name: string;
+    price: number;
+  } | null;
+};
+
+export interface ListSessionsResult {
+  sessions: SessionListItem[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    pages: number;
+  };
+}
+
+export interface SessionCleanupResult {
+  inspected: number;
+  cleaned: number;
+  failed: number;
+}
+
 export class SessionService {
   private prisma: PrismaClient;
   private hotspotClientFactory: HotspotClientFactory;
@@ -145,7 +205,140 @@ export class SessionService {
     this.hotspotClientFactory = hotspotClientFactory;
   }
 
-  async createSession(userId: string, planId: string, sessionToken: string, phone?: string, email?: string): Promise<any> {
+  generateSessionToken(): string {
+    return crypto.randomBytes(16).toString('hex');
+  }
+
+  async findActiveSessionForFulfillment(params: {
+    userId: string;
+    planId: string;
+    macAddress?: string | null;
+  }): Promise<any | null> {
+    const { userId, planId, macAddress } = params;
+    const now = new Date();
+    const matchClauses: any[] = [{ userId }];
+    const normalizedMac = normalizeValidMac(macAddress);
+
+    if (normalizedMac) {
+      matchClauses.push({ macAddress: normalizedMac });
+    }
+
+    return this.prisma.session.findFirst({
+      where: {
+        planId,
+        status: 'ACTIVE',
+        AND: [
+          { OR: matchClauses },
+          { OR: [{ endTime: null }, { endTime: { gt: now } }] },
+        ],
+      },
+      orderBy: { startTime: 'desc' },
+    });
+  }
+
+  async fulfillPaidSession(params: FulfillPaidSessionParams): Promise<FulfillPaidSessionResult> {
+    const { userId, planId, macAddress, phone, email } = params;
+    const existingSession = await this.findActiveSessionForFulfillment({
+      userId,
+      planId,
+      macAddress,
+    });
+
+    if (existingSession) {
+      return {
+        session: existingSession,
+        sessionToken: existingSession.sessionToken,
+        outcome: 'reused',
+      };
+    }
+
+    const activeTrial = await this.findActiveTrialForFulfillment(userId, macAddress);
+    if (activeTrial) {
+      const upgradedSession = await this.upgradeTrialSession(
+        activeTrial.id,
+        planId,
+        userId,
+        phone,
+        email,
+        macAddress
+      );
+      return {
+        session: upgradedSession,
+        sessionToken: upgradedSession.sessionToken,
+        outcome: 'upgraded',
+      };
+    }
+
+    const sessionToken = this.generateSessionToken();
+    const session = await this.createSession(
+      userId,
+      planId,
+      sessionToken,
+      phone,
+      email,
+      macAddress
+    );
+
+    return {
+      session,
+      sessionToken,
+      outcome: 'created',
+    };
+  }
+
+  private async findActiveTrialForFulfillment(
+    userId?: string,
+    macAddress?: string | null
+  ): Promise<any | null> {
+    const now = new Date();
+    const normalizedMac = normalizeValidMac(macAddress);
+
+    if (normalizedMac) {
+      const trialByMac = await this.prisma.session.findFirst({
+        where: {
+          macAddress: normalizedMac,
+          isTrial: true,
+          status: 'ACTIVE',
+          endTime: {
+            gt: now,
+          },
+        },
+        orderBy: {
+          startTime: 'desc',
+        },
+      });
+      if (trialByMac) {
+        return trialByMac;
+      }
+    }
+
+    if (userId) {
+      return this.prisma.session.findFirst({
+        where: {
+          userId,
+          isTrial: true,
+          status: 'ACTIVE',
+          endTime: {
+            gt: now,
+          },
+        },
+        orderBy: {
+          startTime: 'desc',
+        },
+      });
+    }
+
+    return null;
+  }
+
+  async createSession(
+    userId: string,
+    planId: string,
+    sessionToken: string,
+    phone?: string,
+    email?: string,
+    macAddress?: string | null
+  ): Promise<any> {
     try {
       const plan = await this.prisma.plan.findUnique({
         where: { id: planId },
@@ -179,12 +372,15 @@ export class SessionService {
         }
       }
 
+      const normalizedMac = normalizeValidMac(macAddress);
+
       const session = await this.prisma.session.create({
         data: {
           userId,
           planId,
           routerId: plan.router.id,
           sessionToken,
+          macAddress: normalizedMac,
           phone: resolvedPhone,
           email: resolvedEmail,
           endTime,
@@ -346,7 +542,14 @@ export class SessionService {
     };
   }
 
-  async upgradeTrialSession(sessionId: string, planId: string, userId?: string, phone?: string, email?: string): Promise<any> {
+  async upgradeTrialSession(
+    sessionId: string,
+    planId: string,
+    userId?: string,
+    phone?: string,
+    email?: string,
+    macAddress?: string | null
+  ): Promise<any> {
     const session = await this.prisma.session.findUnique({
       where: { id: sessionId },
       include: { router: true },
@@ -417,12 +620,15 @@ export class SessionService {
       }
     }
 
+    const normalizedMac = normalizeValidMac(macAddress);
+
     const updatedSession = await this.prisma.session.update({
       where: { id: sessionId },
       data: {
         planId: plan.id,
         userId: userId || session.userId,
         routerId: (routerRecord as any).id,
+        ...(session.macAddress === null && normalizedMac ? { macAddress: normalizedMac } : {}),
         isTrial: false,
         wasTrial: true,
         startTime: upgradedAt,
@@ -453,7 +659,7 @@ export class SessionService {
       });
 
       if (!session) {
-        throw new Error('Session not found');
+        throw new SessionNotFoundError();
       }
 
       let router: HotspotRouterRecord | null = null;
@@ -556,6 +762,60 @@ export class SessionService {
     }
   }
 
+  async listSessions(params: ListSessionsParams = {}): Promise<ListSessionsResult> {
+    const page =
+      params.page !== undefined && Number.isFinite(params.page) && params.page > 0
+        ? Math.floor(params.page)
+        : 1;
+    const limit =
+      params.limit !== undefined && Number.isFinite(params.limit) && params.limit > 0
+        ? Math.floor(params.limit)
+        : 20;
+    const skip = (page - 1) * limit;
+    const status = params.status?.trim();
+    const where = status ? { status } : {};
+
+    const [sessions, total] = await Promise.all([
+      this.prisma.session.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { startTime: 'desc' },
+        include: {
+          user: {
+            select: {
+              phone: true,
+              firstName: true,
+              lastName: true,
+            },
+          },
+          plan: {
+            select: {
+              name: true,
+              price: true,
+            },
+          },
+        },
+      }),
+      this.prisma.session.count({ where }),
+    ]);
+
+    const formattedSessions: SessionListItem[] = sessions.map((session) => ({
+      ...session,
+      dataUsed: Number(session.dataUsed),
+    }));
+
+    return {
+      sessions: formattedSessions,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+      },
+    };
+  }
+
   async listUserSessions(userId: string): Promise<UserSessionRecord[]> {
     const sessions = await this.prisma.session.findMany({
       where: { userId },
@@ -606,45 +866,55 @@ export class SessionService {
     return activeSessions.length;
   }
 
+  async cleanupExpiredSessions(): Promise<SessionCleanupResult> {
+    try {
+      const expiredSessions = await this.prisma.session.findMany({
+        where: {
+          status: 'ACTIVE',
+          endTime: {
+            lt: new Date(),
+          },
+        },
+      });
+
+      let cleaned = 0;
+      let failed = 0;
+
+      for (const session of expiredSessions) {
+        try {
+          await this.terminateSession(session.id);
+          cleaned++;
+        } catch (sessionError) {
+          failed++;
+          console.error(`Failed to cleanup expired session ${session.id}:`, sessionError);
+        }
+      }
+
+      if (expiredSessions.length > 0) {
+        console.log(`🧹 Cleaned up ${cleaned}/${expiredSessions.length} expired sessions`);
+      }
+
+      return {
+        inspected: expiredSessions.length,
+        cleaned,
+        failed,
+      };
+    } catch (error) {
+      console.error('Error during session cleanup:', error);
+      return {
+        inspected: 0,
+        cleaned: 0,
+        failed: 0,
+      };
+    }
+  }
+
   private parseSpeedLimit(speedLimit: string): string {
     const speed = speedLimit.replace(/[^\d]/g, '');
     const unit = speedLimit.includes('Gbps') ? 'G' : 'M';
     return `${speed}${unit}/${speed}${unit}`;
   }
 }
-
-export const sessionCleanup = async (
-  sessionServiceInstance?: SessionService,
-  prismaClient: PrismaClient = defaultPrisma
-): Promise<void> => {
-  const service = sessionServiceInstance ?? defaultSessionService;
-  try {
-    const expiredSessions = await prismaClient.session.findMany({
-      where: {
-        status: 'ACTIVE',
-        endTime: {
-          lt: new Date(),
-        },
-      },
-    });
-
-    let cleanedCount = 0;
-    for (const session of expiredSessions) {
-      try {
-        await service.terminateSession(session.id);
-        cleanedCount++;
-      } catch (sessionError) {
-        console.error(`Failed to cleanup expired session ${session.id}:`, sessionError);
-      }
-    }
-
-    if (expiredSessions.length > 0) {
-      console.log(`🧹 Cleaned up ${cleanedCount}/${expiredSessions.length} expired sessions`);
-    }
-  } catch (error) {
-    console.error('Error during session cleanup:', error);
-  }
-};
 
 const defaultSessionService = new SessionService();
 export default defaultSessionService;

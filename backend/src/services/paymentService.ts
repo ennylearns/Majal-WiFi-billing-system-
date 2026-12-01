@@ -1,7 +1,12 @@
 import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { BachsGateway, PaymentGateway } from './paymentGateway';
-import sessionServiceInstance, { SessionService, isValidMac, normalizeMac } from './sessionService';
+import sessionServiceInstance, {
+  FulfillPaidSessionParams,
+  FulfillPaidSessionResult,
+  isValidMac,
+  normalizeMac,
+} from './sessionService';
 import { prisma as defaultPrisma } from '../database/db';
 
 interface ResolvedUser {
@@ -63,8 +68,12 @@ export interface ListPaymentsResult {
 }
 
 export interface SessionServiceLike {
-  createSession(userId: string, planId: string, sessionToken: string, phone?: string, email?: string): Promise<any>;
-  upgradeTrialSession?(sessionId: string, planId: string, userId?: string, phone?: string, email?: string): Promise<any>;
+  findActiveSessionForFulfillment(params: {
+    userId: string;
+    planId: string;
+    macAddress?: string | null;
+  }): Promise<any | null>;
+  fulfillPaidSession(params: FulfillPaidSessionParams): Promise<FulfillPaidSessionResult>;
 }
 
 export class PaymentService {
@@ -327,6 +336,20 @@ export class PaymentService {
     return await promise;
   }
 
+  private async buildAlreadyFulfilledResult(payment: any): Promise<FulfillPaymentResult> {
+    const existingSession = await this.sessionService.findActiveSessionForFulfillment({
+      userId: payment.userId,
+      planId: payment.planId,
+      macAddress: payment.macAddress,
+    });
+
+    return {
+      payment,
+      sessionToken: existingSession?.sessionToken,
+      alreadyFulfilled: true,
+    };
+  }
+
   private async doFulfillPayment(
     payment: any,
     referenceOrId: string,
@@ -337,13 +360,7 @@ export class PaymentService {
       gatewayReference || payment.paymentReference || payment.checkoutRequestId || referenceOrId;
 
     if (payment.status === 'COMPLETED') {
-      const existingSession = await this.findActiveSession(payment.userId, payment.planId, payment.macAddress);
-
-      return {
-        payment,
-        sessionToken: existingSession?.sessionToken,
-        alreadyFulfilled: true,
-      };
+      return this.buildAlreadyFulfilledResult(payment);
     }
 
     let transitioned = false;
@@ -370,20 +387,12 @@ export class PaymentService {
     }
 
     if (!transitioned) {
-      const existingSession = await this.findActiveSession(payment.userId, payment.planId, payment.macAddress);
-
-      return {
-        payment: {
-          ...payment,
-          status: 'COMPLETED',
-          paymentReference: finalReference,
-        },
-        sessionToken: existingSession?.sessionToken,
-        alreadyFulfilled: true,
-      };
+      return this.buildAlreadyFulfilledResult({
+        ...payment,
+        status: 'COMPLETED',
+        paymentReference: finalReference,
+      });
     }
-
-    let existingSession = await this.findActiveSession(payment.userId, payment.planId, payment.macAddress);
 
     let sessionPhone: string | undefined = customerInfo?.phone ?? payment.user?.phone ?? undefined;
     let sessionEmail: string | undefined = customerInfo?.email ?? payment.user?.email ?? undefined;
@@ -402,33 +411,13 @@ export class PaymentService {
       }
     }
 
-    let sessionToken = existingSession?.sessionToken;
-    if (!sessionToken) {
-      const activeTrial = await this.findActiveTrialSession({
-        userId: payment.userId,
-        macAddress: payment.macAddress,
-      });
-
-      if (activeTrial && typeof this.sessionService.upgradeTrialSession === 'function') {
-        const upgradedSession = await this.sessionService.upgradeTrialSession(
-          activeTrial.id,
-          payment.planId,
-          payment.userId,
-          sessionPhone,
-          sessionEmail
-        );
-        sessionToken = upgradedSession.sessionToken;
-      } else {
-        sessionToken = this.generateSessionToken();
-        await this.sessionService.createSession(
-          payment.userId,
-          payment.planId,
-          sessionToken,
-          sessionPhone,
-          sessionEmail
-        );
-      }
-    }
+    const fulfillment = await this.sessionService.fulfillPaidSession({
+      userId: payment.userId,
+      planId: payment.planId,
+      macAddress: payment.macAddress,
+      phone: sessionPhone,
+      email: sessionEmail,
+    });
 
     return {
       payment: {
@@ -436,7 +425,7 @@ export class PaymentService {
         status: 'COMPLETED',
         paymentReference: finalReference,
       },
-      sessionToken,
+      sessionToken: fulfillment.sessionToken,
       alreadyFulfilled: false,
     };
   }
@@ -452,60 +441,6 @@ export class PaymentService {
       },
       include: { user: true, plan: true },
     });
-  }
-
-  private async findActiveSession(userId: string, planId: string, macAddress?: string | null) {
-    const orClauses: any[] = [{ userId, planId, status: 'ACTIVE' }];
-    if (macAddress) {
-      orClauses.push({ macAddress, planId, status: 'ACTIVE' });
-    }
-
-    return this.prisma.session.findFirst({
-      where: {
-        OR: orClauses,
-      },
-      orderBy: { startTime: 'desc' },
-    });
-  }
-
-  private async findActiveTrialSession(params: { userId?: string; macAddress?: string | null }) {
-    const { userId, macAddress } = params;
-    const now = new Date();
-
-    if (macAddress) {
-      const trialByMac = await this.prisma.session.findFirst({
-        where: {
-          macAddress,
-          isTrial: true,
-          status: 'ACTIVE',
-          endTime: {
-            gt: now,
-          },
-        },
-        orderBy: {
-          startTime: 'desc',
-        },
-      });
-      if (trialByMac) return trialByMac;
-    }
-
-    if (userId) {
-      return this.prisma.session.findFirst({
-        where: {
-          userId,
-          isTrial: true,
-          status: 'ACTIVE',
-          endTime: {
-            gt: now,
-          },
-        },
-        orderBy: {
-          startTime: 'desc',
-        },
-      });
-    }
-
-    return null;
   }
 
   async getUserPayments(userId: string): Promise<any[]> {
@@ -627,13 +562,6 @@ export class PaymentService {
         failed: failedCount,
       },
     };
-  }
-
-  generateSessionToken(): string {
-    return (
-      Math.random().toString(36).substring(2, 15) +
-      Math.random().toString(36).substring(2, 15)
-    );
   }
 
   private async resolveOrCreateGuest(contact: {

@@ -1,7 +1,7 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
-import { PaymentService } from '../paymentService';
+import { PaymentService, SessionServiceLike } from '../paymentService';
 import { BachsGateway, FakePaymentGateway } from '../paymentGateway';
 
 function makeId(): string {
@@ -607,29 +607,62 @@ describe('PaymentService.initiatePayment — inactive plan rejection', () => {
   });
 });
 
-class FakeSessionService {
+class FakeSessionService implements SessionServiceLike {
   public sessions: any[] = [];
   constructor(private prisma?: any) {}
 
-  async createSession(userId: string, planId: string, sessionToken: string, phone?: string, email?: string) {
+  async findActiveSessionForFulfillment(params: {
+    userId: string;
+    planId: string;
+    macAddress?: string | null;
+  }) {
+    const store: any[] = this.prisma?._sessions ?? this.sessions;
+    const matches = store.filter(
+      (s) =>
+        s.status === 'ACTIVE' &&
+        s.planId === params.planId &&
+        (s.userId === params.userId || (params.macAddress && s.macAddress === params.macAddress))
+    );
+    matches.sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
+    return matches[0] ?? null;
+  }
+
+  async fulfillPaidSession(params: {
+    userId: string;
+    planId: string;
+    macAddress?: string | null;
+    phone?: string;
+    email?: string;
+  }) {
+    const existing = await this.findActiveSessionForFulfillment({
+      userId: params.userId,
+      planId: params.planId,
+      macAddress: params.macAddress,
+    });
+    if (existing) {
+      return { session: existing, sessionToken: existing.sessionToken, outcome: 'reused' as const };
+    }
+
+    const sessionToken = crypto.randomBytes(16).toString('hex');
     const sess = {
       id: makeId(),
-      userId,
-      planId,
+      userId: params.userId,
+      planId: params.planId,
+      macAddress: params.macAddress ?? null,
       sessionToken,
-      phone: phone ?? null,
-      email: email ?? null,
+      phone: params.phone ?? null,
+      email: params.email ?? null,
       status: 'ACTIVE',
       startTime: new Date(),
       endTime: new Date(Date.now() + 3600000),
       dataUsed: BigInt(0),
-      routerId: null
+      routerId: null,
     };
     this.sessions.push(sess);
     if (this.prisma?._sessions) {
       this.prisma._sessions.push(sess);
     }
-    return sess;
+    return { session: sess, sessionToken, outcome: 'created' as const };
   }
 }
 
@@ -1403,20 +1436,91 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
     fakeSessionService = {
       createdSessions: [] as any[],
       upgradedSessions: [] as any[],
-      createSession: async (userId: string, planId: string, token: string) => {
-        fakeSessionService.createdSessions.push({ userId, planId, token });
-        return { id: 'sess-created', userId, planId, sessionToken: token };
+      findActiveSessionForFulfillment: async (params: {
+        userId: string;
+        planId: string;
+        macAddress?: string | null;
+      }) => {
+        const store: any[] = fakePrisma._sessions ?? [];
+        const matches = store.filter(
+          (s) =>
+            s.status === 'ACTIVE' &&
+            s.planId === params.planId &&
+            (s.userId === params.userId || (params.macAddress && s.macAddress === params.macAddress))
+        );
+        matches.sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
+        return matches[0] ?? null;
       },
-      upgradeTrialSession: async (sessionId: string, planId: string, userId?: string) => {
-        fakeSessionService.upgradedSessions.push({ sessionId, planId, userId });
-        const existing = fakePrisma._sessions.find((s: any) => s.id === sessionId);
+      fulfillPaidSession: async (params: {
+        userId: string;
+        planId: string;
+        macAddress?: string | null;
+        phone?: string;
+        email?: string;
+      }) => {
+        const existing = await fakeSessionService.findActiveSessionForFulfillment({
+          userId: params.userId,
+          planId: params.planId,
+          macAddress: params.macAddress,
+        });
         if (existing) {
-          existing.planId = planId;
-          existing.userId = userId || existing.userId;
-          existing.isTrial = false;
-          existing.status = 'ACTIVE';
+          return { session: existing, sessionToken: existing.sessionToken, outcome: 'reused' };
         }
-        return existing || { id: sessionId, sessionToken: 'trial_token_active' };
+
+        const now = new Date();
+        const store: any[] = fakePrisma._sessions ?? [];
+        const activeTrial =
+          store.find(
+            (s) =>
+              params.macAddress &&
+              s.macAddress === params.macAddress &&
+              s.isTrial === true &&
+              s.status === 'ACTIVE' &&
+              s.endTime > now
+          ) ??
+          store.find(
+            (s) =>
+              s.userId === params.userId &&
+              s.isTrial === true &&
+              s.status === 'ACTIVE' &&
+              s.endTime > now
+          );
+
+        if (activeTrial) {
+          fakeSessionService.upgradedSessions.push({
+            sessionId: activeTrial.id,
+            planId: params.planId,
+            userId: params.userId,
+          });
+          activeTrial.planId = params.planId;
+          activeTrial.userId = params.userId || activeTrial.userId;
+          activeTrial.isTrial = false;
+          activeTrial.status = 'ACTIVE';
+          return {
+            session: activeTrial,
+            sessionToken: activeTrial.sessionToken,
+            outcome: 'upgraded',
+          };
+        }
+
+        const token = crypto.randomBytes(16).toString('hex');
+        fakeSessionService.createdSessions.push({
+          userId: params.userId,
+          planId: params.planId,
+          token,
+        });
+        const created = {
+          id: 'sess-created',
+          userId: params.userId,
+          planId: params.planId,
+          macAddress: params.macAddress ?? null,
+          sessionToken: token,
+          status: 'ACTIVE',
+          startTime: new Date(),
+          endTime: new Date(Date.now() + 3600000),
+        };
+        store.push(created);
+        return { session: created, sessionToken: token, outcome: 'created' };
       },
     };
   });
@@ -1730,6 +1834,68 @@ describe('PaymentService — mock mode 5s Bachs webhook simulation (MOCK_SERVICE
     const afterPoll = await service.checkStatus(init.reference);
     assert.equal(afterPoll.status, 'completed');
     assert.ok(afterPoll.sessionToken);
+  });
+});
+
+describe('PaymentService — SessionServiceLike delegation without direct session queries', () => {
+  test('delegates fulfillment and idempotent lookup to SessionServiceLike without querying prisma.session', async () => {
+    const user = existingUser({ phone: '+254711000111', email: 'delegate@example.com' });
+    const plan = activePlan({ price: 300, duration: 3 });
+    const prisma = makeFakePrisma({ users: [user], plans: [plan] });
+    prisma.session = {
+      findFirst: async () => {
+        throw new Error('PaymentService must not query prisma.session directly');
+      },
+      findUnique: async () => {
+        throw new Error('PaymentService must not query prisma.session directly');
+      },
+      create: async () => {
+        throw new Error('PaymentService must not query prisma.session directly');
+      },
+    };
+
+    const gateway = new FakePaymentGateway();
+    const calls: { lookup: any[]; fulfill: any[] } = { lookup: [], fulfill: [] };
+    const storedSession = { id: 'sess-delegated', sessionToken: 'tok_delegated_123' };
+    let fulfilled = false;
+
+    const adapter: SessionServiceLike = {
+      findActiveSessionForFulfillment: async (params: any) => {
+        calls.lookup.push(params);
+        return fulfilled ? storedSession : null;
+      },
+      fulfillPaidSession: async (params: any) => {
+        calls.fulfill.push(params);
+        fulfilled = true;
+        return { session: storedSession, sessionToken: storedSession.sessionToken, outcome: 'created' };
+      },
+    };
+
+    const service = new PaymentService(prisma, gateway, adapter);
+    const init = await service.initiatePayment({
+      planId: plan.id,
+      amount: plan.price,
+      phone: user.phone!,
+      macAddress: 'AA-BB-CC-DD-EE-11',
+    });
+
+    const first = await service.fulfillPayment(init.reference);
+    assert.equal(first.alreadyFulfilled, false);
+    assert.equal(first.sessionToken, 'tok_delegated_123');
+    assert.equal(calls.fulfill.length, 1);
+    assert.deepEqual(calls.fulfill[0], {
+      userId: user.id,
+      planId: plan.id,
+      macAddress: 'aa:bb:cc:dd:ee:11',
+      phone: user.phone,
+      email: 'delegate@example.com',
+    });
+
+    const second = await service.fulfillPayment(init.reference);
+    assert.equal(second.alreadyFulfilled, true);
+    assert.equal(second.sessionToken, 'tok_delegated_123');
+    assert.equal(calls.lookup.length, 1);
+    assert.equal(calls.fulfill.length, 1);
   });
 });
 
