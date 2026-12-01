@@ -7,6 +7,10 @@ import defaultSessionService, { SessionService } from '../services/sessionServic
 import defaultRouterService, { RouterService } from '../services/routerService';
 import defaultPaymentService, { PaymentService } from '../services/paymentService';
 import defaultHealthService, { HealthService } from '../services/healthService';
+import defaultUserAuthService, {
+  UserAuthService,
+  UserNotFoundError,
+} from '../services/userAuthService';
 import {
   signProvisioningToken,
   resolveProvisionBaseUrl,
@@ -19,16 +23,23 @@ export interface AdminRouterDeps {
   routerService?: RouterService;
   paymentService?: PaymentService;
   healthService?: HealthService;
+  userAuthService?: UserAuthService;
   authenticateToken?: RequestHandler;
 }
 
 export function createAdminRouter(deps: AdminRouterDeps = {}) {
   const prisma = deps.prisma ?? defaultPrisma;
-  const sessionService = deps.sessionService ?? defaultSessionService;
+  const sessionService =
+    deps.sessionService ?? (deps.prisma ? new SessionService(prisma) : defaultSessionService);
   const routerService = deps.routerService ?? defaultRouterService;
   const paymentService = deps.paymentService ?? defaultPaymentService;
   const healthService = deps.healthService ?? defaultHealthService;
-  const authenticate = deps.authenticateToken ?? createAuthenticateToken(prisma);
+  const userAuthService =
+    deps.userAuthService ??
+    (deps.prisma || deps.sessionService
+      ? new UserAuthService(prisma, sessionService)
+      : defaultUserAuthService);
+  const authenticate = deps.authenticateToken ?? createAuthenticateToken(userAuthService);
 
   const router = express.Router();
 
@@ -95,59 +106,15 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
 
 router.get('/users', async (req: AuthRequest, res: Response) => {
   try {
-    const { page = 1, limit = 20, search } = req.query;
-    const skip = (Number(page) - 1) * Number(limit);
+    const page = req.query.page !== undefined ? Number(req.query.page) : 1;
+    const limit = req.query.limit !== undefined ? Number(req.query.limit) : 20;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
 
-    const where = search ? {
-      OR: [
-        { phone: { contains: search as string } },
-        { email: { contains: search as string } },
-        { firstName: { contains: search as string } },
-        { lastName: { contains: search as string } }
-      ]
-    } : {};
-
-    const [users, total] = await Promise.all([
-      prisma.user.findMany({
-        where,
-        skip,
-        take: Number(limit),
-        orderBy: { createdAt: 'desc' },
-        include: {
-          sessions: {
-            where: { status: 'ACTIVE' },
-            take: 1
-          },
-          _count: {
-            select: {
-              sessions: true,
-              payments: true
-            }
-          }
-        }
-      }),
-      prisma.user.count({ where })
-    ]);
-
-    const formattedUsers = users.map(user => ({
-      ...user,
-      sessions: user.sessions.map(session => ({
-        ...session,
-        dataUsed: Number(session.dataUsed)
-      }))
-    }));
+    const result = await userAuthService.listUsers({ page, limit, search });
 
     res.json({
       success: true,
-      data: {
-        users: formattedUsers,
-        pagination: {
-          page: Number(page),
-          limit: Number(limit),
-          total,
-          pages: Math.ceil(total / Number(limit))
-        }
-      }
+      data: result,
     });
   } catch (error) {
     console.error('Failed to get users:', error);
@@ -155,175 +122,55 @@ router.get('/users', async (req: AuthRequest, res: Response) => {
   }
 });
 
+function handleUserActionError(res: Response, error: unknown, fallbackMessage: string) {
+  if (error instanceof UserNotFoundError) {
+    return res.status(404).json({ success: false, error: error.message });
+  }
+  return res.status(500).json({ success: false, error: fallbackMessage });
+}
+
 router.get('/users/:id/sessions', async (req: AuthRequest, res: Response) => {
   try {
-    const { id } = req.params;
-    const user = await prisma.user.findUnique({ where: { id } });
-    if (!user) {
-      return res.status(404).json({ success: false, error: 'User not found' });
-    }
-
-    const sessions = await prisma.session.findMany({
-      where: { userId: id },
-      orderBy: { startTime: 'desc' },
-      include: {
-        plan: {
-          select: {
-            id: true,
-            name: true,
-            duration: true,
-            price: true,
-            speedLimit: true,
-            dataLimit: true
-          }
-        },
-        router: {
-          select: {
-            id: true,
-            name: true,
-            location: true
-          }
-        }
-      }
-    });
-
-    const formattedSessions = sessions.map(session => ({
-      ...session,
-      dataUsed: Number(session.dataUsed)
-    }));
-
-    res.json({ success: true, data: formattedSessions });
+    const sessions = await userAuthService.listUserSessions(req.params.id);
+    res.json({ success: true, data: sessions });
   } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to get user sessions' });
+    handleUserActionError(res, error, 'Failed to get user sessions');
   }
 });
 
 router.post('/users/:id/terminate-sessions', async (req: AuthRequest, res: Response) => {
   try {
-    const { id } = req.params;
-    const user = await prisma.user.findUnique({ where: { id } });
-    if (!user) {
-      return res.status(404).json({ success: false, error: 'User not found' });
-    }
-
-    const activeSessions = await prisma.session.findMany({
-      where: { userId: id, status: 'ACTIVE' }
-    });
-
-    for (const session of activeSessions) {
-      try {
-        await sessionService.terminateSession(session.id);
-      } catch (err) {
-        await prisma.session.update({
-          where: { id: session.id },
-          data: { status: 'TERMINATED', endTime: new Date() }
-        });
-      }
-    }
-
+    const { terminatedCount } = await userAuthService.terminateUserSessions(req.params.id);
     res.json({
       success: true,
-      terminatedCount: activeSessions.length,
-      message: `${activeSessions.length} active session(s) terminated successfully`
+      terminatedCount,
+      message: `${terminatedCount} active session(s) terminated successfully`,
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to terminate user sessions' });
+    handleUserActionError(res, error, 'Failed to terminate user sessions');
   }
 });
 
 router.post('/users/:id/toggle-active', async (req: AuthRequest, res: Response) => {
   try {
-    const { id } = req.params;
-    const user = await prisma.user.findUnique({ where: { id } });
-    if (!user) {
-      return res.status(404).json({ success: false, error: 'User not found' });
-    }
-
-    const updatedUser = await prisma.user.update({
-      where: { id },
-      data: { isActive: !user.isActive }
-    });
-
+    const result = await userAuthService.toggleUserActive(req.params.id);
     res.json({
       success: true,
-      isActive: updatedUser.isActive,
-      data: updatedUser,
-      message: `User ${updatedUser.isActive ? 'activated' : 'deactivated'} successfully`
+      isActive: result.isActive,
+      data: result.user,
+      message: `User ${result.isActive ? 'activated' : 'deactivated'} successfully`,
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to toggle user status' });
+    handleUserActionError(res, error, 'Failed to toggle user status');
   }
 });
 
 router.get('/users/:id/mac-bindings', async (req: AuthRequest, res: Response) => {
   try {
-    const { id } = req.params;
-    const user = await prisma.user.findUnique({ where: { id } });
-    if (!user) {
-      return res.status(404).json({ success: false, error: 'User not found' });
-    }
-
-    const [sessions, payments] = await Promise.all([
-      prisma.session.findMany({
-        where: { userId: id, macAddress: { not: null } },
-        orderBy: { startTime: 'desc' },
-        select: {
-          macAddress: true,
-          startTime: true,
-          ipAddress: true,
-          routerId: true
-        }
-      }),
-      prisma.payment.findMany({
-        where: { userId: id, macAddress: { not: null } },
-        orderBy: { createdAt: 'desc' },
-        select: {
-          macAddress: true,
-          createdAt: true
-        }
-      })
-    ]);
-
-    const macMap = new Map<string, { macAddress: string; lastSeen: Date; ipAddress?: string | null; routerId?: string | null }>();
-
-    for (const s of sessions) {
-      if (!s.macAddress) continue;
-      const mac = s.macAddress.toLowerCase();
-      if (!macMap.has(mac)) {
-        macMap.set(mac, {
-          macAddress: mac,
-          lastSeen: s.startTime,
-          ipAddress: s.ipAddress,
-          routerId: s.routerId
-        });
-      } else {
-        const existing = macMap.get(mac)!;
-        if (s.startTime > existing.lastSeen) {
-          existing.lastSeen = s.startTime;
-        }
-      }
-    }
-
-    for (const p of payments) {
-      if (!p.macAddress) continue;
-      const mac = p.macAddress.toLowerCase();
-      if (!macMap.has(mac)) {
-        macMap.set(mac, {
-          macAddress: mac,
-          lastSeen: p.createdAt
-        });
-      } else {
-        const existing = macMap.get(mac)!;
-        if (p.createdAt > existing.lastSeen) {
-          existing.lastSeen = p.createdAt;
-        }
-      }
-    }
-
-    const bindings = Array.from(macMap.values());
+    const bindings = await userAuthService.getUserMacBindings(req.params.id);
     res.json({ success: true, data: bindings });
   } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to get user MAC bindings' });
+    handleUserActionError(res, error, 'Failed to get user MAC bindings');
   }
 });
 
