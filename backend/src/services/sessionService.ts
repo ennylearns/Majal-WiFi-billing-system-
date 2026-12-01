@@ -22,6 +22,10 @@ export function normalizeMac(mac: string): string {
   return cleaned.match(/.{1,2}/g)!.join(':');
 }
 
+export function normalizeValidMac(macAddress?: string | null): string | null {
+  return macAddress && isValidMac(macAddress) ? normalizeMac(macAddress) : null;
+}
+
 export interface CooldownRemaining {
   remainingMs: number;
   remainingSeconds: number;
@@ -211,21 +215,22 @@ export class SessionService {
     macAddress?: string | null;
   }): Promise<any | null> {
     const { userId, planId, macAddress } = params;
-    const orClauses: any[] = [{ userId, planId, status: 'ACTIVE' }];
-    const resolvedMac =
-      macAddress && isValidMac(macAddress)
-        ? normalizeMac(macAddress)
-        : typeof macAddress === 'string' && macAddress.trim()
-        ? macAddress.trim()
-        : null;
+    const now = new Date();
+    const matchClauses: any[] = [{ userId }];
+    const normalizedMac = normalizeValidMac(macAddress);
 
-    if (resolvedMac) {
-      orClauses.push({ macAddress: resolvedMac, planId, status: 'ACTIVE' });
+    if (normalizedMac) {
+      matchClauses.push({ macAddress: normalizedMac });
     }
 
     return this.prisma.session.findFirst({
       where: {
-        OR: orClauses,
+        planId,
+        status: 'ACTIVE',
+        AND: [
+          { OR: matchClauses },
+          { OR: [{ endTime: null }, { endTime: { gt: now } }] },
+        ],
       },
       orderBy: { startTime: 'desc' },
     });
@@ -254,7 +259,8 @@ export class SessionService {
         planId,
         userId,
         phone,
-        email
+        email,
+        macAddress
       );
       return {
         session: upgradedSession,
@@ -285,7 +291,7 @@ export class SessionService {
     macAddress?: string | null
   ): Promise<any | null> {
     const now = new Date();
-    const normalizedMac = macAddress && isValidMac(macAddress) ? normalizeMac(macAddress) : null;
+    const normalizedMac = normalizeValidMac(macAddress);
 
     if (normalizedMac) {
       const trialByMac = await this.prisma.session.findFirst({
@@ -366,7 +372,7 @@ export class SessionService {
         }
       }
 
-      const normalizedMac = macAddress && isValidMac(macAddress) ? normalizeMac(macAddress) : null;
+      const normalizedMac = normalizeValidMac(macAddress);
 
       const session = await this.prisma.session.create({
         data: {
@@ -536,7 +542,14 @@ export class SessionService {
     };
   }
 
-  async upgradeTrialSession(sessionId: string, planId: string, userId?: string, phone?: string, email?: string): Promise<any> {
+  async upgradeTrialSession(
+    sessionId: string,
+    planId: string,
+    userId?: string,
+    phone?: string,
+    email?: string,
+    macAddress?: string | null
+  ): Promise<any> {
     const session = await this.prisma.session.findUnique({
       where: { id: sessionId },
       include: { router: true },
@@ -607,12 +620,15 @@ export class SessionService {
       }
     }
 
+    const normalizedMac = normalizeValidMac(macAddress);
+
     const updatedSession = await this.prisma.session.update({
       where: { id: sessionId },
       data: {
         planId: plan.id,
         userId: userId || session.userId,
         routerId: (routerRecord as any).id,
+        ...(session.macAddress === null && normalizedMac ? { macAddress: normalizedMac } : {}),
         isTrial: false,
         wasTrial: true,
         startTime: upgradedAt,

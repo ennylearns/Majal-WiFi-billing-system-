@@ -336,6 +336,20 @@ export class PaymentService {
     return await promise;
   }
 
+  private async buildAlreadyFulfilledResult(payment: any): Promise<FulfillPaymentResult> {
+    const existingSession = await this.sessionService.findActiveSessionForFulfillment({
+      userId: payment.userId,
+      planId: payment.planId,
+      macAddress: payment.macAddress,
+    });
+
+    return {
+      payment,
+      sessionToken: existingSession?.sessionToken,
+      alreadyFulfilled: true,
+    };
+  }
+
   private async doFulfillPayment(
     payment: any,
     referenceOrId: string,
@@ -346,17 +360,7 @@ export class PaymentService {
       gatewayReference || payment.paymentReference || payment.checkoutRequestId || referenceOrId;
 
     if (payment.status === 'COMPLETED') {
-      const existingSession = await this.sessionService.findActiveSessionForFulfillment({
-        userId: payment.userId,
-        planId: payment.planId,
-        macAddress: payment.macAddress,
-      });
-
-      return {
-        payment,
-        sessionToken: existingSession?.sessionToken,
-        alreadyFulfilled: true,
-      };
+      return this.buildAlreadyFulfilledResult(payment);
     }
 
     let transitioned = false;
@@ -383,21 +387,11 @@ export class PaymentService {
     }
 
     if (!transitioned) {
-      const existingSession = await this.sessionService.findActiveSessionForFulfillment({
-        userId: payment.userId,
-        planId: payment.planId,
-        macAddress: payment.macAddress,
+      return this.buildAlreadyFulfilledResult({
+        ...payment,
+        status: 'COMPLETED',
+        paymentReference: finalReference,
       });
-
-      return {
-        payment: {
-          ...payment,
-          status: 'COMPLETED',
-          paymentReference: finalReference,
-        },
-        sessionToken: existingSession?.sessionToken,
-        alreadyFulfilled: true,
-      };
     }
 
     let sessionPhone: string | undefined = customerInfo?.phone ?? payment.user?.phone ?? undefined;

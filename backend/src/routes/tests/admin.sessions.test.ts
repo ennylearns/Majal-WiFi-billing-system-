@@ -17,7 +17,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
   let server: http.Server;
   let baseUrl: string;
   let adminToken: string;
-  let customerToken: string;
+  let nonAdminToken: string;
   const originalEnv = { ...process.env };
 
   async function seedAuthUsers() {
@@ -28,7 +28,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
         isActive: true,
       },
     });
-    const customerUser = await prisma.user.create({
+    const nonAdminUser = await prisma.user.create({
       data: {
         phone: '+254700500002',
         role: 'CUSTOMER',
@@ -36,8 +36,8 @@ describe('Admin Session Endpoints - Integration Tests', () => {
       },
     });
     adminToken = jwt.sign({ userId: adminUser.id }, JWT_SECRET);
-    customerToken = jwt.sign({ userId: customerUser.id }, JWT_SECRET);
-    return { adminUser, customerUser };
+    nonAdminToken = jwt.sign({ userId: nonAdminUser.id }, JWT_SECRET);
+    return { adminUser, nonAdminUser };
   }
 
   before(async () => {
@@ -86,14 +86,14 @@ describe('Admin Session Endpoints - Integration Tests', () => {
 
       const forbiddenRes = await fetch(ep.url, {
         method: ep.method,
-        headers: { Authorization: `Bearer ${customerToken}` },
+        headers: { Authorization: `Bearer ${nonAdminToken}` },
       });
       assert.equal(forbiddenRes.status, 403);
     }
   });
 
   test('GET /api/admin/sessions supports pagination, status filtering, and numeric dataUsed', async () => {
-    const subscriber = await prisma.user.create({
+    const sessionUser = await prisma.user.create({
       data: {
         phone: '+254700500010',
         firstName: 'Grace',
@@ -114,7 +114,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
 
     await prisma.session.create({
       data: {
-        userId: subscriber.id,
+        userId: sessionUser.id,
         planId: plan.id,
         sessionToken: 'admin-sess-1',
         status: 'ACTIVE',
@@ -124,7 +124,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
     });
     await prisma.session.create({
       data: {
-        userId: subscriber.id,
+        userId: sessionUser.id,
         planId: plan.id,
         sessionToken: 'admin-sess-2',
         status: 'TERMINATED',
@@ -134,7 +134,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
     });
     await prisma.session.create({
       data: {
-        userId: subscriber.id,
+        userId: sessionUser.id,
         planId: plan.id,
         sessionToken: 'admin-sess-3',
         status: 'ACTIVE',
