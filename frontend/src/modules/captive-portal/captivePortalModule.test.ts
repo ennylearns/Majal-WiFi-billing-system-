@@ -5,9 +5,11 @@ import type {
   CaptivePortalNavigation,
   CaptivePortalNotifier,
   CaptivePortalTransport,
+  ConnectResult,
   PortalNotice,
+  TrialStartOutcome,
 } from './types'
-import type { Plan, PublicRouter } from '../../types'
+import type { Plan, PublicRouter, StartTrialRequest, TrialStatus } from '../../types'
 
 const routerA: PublicRouter = {
   id: 'router-1',
@@ -49,17 +51,99 @@ const planB: Plan = {
   updatedAt: '2026-01-01',
 }
 
+function createFakeClock(initialNow = 1_700_000_000_000) {
+  let currentTime = initialNow
+  let nextId = 1
+  const intervals = new Map<number, { callback: () => void; ms: number; nextRun: number }>()
+  const timeouts = new Map<number, { callback: () => void; runAt: number }>()
+
+  const clock: CaptivePortalClock = {
+    now: () => currentTime,
+    setTimeout(callback, ms) {
+      const id = nextId++
+      timeouts.set(id, { callback, runAt: currentTime + ms })
+      return () => {
+        timeouts.delete(id)
+      }
+    },
+    setInterval(callback, ms) {
+      const id = nextId++
+      intervals.set(id, { callback, ms, nextRun: currentTime + ms })
+      return () => {
+        intervals.delete(id)
+      }
+    },
+  }
+
+  function advanceBy(ms: number) {
+    const target = currentTime + ms
+    while (true) {
+      let earliestTime = Infinity
+      let earliestType: 'timeout' | 'interval' | null = null
+      let earliestId = -1
+
+      for (const [id, entry] of timeouts.entries()) {
+        if (entry.runAt <= target && entry.runAt < earliestTime) {
+          earliestTime = entry.runAt
+          earliestType = 'timeout'
+          earliestId = id
+        }
+      }
+
+      for (const [id, entry] of intervals.entries()) {
+        if (entry.nextRun <= target && entry.nextRun < earliestTime) {
+          earliestTime = entry.nextRun
+          earliestType = 'interval'
+          earliestId = id
+        }
+      }
+
+      if (earliestType === null) {
+        currentTime = target
+        break
+      }
+
+      currentTime = earliestTime
+      if (earliestType === 'timeout') {
+        const entry = timeouts.get(earliestId)
+        timeouts.delete(earliestId)
+        entry?.callback()
+      } else {
+        const entry = intervals.get(earliestId)
+        if (entry) {
+          entry.nextRun += entry.ms
+          entry.callback()
+        }
+      }
+    }
+  }
+
+  return {
+    clock,
+    advanceBy,
+    activeIntervalCount: () => intervals.size,
+  }
+}
+
 function createHarness(overrides?: {
   routers?: PublicRouter[]
   plans?: Plan[]
   getRouters?: () => Promise<PublicRouter[]>
   getPlans?: () => Promise<Plan[]>
+  getTrialStatus?: (macAddress: string) => Promise<TrialStatus>
+  startTrial?: (request: StartTrialRequest) => Promise<TrialStartOutcome>
+  connect?: (sessionToken: string) => Promise<ConnectResult>
+  initialNow?: number
 }) {
   let routerCalls = 0
   let planCalls = 0
+  const trialStatusCalls: string[] = []
+  const startTrialCalls: StartTrialRequest[] = []
+  const connectCalls: string[] = []
   const routerSelections: string[] = []
   const redirects: string[] = []
   const notices: PortalNotice[] = []
+  const fakeClock = createFakeClock(overrides?.initialNow)
 
   const transport: CaptivePortalTransport = {
     async getRouters() {
@@ -76,6 +160,39 @@ function createHarness(overrides?: {
       }
       return overrides?.plans ?? [planA, planB]
     },
+    async getTrialStatus(macAddress) {
+      trialStatusCalls.push(macAddress)
+      if (overrides?.getTrialStatus) {
+        return overrides.getTrialStatus(macAddress)
+      }
+      return { status: 'ELIGIBLE', isEligible: true, inCooldown: false }
+    },
+    async startTrial(request) {
+      startTrialCalls.push(request)
+      if (overrides?.startTrial) {
+        return overrides.startTrial(request)
+      }
+      return {
+        kind: 'started',
+        session: {
+          id: 'trial-1',
+          sessionToken: 'tok-trial-1',
+          startTime: new Date(fakeClock.clock.now()).toISOString(),
+          endTime: new Date(fakeClock.clock.now() + 600_000).toISOString(),
+          durationMinutes: 10,
+        },
+      }
+    },
+    async connect(sessionToken) {
+      connectCalls.push(sessionToken)
+      if (overrides?.connect) {
+        return overrides.connect(sessionToken)
+      }
+      return {
+        planName: '10-Minute Free Trial',
+        endTime: new Date(fakeClock.clock.now() + 600_000).toISOString(),
+      }
+    },
   }
 
   const navigation: CaptivePortalNavigation = {
@@ -87,12 +204,6 @@ function createHarness(overrides?: {
     },
   }
 
-  const clock: CaptivePortalClock = {
-    now: () => 1_700_000_000_000,
-    setTimeout: () => () => {},
-    setInterval: () => () => {},
-  }
-
   const notifier: CaptivePortalNotifier = (notice) => {
     notices.push(notice)
   }
@@ -100,7 +211,7 @@ function createHarness(overrides?: {
   const portal = createCaptivePortalModule({
     transport,
     navigation,
-    clock,
+    clock: fakeClock.clock,
     notifier,
   })
 
@@ -109,6 +220,10 @@ function createHarness(overrides?: {
     notices,
     routerSelections,
     redirects,
+    trialStatusCalls,
+    startTrialCalls,
+    connectCalls,
+    fakeClock,
     getCallCounts: () => ({ routerCalls, planCalls }),
   }
 }
@@ -270,5 +385,290 @@ describe('captivePortalModule', () => {
 
     expect(portal.getSnapshot()).toBe(beforeDispose)
     expect(notifications).toBe(countBefore)
+  })
+
+  it('hydrates trial status when mac changes in syncQuery and deduplicates repeated mac', async () => {
+    const endTime = new Date(1_700_000_000_000 + 300_000).toISOString()
+    const { portal, trialStatusCalls } = createHarness({
+      getTrialStatus: async (mac) => {
+        if (mac === 'AA:BB:CC:DD:EE:01') {
+          return {
+            status: 'ACTIVE',
+            isEligible: false,
+            inCooldown: false,
+            session: {
+              id: 't-1',
+              sessionToken: 'tok-1',
+              startTime: new Date(1_700_000_000_000 - 300_000).toISOString(),
+              endTime,
+              routerId: 'router-1',
+            },
+          }
+        }
+        if (mac === 'AA:BB:CC:DD:EE:02') {
+          return {
+            status: 'COOLDOWN',
+            isEligible: false,
+            inCooldown: true,
+            remainingHours: 12,
+            remainingMinutes: 15,
+            remainingSeconds: 44100,
+          }
+        }
+        return { status: 'ELIGIBLE', isEligible: true, inCooldown: false }
+      },
+    })
+
+    await portal.syncQuery({ routerId: 'router-1', mac: 'AA:BB:CC:DD:EE:01' })
+    expect(trialStatusCalls).toEqual(['AA:BB:CC:DD:EE:01'])
+    expect(portal.getSnapshot().trialStatus?.status).toBe('ACTIVE')
+    expect(portal.getSnapshot().session).toEqual({
+      kind: 'trial',
+      status: 'ACTIVE',
+      planName: '10-Minute Free Trial',
+      endTime,
+    })
+    expect(portal.getSnapshot().trialExpiredBanner).toBe(false)
+
+    await portal.syncQuery({ routerId: 'router-2', macAddress: 'AA:BB:CC:DD:EE:01' })
+    expect(trialStatusCalls).toEqual(['AA:BB:CC:DD:EE:01'])
+
+    await portal.syncQuery({ routerId: 'router-1', macAddress: 'AA:BB:CC:DD:EE:02' })
+    expect(trialStatusCalls).toEqual(['AA:BB:CC:DD:EE:01', 'AA:BB:CC:DD:EE:02'])
+    expect(portal.getSnapshot().trialStatus?.status).toBe('COOLDOWN')
+    expect(portal.getSnapshot().session).toBeNull()
+    expect(portal.getSnapshot().trialExpiredBanner).toBe(true)
+
+    await portal.syncQuery({ routerId: 'router-1', mac: 'AA:BB:CC:DD:EE:03' })
+    expect(portal.getSnapshot().trialStatus?.status).toBe('ELIGIBLE')
+    expect(portal.getSnapshot().trialExpiredBanner).toBe(false)
+  })
+
+  it('rejects startTrial immediately with error notice when router or mac is missing', async () => {
+    const { portal, notices, startTrialCalls } = createHarness()
+
+    await portal.syncQuery({ mac: '00:11:22:33:44:55' })
+    await portal.startTrial()
+    expect(startTrialCalls).toHaveLength(0)
+    expect(notices).toEqual([
+      { level: 'error', message: 'Please select your hotspot location first' },
+    ])
+
+    portal.selectRouter('router-1')
+    await portal.syncQuery({ routerId: 'router-1' })
+    await portal.startTrial()
+    expect(startTrialCalls).toHaveLength(0)
+    expect(notices).toEqual([
+      { level: 'error', message: 'Please select your hotspot location first' },
+      { level: 'error', message: 'Device MAC address not detected from hotspot redirect' },
+    ])
+  })
+
+  it('activates free trial on startTrial success even if best-effort connect fails', async () => {
+    const { portal, notices, startTrialCalls, connectCalls } = createHarness({
+      connect: async () => {
+        throw new Error('Transient connect timeout')
+      },
+    })
+
+    await portal.syncQuery({
+      routerId: 'router-1',
+      mac: '00:11:22:33:44:55',
+      ip: '192.168.88.50',
+    })
+    await portal.startTrial()
+
+    expect(startTrialCalls).toEqual([
+      {
+        routerId: 'router-1',
+        macAddress: '00:11:22:33:44:55',
+        ipAddress: '192.168.88.50',
+      },
+    ])
+    expect(connectCalls).toEqual(['tok-trial-1'])
+
+    const snap = portal.getSnapshot()
+    expect(snap.trialLoading).toBe(false)
+    expect(snap.trialStatus?.status).toBe('ACTIVE')
+    expect(snap.session).toEqual({
+      kind: 'trial',
+      status: 'ACTIVE',
+      planName: '10-Minute Free Trial',
+      endTime: new Date(1_700_000_000_000 + 600_000).toISOString(),
+    })
+    expect(snap.checkout).toEqual({ phase: 'completed' })
+    expect(snap.trialExpiredBanner).toBe(false)
+    expect(notices).toEqual([{ level: 'success', message: '10-minute free trial activated!' }])
+
+    portal.dismissPayment()
+    expect(portal.getSnapshot().checkout).toEqual({ phase: 'idle' })
+  })
+
+  it('transitions trialStatus to COOLDOWN and emits error notice on startTrial cooldown outcome', async () => {
+    const { portal, notices } = createHarness({
+      startTrial: async () => ({
+        kind: 'cooldown',
+        remainingHours: 5,
+        remainingMinutes: 20,
+        remainingSeconds: 19200,
+        cooldownEndsAt: '2026-01-02T00:00:00.000Z',
+        message: 'Free trial in cooldown. Next trial available in 5h 20m.',
+      }),
+    })
+
+    await portal.syncQuery({ routerId: 'router-1', mac: '00:11:22:33:44:55' })
+    await portal.startTrial()
+
+    const snap = portal.getSnapshot()
+    expect(snap.trialLoading).toBe(false)
+    expect(snap.session).toBeNull()
+    expect(snap.checkout).toEqual({ phase: 'idle' })
+    expect(snap.trialStatus).toEqual({
+      status: 'COOLDOWN',
+      isEligible: false,
+      inCooldown: true,
+      remainingHours: 5,
+      remainingMinutes: 20,
+      remainingSeconds: 19200,
+      cooldownEndsAt: '2026-01-02T00:00:00.000Z',
+    })
+    expect(notices).toEqual([
+      { level: 'error', message: 'Free trial in cooldown. Next trial available in 5h 20m.' },
+    ])
+  })
+
+  it('drives 1s MM:SS countdown, sets isWarning at <= 120s, and fires single-fire expiry at 0', async () => {
+    const startNow = 1_700_000_000_000
+    const trialEnd = new Date(startNow + 122_000).toISOString()
+    const { portal, fakeClock } = createHarness({
+      initialNow: startNow,
+      startTrial: async () => ({
+        kind: 'started',
+        session: {
+          id: 'trial-1',
+          sessionToken: 'tok-trial-1',
+          startTime: new Date(startNow).toISOString(),
+          endTime: trialEnd,
+          durationMinutes: 10,
+        },
+      }),
+      connect: async () => ({
+        planName: '10-Minute Free Trial',
+        endTime: trialEnd,
+      }),
+    })
+
+    await portal.syncQuery({ routerId: 'router-1', mac: '00:11:22:33:44:55' })
+    await portal.startTrial()
+
+    expect(fakeClock.activeIntervalCount()).toBe(1)
+    expect(portal.getSnapshot().trialCountdown).toEqual({
+      display: '02:02',
+      remainingSeconds: 122,
+      isExpired: false,
+      isWarning: false,
+    })
+
+    fakeClock.advanceBy(1000)
+    expect(portal.getSnapshot().trialCountdown).toEqual({
+      display: '02:01',
+      remainingSeconds: 121,
+      isExpired: false,
+      isWarning: false,
+    })
+
+    fakeClock.advanceBy(1000)
+    expect(portal.getSnapshot().trialCountdown).toEqual({
+      display: '02:00',
+      remainingSeconds: 120,
+      isExpired: false,
+      isWarning: true,
+    })
+
+    fakeClock.advanceBy(119_000)
+    expect(portal.getSnapshot().trialCountdown).toEqual({
+      display: '00:01',
+      remainingSeconds: 1,
+      isExpired: false,
+      isWarning: true,
+    })
+    expect(portal.getSnapshot().session?.kind).toBe('trial')
+
+    let updatesAfterExpiry = 0
+    const unsubscribe = portal.subscribe(() => {
+      updatesAfterExpiry += 1
+    })
+
+    fakeClock.advanceBy(1000)
+    expect(updatesAfterExpiry).toBe(1)
+    expect(portal.getSnapshot().trialCountdown).toEqual({
+      display: '00:00',
+      remainingSeconds: 0,
+      isExpired: true,
+      isWarning: false,
+    })
+    expect(portal.getSnapshot().session).toBeNull()
+    expect(portal.getSnapshot().trialExpiredBanner).toBe(true)
+    expect(fakeClock.activeIntervalCount()).toBe(0)
+
+    fakeClock.advanceBy(5000)
+    expect(updatesAfterExpiry).toBe(1)
+    unsubscribe()
+  })
+
+  it('clears trial state when paid session activates and never disconnects paid session on trial expiry', async () => {
+    const startNow = 1_700_000_000_000
+    const paidEnd = new Date(startNow + 3_600_000).toISOString()
+    const { portal, fakeClock } = createHarness({ initialNow: startNow })
+
+    await portal.syncQuery({ routerId: 'router-1', mac: '00:11:22:33:44:55' })
+    await portal.startTrial()
+    expect(fakeClock.activeIntervalCount()).toBe(1)
+
+    portal.activatePaidSession('1 Hour Pass', paidEnd)
+
+    expect(fakeClock.activeIntervalCount()).toBe(0)
+    expect(portal.getSnapshot().trialStatus).toBeNull()
+    expect(portal.getSnapshot().trialExpiredBanner).toBe(false)
+    expect(portal.getSnapshot().trialCountdown).toEqual({
+      display: '',
+      remainingSeconds: 0,
+      isExpired: false,
+      isWarning: false,
+    })
+    expect(portal.getSnapshot().session).toEqual({
+      kind: 'paid',
+      status: 'ACTIVE',
+      planName: '1 Hour Pass',
+      endTime: paidEnd,
+    })
+
+    fakeClock.advanceBy(700_000)
+    expect(portal.getSnapshot().session).toEqual({
+      kind: 'paid',
+      status: 'ACTIVE',
+      planName: '1 Hour Pass',
+      endTime: paidEnd,
+    })
+    expect(portal.getSnapshot().trialExpiredBanner).toBe(false)
+  })
+
+  it('cancels active trial countdown interval cleanly on dispose', async () => {
+    const { portal, fakeClock } = createHarness()
+
+    await portal.syncQuery({ routerId: 'router-1', mac: '00:11:22:33:44:55' })
+    await portal.startTrial()
+    expect(fakeClock.activeIntervalCount()).toBe(1)
+
+    let notifications = 0
+    portal.subscribe(() => {
+      notifications += 1
+    })
+
+    portal.dispose()
+    expect(fakeClock.activeIntervalCount()).toBe(0)
+
+    fakeClock.advanceBy(10_000)
+    expect(notifications).toBe(0)
   })
 })

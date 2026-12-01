@@ -1,16 +1,10 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import { formatCurrency, formatDuration } from '../utils/formatters'
 import { publicAPI } from '../services/api'
 import toast from 'react-hot-toast'
-import type { Plan, TrialStatus } from '../types'
-import { useTrialCountdown } from '../hooks/useTrialCountdown'
+import type { Plan } from '../types'
 import { useCaptivePortal } from '../hooks/useCaptivePortal'
-
-interface ConnectedSessionInfo {
-  plan: string
-  endTime?: string
-}
 
 const CustomerPortal: React.FC = () => {
   const [searchParams] = useSearchParams()
@@ -22,16 +16,23 @@ const CustomerPortal: React.FC = () => {
     unrecognizedParam,
     loadingData,
     selectedPlan,
+    session,
+    checkout,
+    trialStatus,
+    trialCountdown,
+    trialLoading,
+    trialExpiredBanner,
     selectRouter,
     setChangingLocation,
     selectPlan,
+    startTrial,
+    dismissPayment,
+    activatePaidSession,
   } = useCaptivePortal()
 
   const [showPayment, setShowPayment] = useState(false)
   const [loading, setLoading] = useState(false)
   const [paymentStatus, setPaymentStatus] = useState<string | null>(null)
-  const [connectionStatus, setConnectionStatus] = useState('disconnected')
-  const [connectedSession, setConnectedSession] = useState<ConnectedSessionInfo | null>(null)
   const isPaymentConfirmedRef = useRef(false)
 
   const [guestPhone, setGuestPhone] = useState('')
@@ -40,14 +41,9 @@ const CustomerPortal: React.FC = () => {
   const [identityErrors, setIdentityErrors] = useState<{ phone?: string; email?: string }>({})
   const pendingPlanRef = useRef<Plan | null>(null)
 
-  const [trialStatus, setTrialStatus] = useState<TrialStatus | null>(null)
-  const [trialLoading, setTrialLoading] = useState(false)
-  const [trialExpiredBanner, setTrialExpiredBanner] = useState(false)
-
   const plansSectionRef = useRef<HTMLDivElement>(null)
 
   const clientMac = searchParams.get('mac') || searchParams.get('macAddress')
-  const clientIp = searchParams.get('ip') || searchParams.get('ipAddress')
 
   const paramPhone = searchParams.get('phone') || ''
   const paramEmail = searchParams.get('email') || ''
@@ -55,25 +51,6 @@ const CustomerPortal: React.FC = () => {
   const checkoutIdParam = searchParams.get('checkout_id')
   const paymentCancelledParam = searchParams.get('payment_cancelled') || searchParams.get('cancelled')
   const handledRedirectRef = useRef<string | null>(null)
-
-  const handleTrialExpired = useCallback(() => {
-    setTrialExpiredBanner(true)
-    setConnectionStatus('disconnected')
-    setConnectedSession(null)
-  }, [])
-
-  const activeTrialEndTime =
-    trialStatus?.status === 'ACTIVE' ? trialStatus.session?.endTime ?? null : null
-
-  const countdown = useTrialCountdown(activeTrialEndTime, handleTrialExpired)
-
-  useEffect(() => {
-    if (countdown.isExpired && trialStatus?.status === 'ACTIVE') {
-      setTrialExpiredBanner(true)
-      setConnectionStatus('disconnected')
-      setConnectedSession(null)
-    }
-  }, [countdown.isExpired, trialStatus?.status])
 
   useEffect(() => {
     if (checkoutIdParam && handledRedirectRef.current !== `checkout:${checkoutIdParam}`) {
@@ -95,32 +72,6 @@ const CustomerPortal: React.FC = () => {
       toast.error('Payment cancelled — try again')
     }
   }, [checkoutIdParam, paymentCancelledParam])
-
-  useEffect(() => {
-    if (clientMac) {
-      publicAPI
-        .getTrialStatus(clientMac)
-        .then((res) => {
-          if (res.success && res.data) {
-            setTrialStatus(res.data)
-            if (res.data.status === 'ACTIVE' && res.data.session) {
-              setConnectionStatus('connected')
-              setConnectedSession({
-                plan: '10-Minute Free Trial',
-                endTime: res.data.session.endTime,
-              })
-            } else if (res.data.status === 'COOLDOWN') {
-              const endedWithinCooldown = !res.data.session
-              if (endedWithinCooldown) {
-                setTrialExpiredBanner(true)
-              }
-            }
-          }
-        })
-        .catch(() => {
-        })
-    }
-  }, [clientMac])
 
   const handlePay = async (plan: Plan) => {
     const effectivePhone = guestPhone || paramPhone
@@ -212,8 +163,6 @@ const CustomerPortal: React.FC = () => {
             setPaymentStatus('completed')
             setLoading(false)
             toast.success('Payment confirmed!')
-            setTrialExpiredBanner(false)
-            setTrialStatus(null)
 
             const resolvedPlan = plan || payment?.plan
             if (sessionToken) {
@@ -256,17 +205,9 @@ const CustomerPortal: React.FC = () => {
   }
 
   const markPaidSessionConnected = (planName: string, endTime: string) => {
-    setConnectionStatus('connected')
     setPaymentStatus('connected')
-    setTrialStatus(null)
-    setConnectedSession({
-      plan: planName,
-      endTime,
-    })
+    activatePaidSession(planName, endTime)
   }
-
-  const isTrialSession = (session: ConnectedSessionInfo | null): boolean =>
-    session?.plan === '10-Minute Free Trial'
 
   const connectToInternet = async (sessionToken: string, plan?: Plan) => {
     const durationHours = plan?.duration ?? 1
@@ -282,66 +223,9 @@ const CustomerPortal: React.FC = () => {
     }
   }
 
-  const handleStartTrial = async () => {
-    if (!selectedRouter) {
-      toast.error('Please select your hotspot location first')
-      return
-    }
-
-    if (!clientMac) {
-      toast.error('Device MAC address not detected from hotspot redirect')
-      return
-    }
-
-    try {
-      setTrialLoading(true)
-      const res = await publicAPI.startTrial({
-        routerId: selectedRouter.id,
-        macAddress: clientMac,
-        ipAddress: clientIp || undefined,
-      })
-
-      if (res.success && res.data) {
-        await publicAPI.connect({ sessionToken: res.data.session.sessionToken }).catch(() => {})
-
-        setConnectionStatus('connected')
-        setPaymentStatus('connected')
-        setConnectedSession({
-          plan: '10-Minute Free Trial',
-          endTime: res.data.session.endTime,
-        })
-        setShowPayment(true)
-        toast.success('10-minute free trial activated!')
-        setTrialStatus({
-          status: 'ACTIVE',
-          isEligible: false,
-          inCooldown: false,
-          session: res.data.session,
-        })
-      }
-    } catch (err: any) {
-      const resp = err.response?.data
-      if (resp?.inCooldown) {
-        setTrialStatus({
-          status: 'COOLDOWN',
-          isEligible: false,
-          inCooldown: true,
-          remainingHours: resp.remainingHours,
-          remainingMinutes: resp.remainingMinutes,
-          remainingSeconds: resp.remainingSeconds,
-          cooldownEndsAt: resp.cooldownEndsAt,
-        })
-        toast.error(
-          resp.error ||
-            `Free trial in cooldown. Next trial available in ${resp.remainingHours ?? 0}h ${resp.remainingMinutes ?? 0}m.`
-        )
-      } else {
-        toast.error(resp?.error || err.message || 'Failed to activate trial')
-      }
-    } finally {
-      setTrialLoading(false)
-    }
-  }
+  const isPaymentModalOpen = showPayment || checkout.phase !== 'idle'
+  const effectivePaymentStatus =
+    paymentStatus ?? (checkout.phase === 'idle' ? null : checkout.phase)
 
   const scrollToPlans = () => {
     plansSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -384,7 +268,7 @@ const CustomerPortal: React.FC = () => {
 
           <div className="flex items-center gap-4">
             <div className="bg-surface-dim border border-border-subtle rounded-control px-2.5 py-1 text-xs flex items-center gap-2">
-              <span className={`w-2 h-2 rounded-full ${connectionStatus === 'connected' ? 'bg-status-success animate-pulse' : 'bg-status-success animate-pulse'}`}></span>
+              <span className="w-2 h-2 rounded-full bg-status-success animate-pulse"></span>
               <span className="text-text-secondary font-medium">
                 {selectedRouter ? (selectedRouter.location || selectedRouter.name) : 'No Hotspot Selected'}
               </span>
@@ -407,13 +291,13 @@ const CustomerPortal: React.FC = () => {
         </div>
       </header>
 
-      {trialStatus?.status === 'ACTIVE' && !countdown.isExpired && (
+      {session?.kind === 'trial' && !trialCountdown.isExpired && (
         <div
           role="status"
           aria-live="polite"
           aria-label="Trial countdown"
           className={`sticky top-16 z-30 w-full border-b shadow-sm transition-colors duration-700 ${
-            countdown.isWarning
+            trialCountdown.isWarning
               ? 'bg-red-50 border-red-200'
               : 'bg-amber-50 border-amber-200'
           }`}
@@ -422,17 +306,17 @@ const CustomerPortal: React.FC = () => {
             <div className="flex items-center gap-2.5 min-w-0">
               <span
                 className={`material-symbols-outlined text-[20px] shrink-0 ${
-                  countdown.isWarning ? 'text-red-500' : 'text-amber-600'
+                  trialCountdown.isWarning ? 'text-red-500' : 'text-amber-600'
                 }`}
               >
                 timer
               </span>
               <span
                 className={`text-xs font-medium leading-snug ${
-                  countdown.isWarning ? 'text-red-700' : 'text-amber-800'
+                  trialCountdown.isWarning ? 'text-red-700' : 'text-amber-800'
                 }`}
               >
-                {countdown.isWarning
+                {trialCountdown.isWarning
                   ? 'Trial ending soon — buy a plan to stay connected!'
                   : 'You\'re on a 10-minute free trial. Buy a plan before time runs out.'}
               </span>
@@ -440,18 +324,18 @@ const CustomerPortal: React.FC = () => {
 
             <span
               className={`font-mono font-bold tabular-nums text-lg shrink-0 ${
-                countdown.isWarning ? 'text-red-600 animate-pulse' : 'text-amber-700'
+                trialCountdown.isWarning ? 'text-red-600 animate-pulse' : 'text-amber-700'
               }`}
               data-testid="trial-countdown"
             >
-              {countdown.display}
+              {trialCountdown.display}
             </span>
 
             <button
               type="button"
               onClick={scrollToPlans}
               className={`shrink-0 px-3 py-1.5 rounded-control text-xs font-semibold transition-colors shadow-sm ${
-                countdown.isWarning
+                trialCountdown.isWarning
                   ? 'bg-red-600 hover:bg-red-700 text-white'
                   : 'bg-amber-600 hover:bg-amber-700 text-white'
               }`}
@@ -558,7 +442,7 @@ const CustomerPortal: React.FC = () => {
           </p>
         </section>
 
-        {connectionStatus === 'connected' && connectedSession && !isTrialSession(connectedSession) && (
+        {session?.kind === 'paid' && (
           <div
             data-testid="paid-plan-active-banner"
             className="mb-8 p-5 rounded-card border border-status-success-border bg-status-success-bg/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-card"
@@ -576,15 +460,15 @@ const CustomerPortal: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-text-secondary mt-0.5">
-                  Plan: <span className="font-semibold text-text-primary">{connectedSession.plan}</span> • Expires:{' '}
-                  <span className="font-mono tabular-nums text-text-primary">{formatExpiry(connectedSession.endTime)}</span>
+                  Plan: <span className="font-semibold text-text-primary">{session.planName}</span> • Expires:{' '}
+                  <span className="font-mono tabular-nums text-text-primary">{formatExpiry(session.endTime)}</span>
                 </p>
               </div>
             </div>
           </div>
         )}
 
-        {selectedRouter && !(connectionStatus === 'connected' && connectedSession && !isTrialSession(connectedSession)) && (
+        {selectedRouter && session?.kind !== 'paid' && (
           <div className="mb-8 p-5 rounded-card border border-primary/20 bg-primary/5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-card">
             <div className="flex items-start sm:items-center gap-3.5">
               <div className="w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0">
@@ -614,7 +498,7 @@ const CustomerPortal: React.FC = () => {
               ) : (
                 <button
                   type="button"
-                  onClick={handleStartTrial}
+                  onClick={() => void startTrial()}
                   disabled={trialLoading || !selectedRouter}
                   className="w-full sm:w-auto px-5 py-2.5 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-xs flex items-center justify-center gap-2 transition-colors shadow-sm disabled:opacity-50"
                 >
@@ -924,15 +808,16 @@ const CustomerPortal: React.FC = () => {
         </div>
       )}
 
-      {showPayment && (
+      {isPaymentModalOpen && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-150">
           <div className="bg-surface-card rounded-card border border-border-subtle shadow-card p-6 max-w-sm w-full relative">
             <button
               onClick={() => {
                 setShowPayment(false)
-                if (paymentStatus === 'cancelled') {
+                if (paymentStatus === 'cancelled' || paymentStatus === 'connected') {
                   setPaymentStatus(null)
                 }
+                dismissPayment()
               }}
               className="absolute top-4 right-4 text-text-muted hover:text-text-primary p-1 rounded transition-colors"
               aria-label="Close"
@@ -940,7 +825,7 @@ const CustomerPortal: React.FC = () => {
               <span className="material-symbols-outlined text-[18px]">close</span>
             </button>
 
-            {paymentStatus === 'initiating' && (
+            {effectivePaymentStatus === 'initiating' && (
               <div className="space-y-4">
                 <div>
                   <span className="text-xs font-semibold text-primary uppercase tracking-wider micro-label">
@@ -964,7 +849,7 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {paymentStatus === 'verifying' && (
+            {effectivePaymentStatus === 'verifying' && (
               <div className="py-8 text-center">
                 <div className="w-8 h-8 rounded-full border-2 border-primary border-t-transparent animate-spin mx-auto mb-3"></div>
                 <h5 className="text-sm font-semibold text-text-primary mb-1">Confirming Payment</h5>
@@ -974,7 +859,7 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {paymentStatus === 'cancelled' && (
+            {effectivePaymentStatus === 'cancelled' && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-status-warning-bg text-status-warning flex items-center justify-center mx-auto mb-3">
                   <span className="material-symbols-outlined text-[24px]">warning</span>
@@ -986,6 +871,7 @@ const CustomerPortal: React.FC = () => {
                   onClick={() => {
                     setPaymentStatus(null)
                     setShowPayment(false)
+                    dismissPayment()
                   }}
                   className="w-full h-10 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-xs flex items-center justify-center transition-colors shadow-sm"
                 >
@@ -994,7 +880,7 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {(paymentStatus === 'completed' || paymentStatus === 'connected') && (
+            {(effectivePaymentStatus === 'completed' || effectivePaymentStatus === 'connected') && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-status-success-bg text-status-success flex items-center justify-center mx-auto mb-3">
                   <span className="material-symbols-outlined text-[24px]">check</span>
@@ -1006,13 +892,13 @@ const CustomerPortal: React.FC = () => {
                   <div className="flex justify-between items-center">
                     <span className="text-text-muted">Plan Name:</span>
                     <span className="font-semibold text-text-primary">
-                      {connectedSession?.plan || selectedPlan?.name}
+                      {session?.planName || selectedPlan?.name}
                     </span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-text-muted">Session Expiry:</span>
                     <span className="font-mono font-medium text-status-success tabular-nums">
-                      {formatExpiry(connectedSession?.endTime)}
+                      {formatExpiry(session?.endTime)}
                     </span>
                   </div>
                   <div className="flex justify-between items-center">
@@ -1028,6 +914,8 @@ const CustomerPortal: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setShowPayment(false)
+                    setPaymentStatus(null)
+                    dismissPayment()
                     selectPlan(null)
                   }}
                   className="w-full h-10 rounded-control bg-status-success hover:bg-emerald-700 text-white font-medium text-xs flex items-center justify-center gap-1 transition-colors shadow-sm"
@@ -1037,7 +925,7 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {paymentStatus === 'failed' && (
+            {effectivePaymentStatus === 'failed' && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-status-danger-bg text-status-danger flex items-center justify-center mx-auto mb-3">
                   <span className="material-symbols-outlined text-[24px]">error_outline</span>
@@ -1049,6 +937,7 @@ const CustomerPortal: React.FC = () => {
                   onClick={() => {
                     setPaymentStatus(null)
                     setShowPayment(false)
+                    dismissPayment()
                   }}
                   className="w-full h-10 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-xs flex items-center justify-center transition-colors shadow-sm"
                 >
@@ -1057,7 +946,7 @@ const CustomerPortal: React.FC = () => {
               </div>
             )}
 
-            {paymentStatus === 'timeout' && (
+            {effectivePaymentStatus === 'timeout' && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-status-warning-bg text-status-warning flex items-center justify-center mx-auto mb-3">
                   <span className="material-symbols-outlined text-[24px]">schedule</span>

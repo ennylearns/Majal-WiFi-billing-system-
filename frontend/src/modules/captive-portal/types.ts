@@ -148,5 +148,8 @@ export interface CaptivePortalModule {
   selectRouter(routerId: string): void
   setChangingLocation(open: boolean): void
   selectPlan(plan: Plan | null): void
+  startTrial(): Promise<void>
+  dismissPayment(): void
+  activatePaidSession(planName: string, endTime: string): void
   dispose(): void
 }

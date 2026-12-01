@@ -9,6 +9,9 @@ vi.mock('../services/api', () => ({
   publicAPI: {
     getRouters: vi.fn(),
     getPlans: vi.fn(),
+    getTrialStatus: vi.fn(),
+    startTrial: vi.fn(),
+    connect: vi.fn(),
   },
 }))
 
@@ -72,6 +75,9 @@ describe('useCaptivePortal', () => {
       selectRouter: vi.fn(),
       setChangingLocation: vi.fn(),
       selectPlan: vi.fn(),
+      startTrial: vi.fn().mockResolvedValue(undefined),
+      dismissPayment: vi.fn(),
+      activatePaidSession: vi.fn(),
       dispose: disposeSpy,
     }
 
