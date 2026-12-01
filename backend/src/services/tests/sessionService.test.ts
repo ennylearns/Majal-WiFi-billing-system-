@@ -1,7 +1,7 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { RouterOSAPI } from 'node-routeros';
-import { SessionService, SessionCleanupResult } from '../sessionService';
+import { SessionNotFoundError, SessionService, SessionCleanupResult } from '../sessionService';
 import { FakeHotspot, HotspotClientFactory, MikrotikHotspot } from '../hotspotClient';
 import { createMockPrisma } from '../../test-utils/mockPrisma';
 
@@ -290,7 +290,7 @@ describe('SessionService.terminateSession - MikroTik timeout & resilience', () =
     assert.equal(updatedStatus, 'TERMINATED');
   });
 
-  test('throws when session does not exist in DB', async () => {
+  test('throws SessionNotFoundError when session does not exist in DB', async () => {
     const mockPrisma = {
       session: {
         findUnique: async () => null,
@@ -300,7 +300,13 @@ describe('SessionService.terminateSession - MikroTik timeout & resilience', () =
     const svc = new SessionService(mockPrisma);
     await assert.rejects(
       async () => svc.terminateSession('nonexistent-id'),
-      /Session not found/
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.ok(err instanceof SessionNotFoundError);
+        assert.equal(err.name, 'SessionNotFoundError');
+        assert.equal(err.message, 'Session not found');
+        return true;
+      }
     );
   });
 });
@@ -590,5 +596,88 @@ describe('SessionService - UserSessionCollaborator methods', () => {
     assert.ok(updated2?.endTime instanceof Date);
     assert.equal(unchangedExpired?.status, 'EXPIRED');
     assert.equal(unchangedOther?.status, 'ACTIVE');
+  });
+});
+
+describe('SessionService.listSessions', () => {
+  test('returns paginated sessions ordered by startTime desc with user/plan summaries, status filtering, and numeric dataUsed', async () => {
+    const mockPrisma = createMockPrisma();
+    const user = await mockPrisma.user.create({
+      data: {
+        phone: '+254700300001',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        role: 'CUSTOMER',
+        isActive: true,
+      },
+    });
+    const plan = await mockPrisma.plan.create({
+      data: {
+        name: 'Daily Unlimited',
+        price: 250,
+        duration: 24,
+        dataLimit: '10GB',
+        speedLimit: '20Mbps',
+      },
+    });
+
+    await mockPrisma.session.create({
+      data: {
+        userId: user.id,
+        planId: plan.id,
+        sessionToken: 'tok-1',
+        status: 'ACTIVE',
+        dataUsed: BigInt(100),
+        startTime: new Date('2026-02-01T10:00:00Z'),
+      },
+    });
+    await mockPrisma.session.create({
+      data: {
+        userId: user.id,
+        planId: plan.id,
+        sessionToken: 'tok-2',
+        status: 'TERMINATED',
+        dataUsed: BigInt(2048),
+        startTime: new Date('2026-02-02T10:00:00Z'),
+      },
+    });
+    await mockPrisma.session.create({
+      data: {
+        userId: user.id,
+        planId: plan.id,
+        sessionToken: 'tok-3',
+        status: 'ACTIVE',
+        dataUsed: BigInt(4096),
+        startTime: new Date('2026-02-03T10:00:00Z'),
+      },
+    });
+
+    const svc = new SessionService(mockPrisma);
+
+    const page1 = await svc.listSessions({ page: 1, limit: 2 });
+    assert.equal(page1.sessions.length, 2);
+    assert.deepEqual(page1.pagination, { page: 1, limit: 2, total: 3, pages: 2 });
+    assert.equal(page1.sessions[0].sessionToken, 'tok-3');
+    assert.equal(page1.sessions[0].dataUsed, 4096);
+    assert.equal(typeof page1.sessions[0].dataUsed, 'number');
+    assert.deepEqual(page1.sessions[0].user, {
+      phone: '+254700300001',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+    });
+    assert.deepEqual(page1.sessions[0].plan, {
+      name: 'Daily Unlimited',
+      price: 250,
+    });
+    assert.equal(page1.sessions[1].sessionToken, 'tok-2');
+
+    const page2 = await svc.listSessions({ page: 2, limit: 2 });
+    assert.equal(page2.sessions.length, 1);
+    assert.equal(page2.sessions[0].sessionToken, 'tok-1');
+
+    const activeOnly = await svc.listSessions({ status: 'ACTIVE' });
+    assert.equal(activeOnly.sessions.length, 2);
+    assert.deepEqual(activeOnly.pagination, { page: 1, limit: 20, total: 2, pages: 1 });
+    assert.ok(activeOnly.sessions.every((s) => s.status === 'ACTIVE'));
   });
 });

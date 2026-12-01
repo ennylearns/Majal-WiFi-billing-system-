@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, Session } from '@prisma/client';
 import {
   HotspotClientFactory,
   HotspotRouterRecord,
@@ -37,6 +37,13 @@ export function calculateCooldownRemaining(remainingMs: number): CooldownRemaini
     remainingHours: Math.floor(safeMs / (1000 * 60 * 60)),
     remainingMinutes: Math.floor((safeMs % (1000 * 60 * 60)) / (1000 * 60)),
   };
+}
+
+export class SessionNotFoundError extends Error {
+  constructor(message = 'Session not found') {
+    super(message);
+    this.name = 'SessionNotFoundError';
+  }
 }
 
 export class TrialCooldownError extends Error {
@@ -133,6 +140,35 @@ export interface UserSessionRecord extends UserSessionSummary {
   plan: UserSessionPlanSummary | null;
   router: UserSessionRouterSummary | null;
 }
+export interface ListSessionsParams {
+  page?: number;
+  limit?: number;
+  status?: string;
+}
+
+export type SessionListItem = Omit<Session, 'dataUsed'> & {
+  dataUsed: number;
+  user: {
+    phone: string;
+    firstName: string | null;
+    lastName: string | null;
+  } | null;
+  plan: {
+    name: string;
+    price: number;
+  } | null;
+};
+
+export interface ListSessionsResult {
+  sessions: SessionListItem[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    pages: number;
+  };
+}
+
 export interface SessionCleanupResult {
   inspected: number;
   cleaned: number;
@@ -459,7 +495,7 @@ export class SessionService {
       });
 
       if (!session) {
-        throw new Error('Session not found');
+        throw new SessionNotFoundError();
       }
 
       let router: HotspotRouterRecord | null = null;
@@ -560,6 +596,60 @@ export class SessionService {
     } catch (error) {
       console.error('Error updating session usage:', error);
     }
+  }
+
+  async listSessions(params: ListSessionsParams = {}): Promise<ListSessionsResult> {
+    const page =
+      params.page !== undefined && Number.isFinite(params.page) && params.page > 0
+        ? Math.floor(params.page)
+        : 1;
+    const limit =
+      params.limit !== undefined && Number.isFinite(params.limit) && params.limit > 0
+        ? Math.floor(params.limit)
+        : 20;
+    const skip = (page - 1) * limit;
+    const status = params.status?.trim();
+    const where = status ? { status } : {};
+
+    const [sessions, total] = await Promise.all([
+      this.prisma.session.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { startTime: 'desc' },
+        include: {
+          user: {
+            select: {
+              phone: true,
+              firstName: true,
+              lastName: true,
+            },
+          },
+          plan: {
+            select: {
+              name: true,
+              price: true,
+            },
+          },
+        },
+      }),
+      this.prisma.session.count({ where }),
+    ]);
+
+    const formattedSessions: SessionListItem[] = sessions.map((session) => ({
+      ...session,
+      dataUsed: Number(session.dataUsed),
+    }));
+
+    return {
+      sessions: formattedSessions,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+      },
+    };
   }
 
   async listUserSessions(userId: string): Promise<UserSessionRecord[]> {
