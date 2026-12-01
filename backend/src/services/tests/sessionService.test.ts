@@ -1,7 +1,7 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { RouterOSAPI } from 'node-routeros';
-import { SessionNotFoundError, SessionService, sessionCleanup } from '../sessionService';
+import { SessionNotFoundError, SessionService, SessionCleanupResult } from '../sessionService';
 import { FakeHotspot, HotspotClientFactory, MikrotikHotspot } from '../hotspotClient';
 import { createMockPrisma } from '../../test-utils/mockPrisma';
 
@@ -311,31 +311,171 @@ describe('SessionService.terminateSession - MikroTik timeout & resilience', () =
   });
 });
 
-describe('sessionCleanup - batch resilience', () => {
-  test('continues processing remaining sessions even if one termination fails', async () => {
-    const terminatedSessionIds: string[] = [];
-
-    const mockPrisma = {
-      session: {
-        findMany: async () => [
-          { id: 'sess-fail', userId: 'user-1' },
-          { id: 'sess-ok', userId: 'user-2' },
-        ],
+describe('SessionService.cleanupExpiredSessions', () => {
+  test('terminates only expired ACTIVE sessions, removes hotspot users, and returns cleanup counts', async () => {
+    const mockPrisma = createMockPrisma();
+    const router = await mockPrisma.router.create({
+      data: {
+        name: 'Cleanup Router',
+        location: 'Zone A',
+        host: '10.250.0.10',
+        username: 'admin',
+        password: 'pw',
       },
-    } as any;
+    });
 
-    const mockSessionService = {
-      terminateSession: async (id: string) => {
-        if (id === 'sess-fail') {
-          throw new Error('Database locked / unexpected failure');
-        }
-        terminatedSessionIds.push(id);
+    const now = Date.now();
+    const expired1 = await mockPrisma.session.create({
+      data: {
+        routerId: router.id,
+        sessionToken: 'tok-expired-1',
+        status: 'ACTIVE',
+        startTime: new Date(now - 7200_000),
+        endTime: new Date(now - 3600_000),
       },
-    } as any;
+    });
+    const expired2 = await mockPrisma.session.create({
+      data: {
+        routerId: router.id,
+        sessionToken: 'tok-expired-2',
+        status: 'ACTIVE',
+        startTime: new Date(now - 3600_000),
+        endTime: new Date(now - 60_000),
+      },
+    });
+    const stillActive = await mockPrisma.session.create({
+      data: {
+        routerId: router.id,
+        sessionToken: 'tok-active',
+        status: 'ACTIVE',
+        startTime: new Date(now - 60_000),
+        endTime: new Date(now + 3600_000),
+      },
+    });
+    const alreadyTerminated = await mockPrisma.session.create({
+      data: {
+        routerId: router.id,
+        sessionToken: 'tok-already-terminated',
+        status: 'TERMINATED',
+        startTime: new Date(now - 7200_000),
+        endTime: new Date(now - 3600_000),
+      },
+    });
 
-    await sessionCleanup(mockSessionService, mockPrisma);
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.createHotspotUser('tok-expired-1', 'tok-expired-1', 'plan_1');
+    await fakeHotspot.createHotspotUser('tok-expired-2', 'tok-expired-2', 'plan_1');
+    await fakeHotspot.createHotspotUser('tok-active', 'tok-active', 'plan_1');
 
-    assert.deepEqual(terminatedSessionIds, ['sess-ok']);
+    const svc = new SessionService(mockPrisma, () => fakeHotspot);
+    const result: SessionCleanupResult = await svc.cleanupExpiredSessions();
+
+    assert.deepEqual(result, { inspected: 2, cleaned: 2, failed: 0 });
+    assert.equal((await mockPrisma.session.findUnique({ where: { id: expired1.id } }))?.status, 'TERMINATED');
+    assert.equal((await mockPrisma.session.findUnique({ where: { id: expired2.id } }))?.status, 'TERMINATED');
+    assert.equal((await mockPrisma.session.findUnique({ where: { id: stillActive.id } }))?.status, 'ACTIVE');
+    assert.equal((await mockPrisma.session.findUnique({ where: { id: alreadyTerminated.id } }))?.status, 'TERMINATED');
+    assert.equal(fakeHotspot.users.has('tok-expired-1'), false);
+    assert.equal(fakeHotspot.users.has('tok-expired-2'), false);
+    assert.equal(fakeHotspot.users.has('tok-active'), true);
+  });
+
+  test('continues processing remaining sessions when one termination fails and reports inspected/cleaned/failed counts', async () => {
+    const mockPrisma = createMockPrisma();
+    const router = await mockPrisma.router.create({
+      data: {
+        name: 'Batch Router',
+        location: 'Zone B',
+        host: '10.250.0.11',
+        username: 'admin',
+        password: 'pw',
+      },
+    });
+
+    const now = Date.now();
+    const expiredFail = await mockPrisma.session.create({
+      data: {
+        routerId: router.id,
+        sessionToken: 'tok-fail',
+        status: 'ACTIVE',
+        startTime: new Date(now - 7200_000),
+        endTime: new Date(now - 3600_000),
+      },
+    });
+    const expiredOk = await mockPrisma.session.create({
+      data: {
+        routerId: router.id,
+        sessionToken: 'tok-ok',
+        status: 'ACTIVE',
+        startTime: new Date(now - 7200_000),
+        endTime: new Date(now - 1800_000),
+      },
+    });
+
+    const origUpdate = mockPrisma.session.update.bind(mockPrisma.session);
+    (mockPrisma.session as any).update = async (args: any) => {
+      if (args?.where?.id === expiredFail.id) {
+        throw new Error('Database locked');
+      }
+      return origUpdate(args);
+    };
+
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.createHotspotUser('tok-fail', 'tok-fail', 'plan_1');
+    await fakeHotspot.createHotspotUser('tok-ok', 'tok-ok', 'plan_1');
+
+    const svc = new SessionService(mockPrisma, () => fakeHotspot);
+    const result = await svc.cleanupExpiredSessions();
+
+    assert.deepEqual(result, { inspected: 2, cleaned: 1, failed: 1 });
+    assert.equal((await mockPrisma.session.findUnique({ where: { id: expiredFail.id } }))?.status, 'ACTIVE');
+    assert.equal((await mockPrisma.session.findUnique({ where: { id: expiredOk.id } }))?.status, 'TERMINATED');
+    assert.equal(fakeHotspot.users.has('tok-ok'), false);
+  });
+
+  test('marks expired session TERMINATED in DB first even when Hotspot removal fails', async () => {
+    const mockPrisma = createMockPrisma();
+    const router = await mockPrisma.router.create({
+      data: {
+        name: 'Offline Router',
+        location: 'Zone C',
+        host: '10.250.0.12',
+        username: 'admin',
+        password: 'pw',
+      },
+    });
+
+    const now = Date.now();
+    const expired = await mockPrisma.session.create({
+      data: {
+        routerId: router.id,
+        sessionToken: 'tok-offline-router',
+        status: 'ACTIVE',
+        startTime: new Date(now - 7200_000),
+        endTime: new Date(now - 60_000),
+      },
+    });
+
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.createHotspotUser('tok-offline-router', 'tok-offline-router', 'plan_1');
+    fakeHotspot.setOperationError('removeHotspotUser', new Error('Router unreachable'));
+
+    const warnings: unknown[][] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args);
+    };
+
+    try {
+      const svc = new SessionService(mockPrisma, () => fakeHotspot);
+      const result = await svc.cleanupExpiredSessions();
+
+      assert.deepEqual(result, { inspected: 1, cleaned: 1, failed: 0 });
+      assert.equal((await mockPrisma.session.findUnique({ where: { id: expired.id } }))?.status, 'TERMINATED');
+      assert.ok(warnings.some((args) => String(args[0]).includes('Failed to remove hotspot user tok-offline-router')));
+    } finally {
+      console.warn = origWarn;
+    }
   });
 });
 

@@ -140,7 +140,6 @@ export interface UserSessionRecord extends UserSessionSummary {
   plan: UserSessionPlanSummary | null;
   router: UserSessionRouterSummary | null;
 }
-
 export interface ListSessionsParams {
   page?: number;
   limit?: number;
@@ -168,6 +167,12 @@ export interface ListSessionsResult {
     total: number;
     pages: number;
   };
+}
+
+export interface SessionCleanupResult {
+  inspected: number;
+  cleaned: number;
+  failed: number;
 }
 
 export class SessionService {
@@ -697,45 +702,55 @@ export class SessionService {
     return activeSessions.length;
   }
 
+  async cleanupExpiredSessions(): Promise<SessionCleanupResult> {
+    try {
+      const expiredSessions = await this.prisma.session.findMany({
+        where: {
+          status: 'ACTIVE',
+          endTime: {
+            lt: new Date(),
+          },
+        },
+      });
+
+      let cleaned = 0;
+      let failed = 0;
+
+      for (const session of expiredSessions) {
+        try {
+          await this.terminateSession(session.id);
+          cleaned++;
+        } catch (sessionError) {
+          failed++;
+          console.error(`Failed to cleanup expired session ${session.id}:`, sessionError);
+        }
+      }
+
+      if (expiredSessions.length > 0) {
+        console.log(`🧹 Cleaned up ${cleaned}/${expiredSessions.length} expired sessions`);
+      }
+
+      return {
+        inspected: expiredSessions.length,
+        cleaned,
+        failed,
+      };
+    } catch (error) {
+      console.error('Error during session cleanup:', error);
+      return {
+        inspected: 0,
+        cleaned: 0,
+        failed: 0,
+      };
+    }
+  }
+
   private parseSpeedLimit(speedLimit: string): string {
     const speed = speedLimit.replace(/[^\d]/g, '');
     const unit = speedLimit.includes('Gbps') ? 'G' : 'M';
     return `${speed}${unit}/${speed}${unit}`;
   }
 }
-
-export const sessionCleanup = async (
-  sessionServiceInstance?: SessionService,
-  prismaClient: PrismaClient = defaultPrisma
-): Promise<void> => {
-  const service = sessionServiceInstance ?? defaultSessionService;
-  try {
-    const expiredSessions = await prismaClient.session.findMany({
-      where: {
-        status: 'ACTIVE',
-        endTime: {
-          lt: new Date(),
-        },
-      },
-    });
-
-    let cleanedCount = 0;
-    for (const session of expiredSessions) {
-      try {
-        await service.terminateSession(session.id);
-        cleanedCount++;
-      } catch (sessionError) {
-        console.error(`Failed to cleanup expired session ${session.id}:`, sessionError);
-      }
-    }
-
-    if (expiredSessions.length > 0) {
-      console.log(`🧹 Cleaned up ${cleanedCount}/${expiredSessions.length} expired sessions`);
-    }
-  } catch (error) {
-    console.error('Error during session cleanup:', error);
-  }
-};
 
 const defaultSessionService = new SessionService();
 export default defaultSessionService;
