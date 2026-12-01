@@ -123,6 +123,20 @@ export interface UserSessionSummary {
   router?: UserSessionRouterSummary | null;
 }
 
+export interface FulfillPaidSessionParams {
+  userId: string;
+  planId: string;
+  macAddress?: string | null;
+  phone?: string;
+  email?: string;
+}
+
+export interface FulfillPaidSessionResult {
+  session: any;
+  sessionToken: string;
+  outcome: 'reused' | 'upgraded' | 'created';
+}
+
 export interface UserSessionRecord extends UserSessionSummary {
   userId: string | null;
   planId: string | null;
@@ -187,7 +201,138 @@ export class SessionService {
     this.hotspotClientFactory = hotspotClientFactory;
   }
 
-  async createSession(userId: string, planId: string, sessionToken: string, phone?: string, email?: string): Promise<any> {
+  generateSessionToken(): string {
+    return crypto.randomBytes(16).toString('hex');
+  }
+
+  async findActiveSessionForFulfillment(params: {
+    userId: string;
+    planId: string;
+    macAddress?: string | null;
+  }): Promise<any | null> {
+    const { userId, planId, macAddress } = params;
+    const orClauses: any[] = [{ userId, planId, status: 'ACTIVE' }];
+    const resolvedMac =
+      macAddress && isValidMac(macAddress)
+        ? normalizeMac(macAddress)
+        : typeof macAddress === 'string' && macAddress.trim()
+        ? macAddress.trim()
+        : null;
+
+    if (resolvedMac) {
+      orClauses.push({ macAddress: resolvedMac, planId, status: 'ACTIVE' });
+    }
+
+    return this.prisma.session.findFirst({
+      where: {
+        OR: orClauses,
+      },
+      orderBy: { startTime: 'desc' },
+    });
+  }
+
+  async fulfillPaidSession(params: FulfillPaidSessionParams): Promise<FulfillPaidSessionResult> {
+    const { userId, planId, macAddress, phone, email } = params;
+    const existingSession = await this.findActiveSessionForFulfillment({
+      userId,
+      planId,
+      macAddress,
+    });
+
+    if (existingSession) {
+      return {
+        session: existingSession,
+        sessionToken: existingSession.sessionToken,
+        outcome: 'reused',
+      };
+    }
+
+    const activeTrial = await this.findActiveTrialForFulfillment(userId, macAddress);
+    if (activeTrial) {
+      const upgradedSession = await this.upgradeTrialSession(
+        activeTrial.id,
+        planId,
+        userId,
+        phone,
+        email
+      );
+      return {
+        session: upgradedSession,
+        sessionToken: upgradedSession.sessionToken,
+        outcome: 'upgraded',
+      };
+    }
+
+    const sessionToken = this.generateSessionToken();
+    const session = await this.createSession(
+      userId,
+      planId,
+      sessionToken,
+      phone,
+      email,
+      macAddress
+    );
+
+    return {
+      session,
+      sessionToken,
+      outcome: 'created',
+    };
+  }
+
+  private async findActiveTrialForFulfillment(
+    userId?: string,
+    macAddress?: string | null
+  ): Promise<any | null> {
+    const now = new Date();
+    const normalizedMac = macAddress && isValidMac(macAddress) ? normalizeMac(macAddress) : null;
+
+    if (normalizedMac) {
+      const trialByMac = await this.prisma.session.findFirst({
+        where: {
+          macAddress: normalizedMac,
+          isTrial: true,
+          status: 'ACTIVE',
+          endTime: {
+            gt: now,
+          },
+        },
+        orderBy: {
+          startTime: 'desc',
+        },
+      });
+      if (trialByMac) {
+        return trialByMac;
+      }
+    }
+
+    if (userId) {
+      return this.prisma.session.findFirst({
+        where: {
+          userId,
+          isTrial: true,
+          status: 'ACTIVE',
+          endTime: {
+            gt: now,
+          },
+        },
+        orderBy: {
+          startTime: 'desc',
+        },
+      });
+    }
+
+    return null;
+  }
+
+  async createSession(
+    userId: string,
+    planId: string,
+    sessionToken: string,
+    phone?: string,
+    email?: string,
+    macAddress?: string | null
+  ): Promise<any> {
     try {
       const plan = await this.prisma.plan.findUnique({
         where: { id: planId },
@@ -221,12 +366,15 @@ export class SessionService {
         }
       }
 
+      const normalizedMac = macAddress && isValidMac(macAddress) ? normalizeMac(macAddress) : null;
+
       const session = await this.prisma.session.create({
         data: {
           userId,
           planId,
           routerId: plan.router.id,
           sessionToken,
+          macAddress: normalizedMac,
           phone: resolvedPhone,
           email: resolvedEmail,
           endTime,
