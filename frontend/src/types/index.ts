@@ -48,6 +48,8 @@ export interface Session {
   dataUsed: number
   sessionToken: string
   routerSessionId?: string
+  isTrial?: boolean
+  wasTrial?: boolean
   user?: User
   plan?: Plan
 }
@@ -134,7 +136,7 @@ export interface PaymentInitiateData {
 }
 
 export interface PaymentStatusResponse {
-  status: 'pending' | 'completed' | 'failed' | 'timeout'
+  status: 'pending' | 'completed' | 'failed' | 'timeout' | 'cancelled'
   sessionToken?: string
   amount?: number
   payment?: Payment

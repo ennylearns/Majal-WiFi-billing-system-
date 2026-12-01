@@ -3,8 +3,9 @@ import { useSearchParams, Link } from 'react-router-dom'
 import { formatCurrency, formatDuration } from '../utils/formatters'
 import { publicAPI } from '../services/api'
 import toast from 'react-hot-toast'
-import type { Plan, PublicRouter, TrialStatus } from '../types'
+import type { Plan, TrialStatus } from '../types'
 import { useTrialCountdown } from '../hooks/useTrialCountdown'
+import { useCaptivePortal } from '../hooks/useCaptivePortal'
 
 interface ConnectedSessionInfo {
   plan: string
@@ -12,15 +13,20 @@ interface ConnectedSessionInfo {
 }
 
 const CustomerPortal: React.FC = () => {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const [routers, setRouters] = useState<PublicRouter[]>([])
-  const [selectedRouter, setSelectedRouter] = useState<PublicRouter | null>(null)
-  const [isChangingLocation, setIsChangingLocation] = useState(false)
-  const [unrecognizedParam, setUnrecognizedParam] = useState<string | null>(null)
-  const [loadingData, setLoadingData] = useState(true)
+  const [searchParams] = useSearchParams()
+  const {
+    routers,
+    selectedRouter,
+    displayedPlans,
+    isChangingLocation,
+    unrecognizedParam,
+    loadingData,
+    selectedPlan,
+    selectRouter,
+    setChangingLocation,
+    selectPlan,
+  } = useCaptivePortal()
 
-  const [plans, setPlans] = useState<Plan[]>([])
-  const [selectedPlan, setSelectedPlan] = useState<Plan | null>(null)
   const [showPayment, setShowPayment] = useState(false)
   const [loading, setLoading] = useState(false)
   const [paymentStatus, setPaymentStatus] = useState<string | null>(null)
@@ -46,7 +52,6 @@ const CustomerPortal: React.FC = () => {
   const paramPhone = searchParams.get('phone') || ''
   const paramEmail = searchParams.get('email') || ''
 
-  const rawRouterParam = searchParams.get('routerId') || searchParams.get('router')
   const checkoutIdParam = searchParams.get('checkout_id')
   const paymentCancelledParam = searchParams.get('payment_cancelled') || searchParams.get('cancelled')
   const handledRedirectRef = useRef<string | null>(null)
@@ -69,10 +74,6 @@ const CustomerPortal: React.FC = () => {
       setConnectedSession(null)
     }
   }, [countdown.isExpired, trialStatus?.status])
-
-  useEffect(() => {
-    loadPortalData()
-  }, [rawRouterParam])
 
   useEffect(() => {
     if (checkoutIdParam && handledRedirectRef.current !== `checkout:${checkoutIdParam}`) {
@@ -121,79 +122,13 @@ const CustomerPortal: React.FC = () => {
     }
   }, [clientMac])
 
-  const loadPortalData = async () => {
-    try {
-      setLoadingData(true)
-      const [routersRes, plansRes] = await Promise.all([
-        publicAPI.getRouters().catch(() => ({ success: false, data: [] })),
-        publicAPI.getPlans().catch(() => ({ success: false, data: [] }))
-      ])
-
-      const loadedPlans: Plan[] = plansRes.success && plansRes.data ? plansRes.data : []
-      setPlans(loadedPlans)
-
-      let loadedRouters: PublicRouter[] = routersRes.success && routersRes.data ? routersRes.data : []
-      if (loadedRouters.length === 0) {
-        const map = new Map<string, PublicRouter>()
-        for (const p of loadedPlans) {
-          if (p.router) {
-            map.set(p.router.id, {
-              id: p.router.id,
-              name: p.router.name,
-              location: p.router.location
-            })
-          }
-        }
-        loadedRouters = Array.from(map.values())
-      }
-      setRouters(loadedRouters)
-
-      if (rawRouterParam && rawRouterParam.trim() !== '') {
-        const q = rawRouterParam.trim().toLowerCase()
-        const match = loadedRouters.find(r =>
-          r.id.toLowerCase() === q ||
-          r.name.toLowerCase() === q ||
-          r.location.toLowerCase() === q
-        )
-
-        if (match) {
-          setSelectedRouter(match)
-          setUnrecognizedParam(null)
-          setIsChangingLocation(false)
-        } else {
-          setSelectedRouter(null)
-          setUnrecognizedParam(rawRouterParam.trim())
-          setIsChangingLocation(true)
-        }
-      } else {
-        setSelectedRouter(null)
-        setUnrecognizedParam(null)
-        setIsChangingLocation(true)
-      }
-    } catch (error) {
-      toast.error('Failed to load plans')
-    } finally {
-      setLoadingData(false)
-    }
-  }
-
-  const handleSelectLocation = (routerId: string) => {
-    const chosen = routers.find(r => r.id === routerId)
-    if (chosen) {
-      setSelectedRouter(chosen)
-      setUnrecognizedParam(null)
-      setIsChangingLocation(false)
-      setSearchParams({ routerId: chosen.id })
-    }
-  }
-
   const handlePay = async (plan: Plan) => {
     const effectivePhone = guestPhone || paramPhone
     const effectiveEmail = guestEmail || paramEmail
 
     if (!effectivePhone || !effectiveEmail) {
       pendingPlanRef.current = plan
-      setSelectedPlan(plan)
+      selectPlan(plan)
       setIdentityErrors({})
       if (paramPhone && !guestPhone) setGuestPhone(paramPhone)
       if (paramEmail && !guestEmail) setGuestEmail(paramEmail)
@@ -220,7 +155,7 @@ const CustomerPortal: React.FC = () => {
   }
 
   const doInitiatePayment = async (plan: Plan, phone: string, email: string) => {
-    setSelectedPlan(plan)
+    selectPlan(plan)
     setShowPayment(true)
     setPaymentStatus('initiating')
     setLoading(true)
@@ -425,10 +360,6 @@ const CustomerPortal: React.FC = () => {
     }
   }
 
-  const displayedPlans = selectedRouter
-    ? plans.filter(p => p.routerId === selectedRouter.id || p.router?.id === selectedRouter.id)
-    : []
-
   return (
     <div className="bg-surface-canvas text-text-primary font-sans antialiased min-h-screen flex flex-col justify-between">
       <header className="sticky top-0 w-full z-40 bg-surface-card border-b border-border-subtle">
@@ -459,7 +390,7 @@ const CustomerPortal: React.FC = () => {
               </span>
               <button
                 type="button"
-                onClick={() => setIsChangingLocation(!isChangingLocation)}
+                onClick={() => setChangingLocation(!isChangingLocation)}
                 className="ml-1 text-primary hover:underline font-medium flex items-center gap-0.5"
               >
                 <span>Change</span>
@@ -581,7 +512,7 @@ const CustomerPortal: React.FC = () => {
                     <button
                       key={r.id}
                       type="button"
-                      onClick={() => handleSelectLocation(r.id)}
+                      onClick={() => selectRouter(r.id)}
                       className={`p-3 rounded-control border text-left transition-all ${
                         isSelected
                           ? 'border-primary/50 bg-primary-light/50 ring-1 ring-primary/20'
@@ -721,7 +652,7 @@ const CustomerPortal: React.FC = () => {
             </p>
             <button
               type="button"
-              onClick={() => setIsChangingLocation(true)}
+              onClick={() => setChangingLocation(true)}
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-control text-sm font-medium transition-colors shadow-sm"
             >
               <span className="material-symbols-outlined text-[18px]">add_location_alt</span>
@@ -739,7 +670,7 @@ const CustomerPortal: React.FC = () => {
             </p>
             <button
               type="button"
-              onClick={() => setIsChangingLocation(true)}
+              onClick={() => setChangingLocation(true)}
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-control text-sm font-medium transition-colors shadow-sm"
             >
               <span className="material-symbols-outlined text-[18px]">edit_location</span>
@@ -754,7 +685,7 @@ const CustomerPortal: React.FC = () => {
                 return (
                   <div
                     key={plan.id}
-                    onClick={() => setSelectedPlan(plan)}
+                    onClick={() => selectPlan(plan)}
                     className={`bg-surface-card rounded-card border shadow-card cursor-pointer transition-all hover:border-border-strong p-6 flex flex-col justify-between ${
                       isSelected
                         ? 'border-primary ring-2 ring-primary/[0.12]'
@@ -1097,7 +1028,7 @@ const CustomerPortal: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setShowPayment(false)
-                    setSelectedPlan(null)
+                    selectPlan(null)
                   }}
                   className="w-full h-10 rounded-control bg-status-success hover:bg-emerald-700 text-white font-medium text-xs flex items-center justify-center gap-1 transition-colors shadow-sm"
                 >
