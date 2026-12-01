@@ -4,16 +4,18 @@ import http from 'http';
 import { AddressInfo } from 'net';
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { RouterOSAPI } from 'node-routeros';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
 import { createAdminRouter } from '../admin';
 import { createPublicRouter } from '../public';
 import { RouterService } from '../../services/routerService';
-import wireguardService from '../../services/wireguardService';
+import { FakeHotspot } from '../../services/hotspotClient';
+import { FakeWireguard } from '../../services/wireguardClient';
 import { signProvisioningToken } from '../../services/provisioningScriptService';
 
 describe('Admin Router Endpoints - Integration Tests', () => {
   let prisma: MockPrismaClient;
+  let fakeHotspot: FakeHotspot;
+  let fakeWireguard: FakeWireguard;
   let server: http.Server;
   let baseUrl: string;
   let publicBaseUrl: string;
@@ -29,7 +31,11 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     process.env.JWT_SECRET = JWT_SECRET;
 
     prisma = createMockPrisma();
-    const routerService = new RouterService(prisma);
+    fakeHotspot = new FakeHotspot();
+    fakeWireguard = new FakeWireguard();
+    const routerService = new RouterService(prisma, fakeWireguard, () => fakeHotspot, undefined, {
+      jwtSecret: JWT_SECRET,
+    });
 
     const app = express();
     app.use(express.json());
@@ -133,76 +139,62 @@ describe('Admin Router Endpoints - Integration Tests', () => {
   });
 
   test('POST /api/admin/routers auto-generates WireGuard keys, tunnel IP, host, and credentials', async () => {
-    const addPeerCalls: Array<{ publicKey: string; tunnelIp: string }> = [];
-    const origAddPeer = wireguardService.addPeer.bind(wireguardService);
-    (wireguardService as any).addPeer = async (publicKey: string, tunnelIp: string) => {
-      addPeerCalls.push({ publicKey, tunnelIp });
-    };
+    fakeWireguard.clear();
+    const res = await fetch(`${baseUrl}/routers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ name: 'Branch New Router', location: 'Downtown Office' })
+    });
 
-    try {
-      const res = await fetch(`${baseUrl}/routers`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`
-        },
-        body: JSON.stringify({ name: 'Branch New Router', location: 'Downtown Office' })
-      });
+    assert.equal(res.status, 201);
+    const json = await res.json() as any;
+    assert.equal(json.success, true);
+    assert.equal(json.data.name, 'Branch New Router');
+    assert.equal(json.data.location, 'Downtown Office');
+    assert.equal(json.data.isActive, true);
+    assert.ok(json.data.id);
 
-      assert.equal(res.status, 201);
-      const json = await res.json() as any;
-      assert.equal(json.success, true);
-      assert.equal(json.data.name, 'Branch New Router');
-      assert.equal(json.data.location, 'Downtown Office');
-      assert.equal(json.data.isActive, true);
-      assert.ok(json.data.id);
+    assert.ok(json.data.wgPublicKey, 'wgPublicKey should be set');
+    assert.ok(json.data.wgPrivateKey, 'wgPrivateKey should be set');
+    assert.ok(json.data.wgTunnelIp, 'wgTunnelIp should be set');
+    assert.equal(json.data.host, json.data.wgTunnelIp, 'host should equal tunnelIp');
 
-      assert.ok(json.data.wgPublicKey, 'wgPublicKey should be set');
-      assert.ok(json.data.wgPrivateKey, 'wgPrivateKey should be set');
-      assert.ok(json.data.wgTunnelIp, 'wgTunnelIp should be set');
-      assert.equal(json.data.host, json.data.wgTunnelIp, 'host should equal tunnelIp');
+    assert.ok(json.data.username, 'username should be auto-generated');
+    assert.ok(json.data.password, 'password should be auto-generated');
 
-      assert.ok(json.data.username, 'username should be auto-generated');
-      assert.ok(json.data.password, 'password should be auto-generated');
+    const registeredPeer = fakeWireguard.getPeer(json.data.wgPublicKey);
+    assert.ok(registeredPeer);
+    assert.equal(registeredPeer.publicKey, json.data.wgPublicKey);
+    assert.equal(registeredPeer.tunnelIp, json.data.wgTunnelIp);
 
-      assert.equal(addPeerCalls.length, 1);
-      assert.equal(addPeerCalls[0].publicKey, json.data.wgPublicKey);
-      assert.equal(addPeerCalls[0].tunnelIp, json.data.wgTunnelIp);
-
-      await prisma.router.delete({ where: { id: json.data.id } });
-    } finally {
-      (wireguardService as any).addPeer = origAddPeer;
-    }
+    await prisma.router.delete({ where: { id: json.data.id } });
   });
 
   test('POST /api/admin/routers uses supplied username and password when provided', async () => {
-    const origAddPeer = wireguardService.addPeer.bind(wireguardService);
-    (wireguardService as any).addPeer = async () => {};
+    fakeWireguard.clear();
+    const res = await fetch(`${baseUrl}/routers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        name: 'Custom Creds Router',
+        location: 'HQ',
+        username: 'my_admin',
+        password: 'my_secret'
+      })
+    });
 
-    try {
-      const res = await fetch(`${baseUrl}/routers`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`
-        },
-        body: JSON.stringify({
-          name: 'Custom Creds Router',
-          location: 'HQ',
-          username: 'my_admin',
-          password: 'my_secret'
-        })
-      });
+    assert.equal(res.status, 201);
+    const json = await res.json() as any;
+    assert.equal(json.data.username, 'my_admin');
+    assert.equal(json.data.password, 'my_secret');
 
-      assert.equal(res.status, 201);
-      const json = await res.json() as any;
-      assert.equal(json.data.username, 'my_admin');
-      assert.equal(json.data.password, 'my_secret');
-
-      await prisma.router.delete({ where: { id: json.data.id } });
-    } finally {
-      (wireguardService as any).addPeer = origAddPeer;
-    }
+    await prisma.router.delete({ where: { id: json.data.id } });
   });
 
   test('PUT /api/admin/routers/:id returns 404 when router not found', async () => {
@@ -277,43 +269,32 @@ describe('Admin Router Endpoints - Integration Tests', () => {
   });
 
   test('DELETE /api/admin/routers/:id hard-deletes the router and unregisters WireGuard peer when no active sessions reference it', async () => {
-    const removePeerCalls: string[] = [];
-    const origRemovePeer = wireguardService.removePeer.bind(wireguardService);
-    (wireguardService as any).removePeer = async (publicKey: string) => {
-      removePeerCalls.push(publicKey);
-    };
-    const origAddPeer = wireguardService.addPeer.bind(wireguardService);
-    (wireguardService as any).addPeer = async () => {};
+    fakeWireguard.clear();
+    const createRes = await fetch(`${baseUrl}/routers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ name: 'Deletable Router', location: 'Branch C' })
+    });
+    const createJson = await createRes.json() as any;
+    const routerId = createJson.data.id;
+    const routerPubKey = createJson.data.wgPublicKey;
 
-    try {
-      const createRes = await fetch(`${baseUrl}/routers`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ name: 'Deletable Router', location: 'Branch C' })
-      });
-      const createJson = await createRes.json() as any;
-      const routerId = createJson.data.id;
-      const routerPubKey = createJson.data.wgPublicKey;
+    assert.ok(fakeWireguard.getPeer(routerPubKey));
 
-      const res = await fetch(`${baseUrl}/routers/${routerId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` }
-      });
+    const res = await fetch(`${baseUrl}/routers/${routerId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
 
-      assert.equal(res.status, 200);
-      const json = await res.json() as any;
-      assert.equal(json.success, true);
-      assert.equal(json.message, 'Router deleted successfully');
+    assert.equal(res.status, 200);
+    const json = await res.json() as any;
+    assert.equal(json.success, true);
+    assert.equal(json.message, 'Router deleted successfully');
 
-      const found = await prisma.router.findUnique({ where: { id: routerId } });
-      assert.equal(found, null);
+    const found = await prisma.router.findUnique({ where: { id: routerId } });
+    assert.equal(found, null);
 
-      assert.equal(removePeerCalls.length, 1);
-      assert.equal(removePeerCalls[0], routerPubKey);
-    } finally {
-      (wireguardService as any).removePeer = origRemovePeer;
-      (wireguardService as any).addPeer = origAddPeer;
-    }
+    assert.equal(fakeWireguard.getPeer(routerPubKey), undefined);
   });
 
   test('DELETE /api/admin/routers/:id soft-deletes the router when active sessions reference it', async () => {
@@ -399,19 +380,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
-    const origConnect = RouterOSAPI.prototype.connect;
-    const origClose = RouterOSAPI.prototype.close;
-    let connectCalled = false;
-    let closeCalled = false;
-
-    (RouterOSAPI.prototype as any).connect = async function () {
-      connectCalled = true;
-      return this;
-    };
-    (RouterOSAPI.prototype as any).close = async function () {
-      closeCalled = true;
-      return this;
-    };
+    fakeHotspot.reset();
 
     try {
       const res = await fetch(`${baseUrl}/routers/${router.id}/test-connection`, {
@@ -424,11 +393,10 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(res.status, 200);
       const json = await res.json() as any;
       assert.equal(json.success, true);
-      assert.equal(connectCalled, true);
-      assert.equal(closeCalled, true);
+      assert.equal(fakeHotspot.connectCount, 1);
+      assert.equal(fakeHotspot.disconnectCount, 1);
     } finally {
-      RouterOSAPI.prototype.connect = origConnect;
-      RouterOSAPI.prototype.close = origClose;
+      fakeHotspot.reset();
       await prisma.router.delete({ where: { id: router.id } });
     }
   });
@@ -445,15 +413,8 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
-    const origConnect = RouterOSAPI.prototype.connect;
-    const origClose = RouterOSAPI.prototype.close;
-
-    (RouterOSAPI.prototype as any).connect = async function () {
-      throw new Error('Connection refused / timeout');
-    };
-    (RouterOSAPI.prototype as any).close = async function () {
-      return this;
-    };
+    fakeHotspot.reset();
+    fakeHotspot.setConnectError(new Error('Connection refused / timeout'));
 
     try {
       const res = await fetch(`${baseUrl}/routers/${router.id}/test-connection`, {
@@ -468,8 +429,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(json.success, false);
       assert.ok(json.error && json.error.includes('Connection refused'));
     } finally {
-      RouterOSAPI.prototype.connect = origConnect;
-      RouterOSAPI.prototype.close = origClose;
+      fakeHotspot.reset();
       await prisma.router.delete({ where: { id: router.id } });
     }
   });
@@ -522,10 +482,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 
-  test('GET /api/admin/routers/:id/provision-script uses API_DOMAIN for oneLiner when configured', async () => {
-    const prevApiDomain = process.env.API_DOMAIN;
-    process.env.API_DOMAIN = 'mvisp.tech';
-
+  test('GET /api/admin/routers/:id/provision-script uses apiDomain for oneLiner when configured', async () => {
     const router = await prisma.router.create({
       data: {
         name: 'Domain OneLiner Router',
@@ -538,10 +495,29 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
+    const domainRouterService = new RouterService(
+      prisma,
+      fakeWireguard,
+      () => fakeHotspot,
+      undefined,
+      { jwtSecret: JWT_SECRET, apiDomain: 'mvisp.tech' }
+    );
+    const domainApp = express();
+    domainApp.use(express.json());
+    domainApp.use('/api/admin', createAdminRouter({ prisma, routerService: domainRouterService }));
+    const domainServer = http.createServer(domainApp);
+    await new Promise<void>((resolve) => {
+      domainServer.listen(0, () => resolve());
+    });
+    const domainPort = (domainServer.address() as AddressInfo).port;
+
     try {
-      const res = await fetch(`${baseUrl}/routers/${router.id}/provision-script`, {
-        headers: { Authorization: `Bearer ${adminToken}` }
-      });
+      const res = await fetch(
+        `http://127.0.0.1:${domainPort}/api/admin/routers/${router.id}/provision-script`,
+        {
+          headers: { Authorization: `Bearer ${adminToken}` }
+        }
+      );
       assert.equal(res.status, 200);
       const json = await res.json() as any;
       assert.ok(
@@ -551,11 +527,9 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       );
       assert.ok(json.oneLiner.endsWith('dst-path=majal-provision.rsc;:delay 2s;/import majal-provision.rsc'));
     } finally {
-      if (prevApiDomain === undefined) {
-        delete process.env.API_DOMAIN;
-      } else {
-        process.env.API_DOMAIN = prevApiDomain;
-      }
+      await new Promise<void>((resolve) => {
+        domainServer.close(() => resolve());
+      });
       await prisma.router.delete({ where: { id: router.id } });
     }
   });
@@ -574,7 +548,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     });
 
     try {
-      const token = signProvisioningToken(router.id);
+      const token = signProvisioningToken(router.id, JWT_SECRET);
       const res = await fetch(`${publicBaseUrl}/provision/${token}`);
       assert.equal(res.status, 200);
       assert.ok(res.headers.get('content-type')?.includes('text/plain'));
@@ -610,7 +584,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
   });
 
   test('GET /api/public/provision/:token returns 404 when router is missing or deleted', async () => {
-    const token = signProvisioningToken('deleted-router-id');
+    const token = signProvisioningToken('deleted-router-id', JWT_SECRET);
     const res = await fetch(`${publicBaseUrl}/provision/${token}`);
     assert.equal(res.status, 404);
     const json = await res.json() as any;
@@ -701,7 +675,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
-    wireguardService.setMockHandshake('offline_pub_key_123', null);
+    fakeWireguard.setHandshake('offline_pub_key_123', null);
 
     try {
       const res = await fetch(`${baseUrl}/routers/${router.id}/test-connection`, {
@@ -732,12 +706,10 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }
     });
 
-    wireguardService.setMockHandshake('bad_auth_pub_key', new Date());
+    fakeWireguard.setHandshake('bad_auth_pub_key', new Date());
 
-    const origConnect = RouterOSAPI.prototype.connect;
-    (RouterOSAPI.prototype as any).connect = async function () {
-      throw new Error('cannot log in: invalid user name or password');
-    };
+    fakeHotspot.reset();
+    fakeHotspot.setConnectError(new Error('cannot log in: invalid user name or password'));
 
     try {
       const res = await fetch(`${baseUrl}/routers/${router.id}/test-connection`, {
@@ -750,7 +722,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(json.success, false);
       assert.equal(json.status, 'auth_failed');
     } finally {
-      RouterOSAPI.prototype.connect = origConnect;
+      fakeHotspot.reset();
       await prisma.router.delete({ where: { id: router.id } });
     }
   });
@@ -778,28 +750,16 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       },
     });
 
-    const origConnect = RouterOSAPI.prototype.connect;
-    const origClose = RouterOSAPI.prototype.close;
-    const origWrite = RouterOSAPI.prototype.write;
-
-    (RouterOSAPI.prototype as any).connect = async function () { return this; };
-    (RouterOSAPI.prototype as any).close = async function () { return this; };
-    (RouterOSAPI.prototype as any).write = async function (cmd: string) {
-      if (cmd === '/ip/hotspot/active/print') {
-        return [
-          {
-            '.id': '*A',
-            user: 'john_doe',
-            address: '192.168.88.25',
-            'mac-address': '00:11:22:33:44:55',
-            'bytes-in': '5242880',
-            'bytes-out': '10485760',
-            uptime: '2h15m',
-          },
-        ];
-      }
-      return [];
-    };
+    fakeHotspot.reset();
+    fakeHotspot.seedActiveSession({
+      sessionId: '*A',
+      username: 'john_doe',
+      ipAddress: '192.168.88.25',
+      macAddress: '00:11:22:33:44:55',
+      bytesIn: 5242880,
+      bytesOut: 10485760,
+      uptime: '2h15m',
+    });
 
     try {
       const res = await fetch(`${baseUrl}/routers/${router.id}/status`, {
@@ -818,11 +778,180 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(json.data.users[0].bytesOut, 10485760);
       assert.equal(json.data.users[0].uptime, '2h15m');
     } finally {
-      RouterOSAPI.prototype.connect = origConnect;
-      RouterOSAPI.prototype.close = origClose;
-      RouterOSAPI.prototype.write = origWrite;
+      fakeHotspot.reset();
       await prisma.router.delete({ where: { id: router.id } });
     }
   });
 });
+
+describe('Provisioning Routes with FakeWireguard and Injected Config', () => {
+  let prisma: MockPrismaClient;
+  let fakeWireguard: FakeWireguard;
+  let server: http.Server;
+  let adminBaseUrl: string;
+  let publicBaseUrl: string;
+  let adminToken: string;
+  const AUTH_SECRET = 'auth_secret_for_injected_prov_tests';
+  const PROVISION_SECRET = 'injected_provisioning_jwt_secret';
+  const originalJwtSecret = process.env.JWT_SECRET;
+
+  before(async () => {
+    process.env.JWT_SECRET = AUTH_SECRET;
+    prisma = createMockPrisma();
+    fakeWireguard = new FakeWireguard({
+      subnet: '10.88.0.0/24',
+      serverEndpoint: 'vpn.injected.majal.test:51822',
+      serverPublicKey: 'injectedRouteServerPubKey=',
+    });
+
+    const routerService = new RouterService(
+      prisma,
+      fakeWireguard,
+      undefined,
+      undefined,
+      {
+        jwtSecret: PROVISION_SECRET,
+        portalDomain: 'portal.injected.majal.test',
+        apiDomain: 'api.injected.majal.test',
+      }
+    );
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/admin', createAdminRouter({ prisma, routerService }));
+    app.use('/api/public', createPublicRouter({ prisma, routerService }));
+
+    server = http.createServer(app);
+    await new Promise<void>((resolve) => {
+      server.listen(0, () => resolve());
+    });
+    const port = (server.address() as AddressInfo).port;
+    adminBaseUrl = `http://127.0.0.1:${port}/api/admin`;
+    publicBaseUrl = `http://127.0.0.1:${port}/api/public`;
+
+    const adminUser = await prisma.user.create({
+      data: {
+        phone: '+254700999888',
+        role: 'ADMIN',
+        isActive: true,
+      },
+    });
+    adminToken = jwt.sign({ userId: adminUser.id }, AUTH_SECRET);
+  });
+
+  after(async () => {
+    if (originalJwtSecret === undefined) {
+      delete process.env.JWT_SECRET;
+    } else {
+      process.env.JWT_SECRET = originalJwtSecret;
+    }
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
+    await prisma.$disconnect();
+  });
+
+  test('creates bundle with injected config and redeems token repeatedly with self-cleaning suffix', async () => {
+    const router = await prisma.router.create({
+      data: {
+        name: 'Injected Flow Router',
+        location: 'West',
+        host: '10.88.0.2',
+        port: 8728,
+        username: 'api_injected_flow',
+        password: 'injected_flow_password',
+        wgPrivateKey: 'injected_flow_priv_key=',
+        wgPublicKey: 'injected_flow_pub_key=',
+        wgTunnelIp: '10.88.0.2',
+        isActive: true,
+      },
+    });
+
+    try {
+      const bundleRes = await fetch(`${adminBaseUrl}/routers/${router.id}/provision-script`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      assert.equal(bundleRes.status, 200);
+      const bundleJson = (await bundleRes.json()) as any;
+      assert.equal(bundleJson.success, true);
+      assert.ok(bundleJson.script.includes('endpoint-address="vpn.injected.majal.test"'));
+      assert.ok(bundleJson.script.includes('endpoint-port=51822'));
+      assert.ok(bundleJson.script.includes('public-key="injectedRouteServerPubKey="'));
+      assert.ok(bundleJson.script.includes('dst-host="portal.injected.majal.test"'));
+      assert.ok(bundleJson.script.includes('dst-host="api.injected.majal.test"'));
+      assert.ok(!bundleJson.script.includes('/file remove [find name="majal-provision.rsc"]'));
+      assert.ok(
+        bundleJson.oneLiner.startsWith(
+          '/tool fetch mode=https check-certificate=no url="https://api.injected.majal.test/api/public/provision/'
+        )
+      );
+
+      const match = bundleJson.oneLiner.match(/\/api\/public\/provision\/([^"]+)"/);
+      assert.ok(match && match[1]);
+      const token = match[1];
+
+      const firstRedeem = await fetch(`${publicBaseUrl}/provision/${token}`);
+      assert.equal(firstRedeem.status, 200);
+      assert.ok(firstRedeem.headers.get('content-type')?.includes('text/plain'));
+      const firstScript = await firstRedeem.text();
+      assert.ok(firstScript.includes('/system/identity set name="Injected Flow Router"'));
+      assert.ok(firstScript.includes('public-key="injectedRouteServerPubKey="'));
+      assert.ok(firstScript.endsWith('\n/file remove [find name="majal-provision.rsc"]\n'));
+
+      const retryRedeem = await fetch(`${publicBaseUrl}/provision/${token}`);
+      assert.equal(retryRedeem.status, 200);
+      const retryScript = await retryRedeem.text();
+      assert.ok(retryScript.includes('/system/identity set name="Injected Flow Router"'));
+      assert.ok(retryScript.endsWith('\n/file remove [find name="majal-provision.rsc"]\n'));
+    } finally {
+      await prisma.router.delete({ where: { id: router.id } });
+    }
+  });
+
+  test('rejects public provisioning redemption for inactive router with 403', async () => {
+    const router = await prisma.router.create({
+      data: {
+        name: 'Inactive Provision Router',
+        location: 'South',
+        host: '10.88.0.3',
+        port: 8728,
+        username: 'api_inactive_secret_user',
+        password: 'inactive_super_secret_password',
+        wgPrivateKey: 'inactive_super_secret_priv_key=',
+        wgPublicKey: 'inactive_pub_key=',
+        wgTunnelIp: '10.88.0.3',
+        isActive: true,
+      },
+    });
+
+    try {
+      const bundleRes = await fetch(`${adminBaseUrl}/routers/${router.id}/provision-script`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      const bundleJson = (await bundleRes.json()) as any;
+      const match = bundleJson.oneLiner.match(/\/api\/public\/provision\/([^"]+)"/);
+      assert.ok(match && match[1]);
+      const token = match[1];
+
+      await prisma.router.update({
+        where: { id: router.id },
+        data: { isActive: false },
+      });
+
+      const redeemRes = await fetch(`${publicBaseUrl}/provision/${token}`);
+      assert.equal(redeemRes.status, 403);
+      const redeemBody = await redeemRes.text();
+      assert.ok(!redeemBody.includes('inactive_super_secret_password'));
+      assert.ok(!redeemBody.includes('inactive_super_secret_priv_key='));
+      const redeemJson = JSON.parse(redeemBody);
+      assert.deepEqual(redeemJson, {
+        success: false,
+        error: 'Router is inactive',
+      });
+    } finally {
+      await prisma.router.delete({ where: { id: router.id } });
+    }
+  });
+});
+
 

@@ -2,7 +2,7 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { RouterOSAPI } from 'node-routeros';
 import { SessionService, sessionCleanup } from '../sessionService';
-import { MikrotikService } from '../mikrotikService';
+import { FakeHotspot, HotspotClientFactory, MikrotikHotspot } from '../hotspotClient';
 import { createMockPrisma } from '../../test-utils/mockPrisma';
 
 let connectCalls: number;
@@ -46,7 +46,7 @@ describe('Per-router MikrotikService credential wiring', () => {
   });
 
   test('MikrotikService built from router record carries correct host/port/username/password', () => {
-    const svc = new MikrotikService({ host: '10.0.0.1', port: 8728, username: 'routerAdmin', password: 's3cr3t' });
+    const svc = new MikrotikHotspot({ host: '10.0.0.1', port: 8728, username: 'routerAdmin', password: 's3cr3t' });
     assert.equal(svc.host, '10.0.0.1');
     assert.equal(svc.port, 8728);
     assert.equal(svc.username, 'routerAdmin');
@@ -54,12 +54,12 @@ describe('Per-router MikrotikService credential wiring', () => {
   });
 
   test('MikrotikService port coerced from string', () => {
-    const svc = new MikrotikService({ host: '10.0.0.2', port: '9999' as any, username: 'u', password: 'p' });
+    const svc = new MikrotikHotspot({ host: '10.0.0.2', port: '9999' as any, username: 'u', password: 'p' });
     assert.equal(svc.port, 9999);
   });
 
   test('createHotspotUser issued to the correct per-router host', async () => {
-    const svc = new MikrotikService({ host: 'router-A', port: 8728, username: 'a', password: 'b' });
+    const svc = new MikrotikHotspot({ host: 'router-A', port: 8728, username: 'a', password: 'b' });
     await svc.createHotspotUser('tok-1', 'tok-1', 'plan_abc');
 
     assert.equal(svc.host, 'router-A');
@@ -73,7 +73,7 @@ describe('Per-router MikrotikService credential wiring', () => {
   test('removeHotspotUser issued to the correct per-router host', async () => {
     mockWriteResponses['/ip/hotspot/user/print'] = [{ '.id': '*Z9', name: 'tok-2' }];
 
-    const svc = new MikrotikService({ host: 'router-B', port: 8728, username: 'b', password: 'c' });
+    const svc = new MikrotikHotspot({ host: 'router-B', port: 8728, username: 'b', password: 'c' });
     await svc.removeHotspotUser('tok-2');
 
     assert.equal(svc.host, 'router-B');
@@ -84,7 +84,7 @@ describe('Per-router MikrotikService credential wiring', () => {
   });
 
   test('createUserProfile writes correct rate-limit arg', async () => {
-    const svc = new MikrotikService({ host: 'h', port: 8728, username: 'u', password: 'p' });
+    const svc = new MikrotikHotspot({ host: 'h', port: 8728, username: 'u', password: 'p' });
     await svc.createUserProfile('plan_xyz', '20M/20M', '3600s');
 
     assert.equal(writtenCommands[0].command, '/ip/hotspot/user/profile/add');
@@ -93,8 +93,8 @@ describe('Per-router MikrotikService credential wiring', () => {
   });
 
   test('two independent MikrotikService instances do not share state', async () => {
-    const svcA = new MikrotikService({ host: 'router-A', port: 8728, username: 'a', password: 'p' });
-    const svcB = new MikrotikService({ host: 'router-B', port: 9728, username: 'b', password: 'q' });
+    const svcA = new MikrotikHotspot({ host: 'router-A', port: 8728, username: 'a', password: 'p' });
+    const svcB = new MikrotikHotspot({ host: 'router-B', port: 9728, username: 'b', password: 'q' });
 
     assert.notEqual(svcA.host, svcB.host);
     assert.notEqual(svcA.port, svcB.port);
@@ -212,17 +212,60 @@ describe('SessionService.terminateSession - MikroTik timeout & resilience', () =
       },
     } as any;
 
-    const mockMikrotikFactory = () => ({
-      removeHotspotUser: async () => {
-        const timeoutErr = new Error('RosException: Timed out after 10 seconds');
-        (timeoutErr as any).errno = 'SOCKTMOUT';
-        throw timeoutErr;
-      },
-    } as any);
+    const fakeHotspot = new FakeHotspot();
+    const timeoutErr = new Error('RosException: Timed out after 10 seconds');
+    (timeoutErr as any).errno = 'SOCKTMOUT';
+    fakeHotspot.setOperationError('removeHotspotUser', timeoutErr);
+    const hotspotFactory: HotspotClientFactory = () => fakeHotspot;
 
-    const svc = new SessionService(mockPrisma, mockMikrotikFactory);
+    const svc = new SessionService(mockPrisma, hotspotFactory);
     await svc.terminateSession('sess-timeout');
     assert.equal(updatedStatus, 'TERMINATED');
+  });
+
+  test('createSession provisions profile and hotspot user through injected FakeHotspot', async () => {
+    const mockRouter = {
+      id: 'router-1',
+      host: '10.250.0.15',
+      port: 8728,
+      username: 'admin',
+      password: 'secret',
+    };
+    const mockPrisma = {
+      plan: {
+        findUnique: async () => ({
+          id: 'plan-2h',
+          duration: 2,
+          speedLimit: '10Mbps',
+          router: mockRouter,
+        }),
+      },
+      user: {
+        findUnique: async () => ({ phone: '08012345678', email: 'user@example.com' }),
+      },
+      session: {
+        create: async ({ data }: any) => ({ id: 'sess-created', ...data }),
+      },
+    } as any;
+
+    const fakeHotspot = new FakeHotspot();
+    const hotspotFactory: HotspotClientFactory = () => fakeHotspot;
+    const svc = new SessionService(mockPrisma, hotspotFactory);
+
+    const session = await svc.createSession('user-1', 'plan-2h', 'tok_paid_1');
+
+    assert.equal(session.id, 'sess-created');
+    assert.deepEqual(fakeHotspot.profiles.get('plan_plan-2h'), {
+      name: 'plan_plan-2h',
+      rateLimit: '10M/10M',
+      sessionTimeout: '7200s',
+    });
+    assert.deepEqual(fakeHotspot.users.get('tok_paid_1'), {
+      username: 'tok_paid_1',
+      password: 'tok_paid_1',
+      profile: 'plan_plan-2h',
+      disabled: false,
+    });
   });
 
   test('terminates DB session when router record is missing', async () => {

@@ -1,17 +1,20 @@
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import jwt from 'jsonwebtoken';
 import {
   RouterService,
   defaultRouterService,
-  CreateRouterInput,
-  UpdateRouterInput,
   DeleteRouterResult,
+  ProvisioningTokenError,
+  RouterInactiveError,
 } from '../routerService';
-import { WireguardService } from '../wireguardService';
+import { FakeWireguard } from '../wireguardClient';
+import { deriveWireguardPublicKey } from '../wireguardUtils';
+import { FakeHotspot, HotspotClientFactory, HotspotCredentials } from '../hotspotClient';
 
 describe('RouterService - Foundation, CRUD and Rollback', () => {
   let mockPrisma: any;
-  let mockWireguard: any;
+  let fakeWireguard: FakeWireguard;
   let service: RouterService;
 
   beforeEach(() => {
@@ -28,17 +31,8 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       },
     };
 
-    mockWireguard = {
-      generateKeyPair: () => ({
-        publicKey: 'mockPubKeyBase64=',
-        privateKey: 'mockPrivKeyBase64=',
-      }),
-      allocateTunnelIp: () => '10.8.0.2',
-      addPeer: async () => {},
-      removePeer: async () => {},
-    };
-
-    service = new RouterService(mockPrisma, mockWireguard);
+    fakeWireguard = new FakeWireguard({ subnet: '10.8.0.0/24' });
+    service = new RouterService(mockPrisma, fakeWireguard);
   });
 
   test('constructor instantiates with defaults when dependencies omitted', () => {
@@ -61,12 +55,10 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       queryArgs = args;
       return mockRouters;
     };
-    mockWireguard.getAllPeerHandshakes = async () =>
-      new Map([
-        ['pk-online', { isConnected: true, lastHandshakeTime: recentHandshake }],
-        ['pk-pending', { isConnected: false, lastHandshakeTime: null }],
-        ['pk-offline', { isConnected: false, lastHandshakeTime: staleHandshake }],
-      ]);
+
+    fakeWireguard.setHandshake('pk-online', recentHandshake);
+    fakeWireguard.setHandshake('pk-pending', null);
+    fakeWireguard.setHandshake('pk-offline', staleHandshake);
 
     const result = await service.listRouters();
     assert.deepEqual(queryArgs, { orderBy: { createdAt: 'desc' } });
@@ -77,6 +69,23 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     assert.equal(result[2].provisioningStatus, 'offline');
     assert.equal(result[2].lastHandshakeAt, staleHandshake.toISOString());
     assert.equal(result[3].provisioningStatus, 'inactive');
+  });
+
+  test('listRouters degrades gracefully when WireGuard handshake lookup fails', async () => {
+    mockPrisma.router.findMany = async () => [
+      { id: 'r1', name: 'Active WG Router', isActive: true, wgPublicKey: 'pk-1', createdAt: new Date() },
+      { id: 'r2', name: 'Inactive Router', isActive: false, wgPublicKey: 'pk-2', createdAt: new Date() },
+    ];
+    fakeWireguard.setFailGetAllPeerHandshakes(new Error('wg binary missing'));
+
+    const result = await service.listRouters();
+
+    assert.equal(result.length, 2);
+    assert.equal(result[0].provisioningStatus, 'pending');
+    assert.equal(result[0].tunnelConnected, false);
+    assert.equal(result[0].lastHandshakeAt, null);
+    assert.equal(result[1].provisioningStatus, 'inactive');
+    assert.equal(result[1].tunnelConnected, false);
   });
 
   test('getRouterById returns router if found', async () => {
@@ -94,11 +103,6 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
   });
 
   test('createRouter generates credentials, keypair, allocates tunnel IP, creates DB record and registers peer', async () => {
-    let peerAdded: { publicKey: string; tunnelIp: string } | null = null;
-    mockWireguard.addPeer = async (pubKey: string, ip: string) => {
-      peerAdded = { publicKey: pubKey, tunnelIp: ip };
-    };
-
     let createdData: any;
     mockPrisma.router.findMany = async () => [{ wgTunnelIp: '10.8.0.1' }];
     mockPrisma.router.create = async ({ data }: any) => {
@@ -116,16 +120,15 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     assert.equal(createdData.location, 'Nairobi HQ');
     assert.equal(createdData.host, '10.8.0.2');
     assert.equal(createdData.port, 8728);
-    assert.ok(createdData.username.startsWith('router_'), 'username should have router_ prefix');
-    assert.ok(createdData.password.length >= 16, 'password should be auto-generated');
-    assert.equal(createdData.wgPublicKey, 'mockPubKeyBase64=');
-    assert.equal(createdData.wgPrivateKey, 'mockPrivKeyBase64=');
+    assert.ok(createdData.username.startsWith('router_'));
+    assert.ok(createdData.password.length >= 16);
+    assert.equal(deriveWireguardPublicKey(createdData.wgPrivateKey), createdData.wgPublicKey);
     assert.equal(createdData.wgTunnelIp, '10.8.0.2');
 
-    assert.deepEqual(peerAdded, {
-      publicKey: 'mockPubKeyBase64=',
-      tunnelIp: '10.8.0.2',
-    });
+    const registeredPeer = fakeWireguard.getPeer(createdData.wgPublicKey);
+    assert.ok(registeredPeer);
+    assert.equal(registeredPeer.publicKey, createdData.wgPublicKey);
+    assert.equal(registeredPeer.tunnelIp, '10.8.0.2');
   });
 
   test('createRouter respects custom port, username, password and host when provided', async () => {
@@ -136,7 +139,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       return { id: 'r2', ...data };
     };
 
-    const router = await service.createRouter({
+    await service.createRouter({
       name: 'Custom Router',
       location: 'Site B',
       port: 9999,
@@ -200,9 +203,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       return { id: where.id };
     };
 
-    mockWireguard.addPeer = async () => {
-      throw new Error('WireGuard interface error: wg set failed');
-    };
+    fakeWireguard.setFailAddPeer('WireGuard interface error: wg set failed');
 
     await assert.rejects(
       async () => {
@@ -214,11 +215,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       { message: 'WireGuard interface error: wg set failed' }
     );
 
-    assert.equal(
-      deletedId,
-      'created-router-123',
-      'Should delete created router record on failure'
-    );
+    assert.equal(deletedId, 'created-router-123');
   });
 
   test('deleteRouter throws descriptive error when router does not exist', async () => {
@@ -238,6 +235,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       wgPublicKey: 'somePubKey=',
       isActive: true,
     };
+    await fakeWireguard.addPeer('somePubKey=', '10.8.0.2');
     mockPrisma.router.findUnique = async () => existingRouter;
     mockPrisma.session.count = async () => 2;
 
@@ -248,15 +246,15 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       return deactivatedRouter;
     };
 
-    let removePeerCalled = false;
-    mockWireguard.removePeer = async () => { removePeerCalled = true; };
-
-    const result = await service.deleteRouter('r-active') as Extract<DeleteRouterResult, { outcome: 'deactivated' }>;
+    const result = (await service.deleteRouter('r-active')) as Extract<
+      DeleteRouterResult,
+      { outcome: 'deactivated' }
+    >;
 
     assert.equal(result.outcome, 'deactivated');
     assert.deepEqual(result.router, deactivatedRouter);
-    assert.equal(updatedData.isActive, false, 'router should be set inactive');
-    assert.equal(removePeerCalled, false, 'WireGuard peer must NOT be removed on deactivation');
+    assert.equal(updatedData.isActive, false);
+    assert.ok(fakeWireguard.getPeer('somePubKey='));
   });
 
   test('deleteRouter hard-deletes router and unregisters WireGuard peer when no active sessions exist', async () => {
@@ -265,6 +263,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       wgPublicKey: 'idlePubKey=',
       isActive: true,
     };
+    await fakeWireguard.addPeer('idlePubKey=', '10.8.0.3');
     mockPrisma.router.findUnique = async () => existingRouter;
     mockPrisma.session.count = async () => 0;
 
@@ -274,14 +273,11 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       return { id: where.id };
     };
 
-    let removedKey: string | null = null;
-    mockWireguard.removePeer = async (key: string) => { removedKey = key; };
-
     const result = await service.deleteRouter('r-idle');
 
     assert.equal(result.outcome, 'deleted');
-    assert.equal(deletedId, 'r-idle', 'DB record should be hard-deleted');
-    assert.equal(removedKey, 'idlePubKey=', 'WireGuard peer should be unregistered');
+    assert.equal(deletedId, 'r-idle');
+    assert.equal(fakeWireguard.getPeer('idlePubKey='), undefined);
   });
 
   test('deleteRouter hard-deletes router without calling removePeer when wgPublicKey is absent', async () => {
@@ -295,14 +291,12 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       return { id: where.id };
     };
 
-    let removePeerCalled = false;
-    mockWireguard.removePeer = async () => { removePeerCalled = true; };
+    fakeWireguard.setFailRemovePeer('removePeer must not be called');
 
     const result = await service.deleteRouter('r-no-wg');
 
     assert.equal(result.outcome, 'deleted');
     assert.equal(deletedId, 'r-no-wg');
-    assert.equal(removePeerCalled, false, 'removePeer must not be called when no public key');
   });
 
   describe('testConnection', () => {
@@ -327,23 +321,48 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         password: 'password',
       });
 
-      mockWireguard.getPeerHandshake = async (pubKey: string) => {
-        assert.equal(pubKey, 'offlineKey=');
-        return { isConnected: false, lastHandshakeTime: null };
-      };
+      fakeWireguard.setHandshake('offlineKey=', null);
 
-      let mikrotikCreated = false;
-      const customService = new RouterService(mockPrisma, mockWireguard, () => {
-        mikrotikCreated = true;
-        return {} as any;
-      });
+      let hotspotCreated = false;
+      const hotspotFactory: HotspotClientFactory = (creds) => {
+        hotspotCreated = true;
+        return new FakeHotspot(creds);
+      };
+      const customService = new RouterService(mockPrisma, fakeWireguard, hotspotFactory);
 
       const result = await customService.testConnection('r-wg-offline');
 
       assert.equal(result.success, false);
       assert.equal(result.status, 'tunnel_offline');
       assert.ok(result.error?.includes('WireGuard tunnel offline'));
-      assert.equal(mikrotikCreated, false, 'Should not attempt RouterOS connection when tunnel offline');
+      assert.equal(hotspotCreated, false, 'Should not attempt RouterOS connection when tunnel offline');
+    });
+
+    test('returns tunnel_offline when WireGuard handshake lookup throws', async () => {
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-wg-err',
+        wgPublicKey: 'errorKey=',
+        host: '10.250.0.5',
+        port: 8728,
+        username: 'admin',
+        password: 'password',
+      });
+
+      fakeWireguard.setFailGetPeerHandshake(new Error('wg show failed'));
+
+      let hotspotCreated = false;
+      const hotspotFactory: HotspotClientFactory = (creds) => {
+        hotspotCreated = true;
+        return new FakeHotspot(creds);
+      };
+      const customService = new RouterService(mockPrisma, fakeWireguard, hotspotFactory);
+
+      const result = await customService.testConnection('r-wg-err');
+
+      assert.equal(result.success, false);
+      assert.equal(result.status, 'tunnel_offline');
+      assert.ok(result.error?.includes('WireGuard tunnel offline'));
+      assert.equal(hotspotCreated, false);
     });
 
     test('returns online and disconnects cleanly on successful connection when handshake active', async () => {
@@ -356,30 +375,25 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         password: 'secret',
       });
 
-      mockWireguard.getPeerHandshake = async () => ({
-        isConnected: true,
-        lastHandshakeTime: new Date(),
-      });
+      fakeWireguard.setHandshake('onlineKey=', new Date());
 
-      let connectCalled = false;
-      let disconnectCalled = false;
-      let credentialsReceived: any;
-
-      const customService = new RouterService(mockPrisma, mockWireguard, (creds) => {
+      let credentialsReceived: HotspotCredentials | undefined;
+      const fakeHotspot = new FakeHotspot();
+      const hotspotFactory: HotspotClientFactory = (creds) => {
         credentialsReceived = creds;
-        return {
-          connect: async () => { connectCalled = true; },
-          disconnect: async () => { disconnectCalled = true; },
-        } as any;
-      });
+        return fakeHotspot;
+      };
+
+      const customService = new RouterService(mockPrisma, fakeWireguard, hotspotFactory);
 
       const result = await customService.testConnection('r-online');
 
       assert.equal(result.success, true);
       assert.equal(result.status, 'online');
       assert.equal(result.message, 'Router connected successfully');
-      assert.equal(connectCalled, true);
-      assert.equal(disconnectCalled, true);
+      assert.equal(fakeHotspot.connectCount, 1);
+      assert.equal(fakeHotspot.disconnectCount, 1);
+      assert.equal(fakeHotspot.connected, false);
       assert.deepEqual(credentialsReceived, {
         host: '10.250.0.6',
         port: 8728,
@@ -398,12 +412,9 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         password: 'wrong',
       });
 
-      const customService = new RouterService(mockPrisma, mockWireguard, () => ({
-        connect: async () => {
-          throw new Error('cannot log in: invalid user name or password');
-        },
-        disconnect: async () => {},
-      } as any));
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.setConnectError(new Error('cannot log in: invalid user name or password'));
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot);
 
       const result = await customService.testConnection('r-bad-auth');
 
@@ -422,12 +433,9 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         password: 'password',
       });
 
-      const customService = new RouterService(mockPrisma, mockWireguard, () => ({
-        connect: async () => {
-          throw new Error('connect ECONNREFUSED 192.168.1.99:8728');
-        },
-        disconnect: async () => {},
-      } as any));
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.setConnectError(new Error('connect ECONNREFUSED 192.168.1.99:8728'));
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot);
 
       const result = await customService.testConnection('r-unreachable');
 
@@ -458,28 +466,26 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         password: 'password',
       });
 
-      const mockUsers = [
-        {
-          sessionId: '*1',
-          username: 'user1',
-          ipAddress: '192.168.88.10',
-          macAddress: 'AA:BB:CC:DD:EE:01',
-          bytesIn: 1000,
-          bytesOut: 2000,
-          uptime: '10m',
-        },
-      ];
+      const seededUser = {
+        sessionId: '*1',
+        username: 'user1',
+        ipAddress: '192.168.88.10',
+        macAddress: 'AA:BB:CC:DD:EE:01',
+        bytesIn: 1000,
+        bytesOut: 2000,
+        uptime: '10m',
+      };
 
-      const customService = new RouterService(mockPrisma, mockWireguard, () => ({
-        getActiveUsers: async () => mockUsers,
-      } as any));
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.seedActiveSession(seededUser);
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot);
 
       const users = await customService.getActiveUsers('r-status');
-      assert.deepEqual(users, mockUsers);
+      assert.deepEqual(users, [seededUser]);
 
       const status = await customService.getRouterStatus('r-status');
       assert.equal(status.activeUsers, 1);
-      assert.deepEqual(status.users, mockUsers);
+      assert.deepEqual(status.users, [seededUser]);
     });
   });
 
@@ -530,15 +536,295 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         return '# Custom Script Output';
       };
 
-      const customService = new RouterService(mockPrisma, mockWireguard, undefined, customGenerator);
-      const script = await customService.generateProvisioningScript('r-prov-custom', {
+      const customService = new RouterService(mockPrisma, fakeWireguard, undefined, customGenerator, {
         portalDomain: 'custom.portal.com',
       });
+      const script = await customService.generateProvisioningScript('r-prov-custom');
 
       assert.equal(script, '# Custom Script Output');
       assert.deepEqual(passedRouter, mockRouter);
-      assert.deepEqual(passedOptions, { portalDomain: 'custom.portal.com' });
+      assert.equal(passedOptions.portalDomain, 'custom.portal.com');
+      assert.equal(passedOptions.serverIp, '10.8.0.1');
+      assert.equal(passedOptions.tunnelSubnet, '10.8.0.0/24');
+    });
+
+    test('passes injected WireguardClient metadata and ProvisioningConfig without reading process.env', async () => {
+      const prevPortal = process.env.PORTAL_DOMAIN;
+      const prevApi = process.env.API_DOMAIN;
+      const prevEndpoint = process.env.WIREGUARD_SERVER_ENDPOINT;
+      const prevPubKey = process.env.WIREGUARD_SERVER_PUBLIC_KEY;
+      process.env.PORTAL_DOMAIN = 'env-portal.example.com';
+      process.env.API_DOMAIN = 'env-api.example.com';
+      process.env.WIREGUARD_SERVER_ENDPOINT = 'env-vpn.example.com:51820';
+      process.env.WIREGUARD_SERVER_PUBLIC_KEY = 'env-pub-key=';
+
+      try {
+        const wg = new FakeWireguard({
+          subnet: '10.99.0.0/24',
+          serverEndpoint: 'injected-vpn.majal.test:51821',
+          serverPublicKey: 'injectedServerPubKey=',
+        });
+        const configuredService = new RouterService(
+          mockPrisma,
+          wg,
+          undefined,
+          undefined,
+          {
+            jwtSecret: 'injected-secret',
+            portalDomain: 'portal.injected.test',
+            apiDomain: 'api.injected.test',
+          }
+        );
+
+        mockPrisma.router.findUnique = async () => ({
+          id: 'r-injected',
+          name: 'Injected Router',
+          username: 'api_user',
+          password: 'api_password',
+          wgPrivateKey: 'priv_key_base64=',
+          wgTunnelIp: '10.99.0.5',
+          isActive: true,
+        });
+
+        const script = await configuredService.generateProvisioningScript('r-injected');
+        assert.ok(script.includes('endpoint-address="injected-vpn.majal.test"'));
+        assert.ok(script.includes('endpoint-port=51821'));
+        assert.ok(script.includes('public-key="injectedServerPubKey="'));
+        assert.ok(script.includes('allowed-address="10.99.0.0/24"'));
+        assert.ok(script.includes('address="10.99.0.1/32"'));
+        assert.ok(script.includes('dst-host="portal.injected.test"'));
+        assert.ok(script.includes('dst-host="api.injected.test"'));
+        assert.ok(!script.includes('env-portal.example.com'));
+        assert.ok(!script.includes('env-api.example.com'));
+        assert.ok(!script.includes('env-vpn.example.com'));
+      } finally {
+        if (prevPortal === undefined) delete process.env.PORTAL_DOMAIN;
+        else process.env.PORTAL_DOMAIN = prevPortal;
+        if (prevApi === undefined) delete process.env.API_DOMAIN;
+        else process.env.API_DOMAIN = prevApi;
+        if (prevEndpoint === undefined) delete process.env.WIREGUARD_SERVER_ENDPOINT;
+        else process.env.WIREGUARD_SERVER_ENDPOINT = prevEndpoint;
+        if (prevPubKey === undefined) delete process.env.WIREGUARD_SERVER_PUBLIC_KEY;
+        else process.env.WIREGUARD_SERVER_PUBLIC_KEY = prevPubKey;
+      }
+    });
+  });
+
+  describe('getProvisioningBundle', () => {
+    test('throws error if router does not exist', async () => {
+      mockPrisma.router.findUnique = async () => null;
+      const configuredService = new RouterService(mockPrisma, fakeWireguard, undefined, undefined, {
+        jwtSecret: 'bundle-secret',
+      });
+
+      await assert.rejects(
+        async () => {
+          await configuredService.getProvisioningBundle('missing-id', 'http://localhost:5000');
+        },
+        { message: 'Router not found' }
+      );
+    });
+
+    test('builds script, signed 30-minute token, and one-liner using injected apiDomain', async () => {
+      const wg = new FakeWireguard({
+        subnet: '10.77.0.0/24',
+        serverEndpoint: 'vpn.bundle.test:51820',
+        serverPublicKey: 'bundleServerPubKey=',
+      });
+      const configuredService = new RouterService(mockPrisma, wg, undefined, undefined, {
+        jwtSecret: 'bundle-secret-123',
+        portalDomain: 'portal.bundle.test',
+        apiDomain: 'api.bundle.test',
+      });
+
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-bundle-1',
+        name: 'Bundle Router',
+        username: 'api_bundle',
+        password: 'bundle_password',
+        wgPrivateKey: 'bundle_priv_key=',
+        wgTunnelIp: '10.77.0.5',
+        isActive: true,
+      });
+
+      const bundle = await configuredService.getProvisioningBundle(
+        'r-bundle-1',
+        'http://127.0.0.1:5000'
+      );
+
+      assert.ok(bundle.script.includes('/system/identity set name="Bundle Router"'));
+      assert.ok(bundle.script.includes('endpoint-address="vpn.bundle.test"'));
+      assert.ok(bundle.script.includes('public-key="bundleServerPubKey="'));
+      assert.ok(bundle.script.includes('dst-host="portal.bundle.test"'));
+      assert.ok(bundle.script.includes('dst-host="api.bundle.test"'));
+      const match = bundle.oneLiner.match(/\/api\/public\/provision\/([^"]+)"/);
+      assert.ok(match && match[1]);
+      assert.equal(
+        bundle.oneLiner,
+        `/tool fetch mode=https check-certificate=no url="https://api.bundle.test/api/public/provision/${match[1]}" dst-path=majal-provision.rsc;:delay 2s;/import majal-provision.rsc`
+      );
+    });
+
+    test('falls back to fallbackBaseUrl when injected config omits apiDomain even if API_DOMAIN env is set', async () => {
+      const prevApi = process.env.API_DOMAIN;
+      process.env.API_DOMAIN = 'env-should-be-ignored.test';
+
+      try {
+        const configuredService = new RouterService(
+          mockPrisma,
+          fakeWireguard,
+          undefined,
+          undefined,
+          {
+            jwtSecret: 'bundle-fallback-secret',
+          }
+        );
+
+        mockPrisma.router.findUnique = async () => ({
+          id: 'r-bundle-2',
+          name: 'Fallback Router',
+          username: 'api_fb',
+          password: 'fb_password',
+          wgPrivateKey: 'fb_priv_key=',
+          wgTunnelIp: '10.8.0.5',
+          isActive: true,
+        });
+
+        const bundle = await configuredService.getProvisioningBundle(
+          'r-bundle-2',
+          'http://127.0.0.1:5000/'
+        );
+
+        const match = bundle.oneLiner.match(/\/api\/public\/provision\/([^"]+)"/);
+        assert.ok(match && match[1]);
+        assert.equal(
+          bundle.oneLiner,
+          `/tool fetch mode=https check-certificate=no url="http://127.0.0.1:5000/api/public/provision/${match[1]}" dst-path=majal-provision.rsc;:delay 2s;/import majal-provision.rsc`
+        );
+      } finally {
+        if (prevApi === undefined) delete process.env.API_DOMAIN;
+        else process.env.API_DOMAIN = prevApi;
+      }
+    });
+  });
+
+  describe('redeemProvisioningToken', () => {
+    const REDEEM_SECRET = 'redeem-test-secret';
+
+    test('redeems valid token with self-cleaning suffix and allows retries within 30-minute window', async () => {
+      const wg = new FakeWireguard({
+        subnet: '10.66.0.0/24',
+        serverEndpoint: 'vpn.redeem.test:51820',
+        serverPublicKey: 'redeemServerPubKey=',
+      });
+      const configuredService = new RouterService(mockPrisma, wg, undefined, undefined, {
+        jwtSecret: REDEEM_SECRET,
+        portalDomain: 'portal.redeem.test',
+        apiDomain: 'api.redeem.test',
+      });
+
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-redeem-1',
+        name: 'Redeem Router',
+        username: 'api_redeem',
+        password: 'redeem_password',
+        wgPrivateKey: 'redeem_priv_key=',
+        wgTunnelIp: '10.66.0.4',
+        isActive: true,
+      });
+
+      const bundle = await configuredService.getProvisioningBundle(
+        'r-redeem-1',
+        'http://127.0.0.1:5000'
+      );
+      const tokenMatch = bundle.oneLiner.match(/\/api\/public\/provision\/([^"]+)"/);
+      assert.ok(tokenMatch && tokenMatch[1]);
+      const token = tokenMatch[1];
+
+      const firstScript = await configuredService.redeemProvisioningToken(token);
+      const retryScript = await configuredService.redeemProvisioningToken(token);
+
+      assert.ok(firstScript.includes('/system/identity set name="Redeem Router"'));
+      assert.ok(firstScript.includes('endpoint-address="vpn.redeem.test"'));
+      assert.ok(firstScript.includes('public-key="redeemServerPubKey="'));
+      assert.ok(firstScript.endsWith('\n/file remove [find name="majal-provision.rsc"]\n'));
+      assert.ok(retryScript.includes('/system/identity set name="Redeem Router"'));
+      assert.ok(retryScript.endsWith('\n/file remove [find name="majal-provision.rsc"]\n'));
+    });
+
+    test('rejects invalid, wrong-purpose, or expired tokens with ProvisioningTokenError', async () => {
+      const configuredService = new RouterService(mockPrisma, fakeWireguard, undefined, undefined, {
+        jwtSecret: REDEEM_SECRET,
+      });
+
+      await assert.rejects(
+        async () => configuredService.redeemProvisioningToken('not-a-jwt'),
+        (err: unknown) => err instanceof ProvisioningTokenError
+      );
+
+      const wrongPurpose = jwt.sign(
+        { routerId: 'r-1', purpose: 'auth' },
+        REDEEM_SECRET,
+        { expiresIn: '30m' }
+      );
+      await assert.rejects(
+        async () => configuredService.redeemProvisioningToken(wrongPurpose),
+        (err: unknown) => err instanceof ProvisioningTokenError
+      );
+
+      const expired = jwt.sign(
+        { routerId: 'r-1', purpose: 'provision' },
+        REDEEM_SECRET,
+        { expiresIn: -10 }
+      );
+      await assert.rejects(
+        async () => configuredService.redeemProvisioningToken(expired),
+        (err: unknown) => err instanceof ProvisioningTokenError
+      );
+    });
+
+    test('rejects with Router not found when target router does not exist', async () => {
+      const configuredService = new RouterService(mockPrisma, fakeWireguard, undefined, undefined, {
+        jwtSecret: REDEEM_SECRET,
+      });
+      mockPrisma.router.findUnique = async () => null;
+
+      const token = jwt.sign(
+        { routerId: 'missing-router', purpose: 'provision' },
+        REDEEM_SECRET,
+        { expiresIn: '30m' }
+      );
+
+      await assert.rejects(
+        async () => configuredService.redeemProvisioningToken(token),
+        { message: 'Router not found' }
+      );
+    });
+
+    test('rejects inactive router with RouterInactiveError', async () => {
+      const configuredService = new RouterService(mockPrisma, fakeWireguard, undefined, undefined, {
+        jwtSecret: REDEEM_SECRET,
+      });
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-inactive',
+        name: 'Deactivated Router',
+        username: 'api_inactive',
+        password: 'inactive_password',
+        wgPrivateKey: 'inactive_priv_key=',
+        wgTunnelIp: '10.8.0.9',
+        isActive: false,
+      });
+
+      const token = jwt.sign(
+        { routerId: 'r-inactive', purpose: 'provision' },
+        REDEEM_SECRET,
+        { expiresIn: '30m' }
+      );
+
+      await assert.rejects(
+        async () => configuredService.redeemProvisioningToken(token),
+        (err: unknown) => err instanceof RouterInactiveError
+      );
     });
   });
 });
-

@@ -4,18 +4,13 @@ import { prisma as defaultPrisma } from '../database/db';
 import { createAuthenticateToken, requireRole, AuthRequest } from '../middleware/auth';
 import { body, validationResult } from 'express-validator';
 import defaultSessionService, { SessionService } from '../services/sessionService';
-import defaultRouterService, { RouterService } from '../services/routerService';
+import defaultRouterService, { RouterNotFoundError, RouterService } from '../services/routerService';
 import defaultPaymentService, { PaymentService } from '../services/paymentService';
 import defaultHealthService, { HealthService } from '../services/healthService';
 import defaultUserAuthService, {
   UserAuthService,
   UserNotFoundError,
 } from '../services/userAuthService';
-import {
-  signProvisioningToken,
-  resolveProvisionBaseUrl,
-  buildProvisioningOneLiner
-} from '../services/provisioningScriptService';
 
 export interface AdminRouterDeps {
   prisma?: PrismaClient;
@@ -394,7 +389,7 @@ router.get('/routers/:id/status', async (req: AuthRequest, res: Response) => {
         data,
       });
     } catch (err: any) {
-      if (err.message && err.message.startsWith('Router not found')) {
+      if (err instanceof RouterNotFoundError) {
         return res.status(404).json({ success: false, error: 'Router not found' });
       }
       throw err;
@@ -485,7 +480,7 @@ router.put('/routers/:id', [
 
       res.json({ success: true, data: updatedRouter });
     } catch (err: any) {
-      if (err.message === 'Router not found') {
+      if (err instanceof RouterNotFoundError) {
         return res.status(404).json({ success: false, error: 'Router not found' });
       }
       throw err;
@@ -512,7 +507,7 @@ router.delete('/routers/:id', async (req: AuthRequest, res: Response) => {
 
       return res.json({ success: true, message: 'Router deleted successfully' });
     } catch (err: any) {
-      if (err.message && err.message.startsWith('Router not found:')) {
+      if (err instanceof RouterNotFoundError) {
         return res.status(404).json({ success: false, error: 'Router not found' });
       }
       throw err;
@@ -525,37 +520,27 @@ router.delete('/routers/:id', async (req: AuthRequest, res: Response) => {
 router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-
-    let script: string;
-    try {
-      script = await routerService.generateProvisioningScript(id);
-    } catch (err: any) {
-      if (err.message && err.message.startsWith('Router not found')) {
-        return res.status(404).json({ success: false, error: 'Router not found' });
-      }
-      throw err;
-    }
+    const fallbackBaseUrl = `${req.protocol}://${req.get('host')}`;
+    const bundle = await routerService.getProvisioningBundle(id, fallbackBaseUrl);
 
     if (req.headers.accept === 'text/plain' || req.query.format === 'text') {
-      return res.type('text/plain').send(script);
+      return res.type('text/plain').send(bundle.script);
     }
 
-    const token = signProvisioningToken(id);
-    const fallbackBaseUrl = `${req.protocol}://${req.get('host')}`;
-    const baseUrl = resolveProvisionBaseUrl(fallbackBaseUrl);
-    const oneLiner = buildProvisioningOneLiner(baseUrl, token);
-
-    res.json({
+    return res.json({
       success: true,
       data: {
-        script,
-        oneLiner
+        script: bundle.script,
+        oneLiner: bundle.oneLiner
       },
-      script,
-      oneLiner
+      script: bundle.script,
+      oneLiner: bundle.oneLiner
     });
-  } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to generate provisioning script' });
+  } catch (err: any) {
+    if (err instanceof RouterNotFoundError) {
+      return res.status(404).json({ success: false, error: 'Router not found' });
+    }
+    return res.status(500).json({ success: false, error: 'Failed to generate provisioning script' });
   }
 });
 
@@ -567,7 +552,7 @@ router.post('/routers/:id/test-connection', async (req: AuthRequest, res: Respon
       const result = await routerService.testConnection(id);
       res.json(result);
     } catch (err: any) {
-      if (err.message && err.message.startsWith('Router not found')) {
+      if (err instanceof RouterNotFoundError) {
         return res.status(404).json({ success: false, error: 'Router not found' });
       }
       throw err;

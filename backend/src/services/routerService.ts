@@ -1,11 +1,24 @@
 import crypto from 'crypto';
 import { PrismaClient, Router } from '@prisma/client';
-import wireguardService, { WireguardService } from './wireguardService';
-import { MikrotikService, MikrotikCredentials, UserSession } from './mikrotikService';
+import wireguardService from './wireguardService';
+import { PeerHandshakeStatus, WireguardClient } from './wireguardClient';
+import { generateWireguardKeyPair, allocateWireguardTunnelIp } from './wireguardUtils';
 import {
+  HotspotClientFactory,
+  UserSession,
+  defaultHotspotClientFactory,
+  toHotspotCredentials,
+} from './hotspotClient';
+import {
+  appendProvisioningSelfCleanup,
+  buildProvisioningOneLiner,
   generateProvisioningScript,
+  ProvisioningConfigError,
   ProvisioningRouterInfo,
   ProvisioningScriptOptions,
+  resolveProvisionBaseUrl,
+  signProvisioningToken,
+  verifyProvisioningToken,
 } from './provisioningScriptService';
 import { prisma as defaultPrisma } from '../database/db';
 
@@ -37,8 +50,6 @@ export interface RouterStatusResult {
   users: UserSession[];
 }
 
-export type MikrotikServiceFactory = (credentials: MikrotikCredentials) => MikrotikService;
-
 export type ProvisioningScriptGenerator = (
   router: ProvisioningRouterInfo,
   options?: ProvisioningScriptOptions
@@ -63,24 +74,74 @@ export interface UpdateRouterInput {
   isActive?: boolean;
 }
 
-const defaultMikrotikFactory: MikrotikServiceFactory = (creds) => new MikrotikService(creds);
+export interface ProvisioningConfig {
+  jwtSecret?: string;
+  portalDomain?: string;
+  apiDomain?: string;
+  serverEndpoint?: string;
+  serverPublicKey?: string;
+  serverIp?: string;
+  tunnelSubnet?: string;
+}
+
+export interface ProvisioningBundle {
+  script: string;
+  oneLiner: string;
+}
+
+export class RouterNotFoundError extends Error {
+  constructor(message = 'Router not found') {
+    super(message);
+    this.name = 'RouterNotFoundError';
+  }
+}
+
+export class ProvisioningTokenError extends Error {
+  constructor(message = 'Invalid or expired provisioning token') {
+    super(message);
+    this.name = 'ProvisioningTokenError';
+  }
+}
+
+export class RouterInactiveError extends Error {
+  constructor(message = 'Router is inactive') {
+    super(message);
+    this.name = 'RouterInactiveError';
+  }
+}
+
+export function resolveProvisioningConfigFromEnv(
+  env: NodeJS.ProcessEnv = process.env
+): ProvisioningConfig {
+  return {
+    jwtSecret: env.JWT_SECRET,
+    portalDomain: env.PORTAL_DOMAIN,
+    apiDomain: env.API_DOMAIN,
+    serverEndpoint: env.WIREGUARD_SERVER_ENDPOINT,
+    serverPublicKey: env.WIREGUARD_SERVER_PUBLIC_KEY,
+    tunnelSubnet: env.WIREGUARD_SUBNET,
+  };
+}
 
 export class RouterService {
   private prisma: PrismaClient;
-  private wireguard: WireguardService;
-  private mikrotikFactory: MikrotikServiceFactory;
+  private wireguard: WireguardClient;
+  private hotspotClientFactory: HotspotClientFactory;
   private provisioningScriptGenerator: ProvisioningScriptGenerator;
+  private provisioningConfig: ProvisioningConfig;
 
   constructor(
     prismaClient: PrismaClient = defaultPrisma,
-    wireguardServiceInstance: WireguardService = wireguardService,
-    mikrotikFactory: MikrotikServiceFactory = defaultMikrotikFactory,
-    provisioningScriptGenerator: ProvisioningScriptGenerator = generateProvisioningScript
+    wireguardClient: WireguardClient = wireguardService,
+    hotspotClientFactory: HotspotClientFactory = defaultHotspotClientFactory,
+    provisioningScriptGenerator: ProvisioningScriptGenerator = generateProvisioningScript,
+    provisioningConfig: ProvisioningConfig = {}
   ) {
     this.prisma = prismaClient;
-    this.wireguard = wireguardServiceInstance;
-    this.mikrotikFactory = mikrotikFactory;
+    this.wireguard = wireguardClient;
+    this.hotspotClientFactory = hotspotClientFactory;
     this.provisioningScriptGenerator = provisioningScriptGenerator;
+    this.provisioningConfig = provisioningConfig;
   }
 
   async listRouters(): Promise<RouterWithStatus[]> {
@@ -88,10 +149,11 @@ export class RouterService {
       orderBy: { createdAt: 'desc' },
     });
 
-    const handshakes =
-      typeof this.wireguard.getAllPeerHandshakes === 'function'
-        ? await this.wireguard.getAllPeerHandshakes()
-        : new Map<string, { isConnected: boolean; lastHandshakeTime: Date | null }>();
+    let handshakes = new Map<string, PeerHandshakeStatus>();
+    try {
+      handshakes = await this.wireguard.getAllPeerHandshakes();
+    } catch {
+    }
 
     return routers.map((router) => {
       if (!router.isActive) {
@@ -152,7 +214,7 @@ export class RouterService {
     const password: string =
       data.password || crypto.randomBytes(16).toString('hex');
 
-    const keyPair = this.wireguard.generateKeyPair();
+    const keyPair = generateWireguardKeyPair();
 
     const existingRouters = await this.prisma.router.findMany({
       select: { wgTunnelIp: true },
@@ -161,7 +223,7 @@ export class RouterService {
       .map((r) => r.wgTunnelIp)
       .filter((ip): ip is string => ip !== null);
 
-    const tunnelIp = this.wireguard.allocateTunnelIp(usedIps);
+    const tunnelIp = allocateWireguardTunnelIp(this.wireguard.getSubnet(), usedIps);
     const host = data.host || tunnelIp;
     const port = data.port !== undefined ? Number(data.port) : 8728;
 
@@ -190,10 +252,7 @@ export class RouterService {
   }
 
   async updateRouter(id: string, data: UpdateRouterInput): Promise<Router> {
-    const existingRouter = await this.prisma.router.findUnique({ where: { id } });
-    if (!existingRouter) {
-      throw new Error('Router not found');
-    }
+    await this.requireRouter(id);
 
     const updateData: any = {};
     if (data.name !== undefined) updateData.name = data.name;
@@ -213,7 +272,7 @@ export class RouterService {
   async deleteRouter(id: string): Promise<DeleteRouterResult> {
     const existingRouter = await this.prisma.router.findUnique({ where: { id } });
     if (!existingRouter) {
-      throw new Error(`Router not found: ${id}`);
+      throw new RouterNotFoundError(`Router not found: ${id}`);
     }
 
     const activeSessionsCount = await this.prisma.session.count({
@@ -237,14 +296,17 @@ export class RouterService {
   }
 
   async testConnection(id: string): Promise<TestConnectionResult> {
-    const routerRecord = await this.prisma.router.findUnique({ where: { id } });
-    if (!routerRecord) {
-      throw new Error('Router not found');
-    }
+    const routerRecord = await this.requireRouter(id);
 
     if (routerRecord.wgPublicKey) {
-      const handshake = await this.wireguard.getPeerHandshake(routerRecord.wgPublicKey);
-      if (!handshake.isConnected) {
+      let isConnected = false;
+      try {
+        const handshake = await this.wireguard.getPeerHandshake(routerRecord.wgPublicKey);
+        isConnected = handshake.isConnected;
+      } catch {
+        isConnected = false;
+      }
+      if (!isConnected) {
         return {
           success: false,
           status: 'tunnel_offline',
@@ -253,16 +315,11 @@ export class RouterService {
       }
     }
 
-    const mikrotik = this.mikrotikFactory({
-      host: routerRecord.host,
-      port: routerRecord.port,
-      username: routerRecord.username,
-      password: routerRecord.password,
-    });
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(routerRecord));
 
     try {
-      await mikrotik.connect();
-      await mikrotik.disconnect();
+      await hotspot.connect();
+      await hotspot.disconnect();
       return {
         success: true,
         status: 'online',
@@ -287,19 +344,10 @@ export class RouterService {
   }
 
   async getActiveUsers(id: string): Promise<UserSession[]> {
-    const routerRecord = await this.prisma.router.findUnique({ where: { id } });
-    if (!routerRecord) {
-      throw new Error('Router not found');
-    }
+    const routerRecord = await this.requireRouter(id);
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(routerRecord));
 
-    const mikrotik = this.mikrotikFactory({
-      host: routerRecord.host,
-      port: routerRecord.port,
-      username: routerRecord.username,
-      password: routerRecord.password,
-    });
-
-    return await mikrotik.getActiveUsers();
+    return await hotspot.getActiveUsers();
   }
 
   async getRouterStatus(id: string): Promise<RouterStatusResult> {
@@ -310,24 +358,78 @@ export class RouterService {
     };
   }
 
-  async generateProvisioningScript(
-    id: string,
-    options?: ProvisioningScriptOptions
-  ): Promise<string> {
+  private async requireRouter(id: string): Promise<Router> {
     const routerRecord = await this.prisma.router.findUnique({ where: { id } });
     if (!routerRecord) {
-      throw new Error('Router not found');
+      throw new RouterNotFoundError();
+    }
+    return routerRecord;
+  }
+
+  private buildProvisioningScriptOptions(): ProvisioningScriptOptions {
+    const config = this.provisioningConfig;
+    return {
+      serverEndpoint: config.serverEndpoint || this.wireguard.getServerEndpoint() || undefined,
+      serverPublicKey: config.serverPublicKey || this.wireguard.getServerPublicKey() || undefined,
+      serverIp: config.serverIp || this.wireguard.getServerIp() || undefined,
+      tunnelSubnet: config.tunnelSubnet || this.wireguard.getSubnet() || undefined,
+      portalDomain: config.portalDomain,
+      apiDomain: config.apiDomain,
+    };
+  }
+
+  private renderScriptFor(record: ProvisioningRouterInfo): string {
+    return this.provisioningScriptGenerator(record, this.buildProvisioningScriptOptions());
+  }
+
+  async generateProvisioningScript(id: string): Promise<string> {
+    const routerRecord = await this.requireRouter(id);
+    return this.renderScriptFor(routerRecord);
+  }
+
+  async getProvisioningBundle(
+    id: string,
+    fallbackBaseUrl = ''
+  ): Promise<ProvisioningBundle> {
+    const routerRecord = await this.requireRouter(id);
+    const script = this.renderScriptFor(routerRecord);
+    const token = signProvisioningToken(routerRecord.id, this.provisioningConfig.jwtSecret);
+    const baseUrl = resolveProvisionBaseUrl(fallbackBaseUrl, this.provisioningConfig.apiDomain ?? '');
+    const oneLiner = buildProvisioningOneLiner(baseUrl, token);
+
+    return {
+      script,
+      oneLiner,
+    };
+  }
+
+  async redeemProvisioningToken(token: string): Promise<string> {
+    let routerId: string;
+    try {
+      const payload = verifyProvisioningToken(token, this.provisioningConfig.jwtSecret);
+      routerId = payload.routerId;
+    } catch (err: any) {
+      if (err instanceof ProvisioningConfigError) {
+        throw err;
+      }
+      throw new ProvisioningTokenError();
     }
 
-    return this.provisioningScriptGenerator(routerRecord, options);
+    const routerRecord = await this.requireRouter(routerId);
+    if (!routerRecord.isActive) {
+      throw new RouterInactiveError();
+    }
+
+    return appendProvisioningSelfCleanup(this.renderScriptFor(routerRecord));
   }
 }
 
 export const defaultRouterService = new RouterService(
   defaultPrisma,
   wireguardService,
-  defaultMikrotikFactory,
-  generateProvisioningScript
+  defaultHotspotClientFactory,
+  generateProvisioningScript,
+  resolveProvisioningConfigFromEnv()
 );
 export default defaultRouterService;
 

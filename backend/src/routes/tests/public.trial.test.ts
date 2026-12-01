@@ -1,49 +1,27 @@
-import { test, describe, before, after, beforeEach, afterEach } from 'node:test';
+import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'http';
 import { AddressInfo } from 'net';
 import express from 'express';
-import { RouterOSAPI } from 'node-routeros';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
 import { createPublicRouter } from '../public';
 import { SessionService } from '../../services/sessionService';
 import { PaymentService } from '../../services/paymentService';
+import { FakeHotspot } from '../../services/hotspotClient';
 
 describe('Public Trial Routes - /api/public/trial', () => {
   let prisma: MockPrismaClient;
+  let fakeHotspot: FakeHotspot;
   let paymentService: PaymentService;
   let server: http.Server;
   let baseUrl: string;
   let testRouterId: string;
-  let writtenCommands: Array<{ command: string; args?: string[] }>;
-  let origConnect: any;
-  let origClose: any;
-  let origWrite: any;
-  const originalEnv = { ...process.env };
 
   before(async () => {
-    process.env.MOCK_SERVICES = 'true';
-    writtenCommands = [];
-    origConnect = RouterOSAPI.prototype.connect;
-    origClose = RouterOSAPI.prototype.close;
-    origWrite = RouterOSAPI.prototype.write;
-
-    (RouterOSAPI.prototype as any).connect = async function () {
-      return this;
-    };
-    (RouterOSAPI.prototype as any).close = async function () {
-      return this;
-    };
-    (RouterOSAPI.prototype as any).write = async function (command: string, args?: string[]) {
-      writtenCommands.push({ command, args });
-      if (command === '/ip/hotspot/user/print') {
-        return [{ '.id': '*test-user-id', name: args?.[0]?.replace('?name=', '') || 'user' }];
-      }
-      return [];
-    };
+    fakeHotspot = new FakeHotspot();
 
     prisma = createMockPrisma();
-    const sessionService = new SessionService(prisma);
+    const sessionService = new SessionService(prisma, () => fakeHotspot);
     paymentService = new PaymentService(prisma, undefined, sessionService);
 
     const app = express();
@@ -76,10 +54,6 @@ describe('Public Trial Routes - /api/public/trial', () => {
   });
 
   after(async () => {
-    RouterOSAPI.prototype.connect = origConnect;
-    RouterOSAPI.prototype.close = origClose;
-    RouterOSAPI.prototype.write = origWrite;
-
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
@@ -87,7 +61,7 @@ describe('Public Trial Routes - /api/public/trial', () => {
   });
 
   beforeEach(() => {
-    writtenCommands = [];
+    fakeHotspot.reset();
   });
 
   test('POST /api/public/trial/start rejects with 400 when routerId or macAddress missing/invalid', async () => {
@@ -125,15 +99,17 @@ describe('Public Trial Routes - /api/public/trial', () => {
     assert.ok(body.data?.session?.id);
     assert.ok(body.data?.session?.sessionToken);
 
-    const profileCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/profile/add');
-    assert.ok(profileCmd, 'Should add profile on router');
-    assert.ok(profileCmd.args?.includes('=name=trial_10m'));
-    assert.ok(profileCmd.args?.includes('=rate-limit=2M/1M'));
-    assert.ok(profileCmd.args?.includes('=session-timeout=10m'));
-
-    const userCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/add');
-    assert.ok(userCmd, 'Should add hotspot user on router');
-    assert.ok(userCmd.args?.includes('=profile=trial_10m'));
+    assert.deepEqual(fakeHotspot.profiles.get('trial_10m'), {
+      name: 'trial_10m',
+      rateLimit: '2M/1M',
+      sessionTimeout: '10m',
+    });
+    assert.deepEqual(fakeHotspot.users.get(body.data.session.sessionToken), {
+      username: body.data.session.sessionToken,
+      password: body.data.session.sessionToken,
+      profile: 'trial_10m',
+      disabled: false,
+    });
 
     const saved = await prisma.session.findUnique({
       where: { id: body.data.session.id },
@@ -243,7 +219,15 @@ describe('Public Trial Routes - /api/public/trial', () => {
     const initialSessionToken = trialBody.data.session.sessionToken;
     const initialSessionId = trialBody.data.session.id;
 
-    writtenCommands = [];
+    fakeHotspot.seedActiveSession({
+      sessionId: '*trial-active',
+      username: initialSessionToken,
+      ipAddress: '192.168.88.75',
+      macAddress: clientMac.toLowerCase(),
+      bytesIn: 0,
+      bytesOut: 0,
+      uptime: '1m',
+    });
 
     const paymentUrl = baseUrl.replace('/trial', '/payment');
     const payInitRes = await fetch(paymentUrl, {
@@ -276,15 +260,9 @@ describe('Public Trial Routes - /api/public/trial', () => {
     const remainingMs = dbSession!.endTime!.getTime() - Date.now();
     assert.ok(remainingMs > 50 * 60 * 1000, 'Expiration should be ~1 hour in the future');
 
-    const userSetCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/set');
-    assert.ok(userSetCmd, 'Router hotspot user should be updated');
-    assert.ok(userSetCmd.args?.includes(`=profile=plan_${paidPlan.id}`));
-
-    const removeCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/user/remove');
-    assert.equal(removeCmd, undefined, 'Must not remove hotspot user');
-
-    const activeRemoveCmd = writtenCommands.find((c) => c.command === '/ip/hotspot/active/remove');
-    assert.equal(activeRemoveCmd, undefined, 'Must not disconnect active session');
+    assert.equal(fakeHotspot.users.get(initialSessionToken)?.profile, `plan_${paidPlan.id}`);
+    assert.equal(fakeHotspot.rateLimits.get(initialSessionToken), '10M/10M');
+    assert.equal(fakeHotspot.activeSessions.has('*trial-active'), true);
 
     const allSessionsForMac = await prisma.session.findMany({
       where: { macAddress: clientMac.toLowerCase() },

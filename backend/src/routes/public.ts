@@ -5,8 +5,13 @@ import { body, validationResult } from 'express-validator';
 import defaultSessionService, { SessionService, isValidMac, normalizeMac, TrialCooldownError } from '../services/sessionService';
 import defaultPaymentsRouter, { createPaymentsRouter } from './payments';
 import { PaymentService } from '../services/paymentService';
-import defaultRouterService, { RouterService } from '../services/routerService';
-import { PROVISION_FILE_NAME, verifyProvisioningToken } from '../services/provisioningScriptService';
+import defaultRouterService, {
+  ProvisioningTokenError,
+  RouterInactiveError,
+  RouterNotFoundError,
+  RouterService,
+  resolveProvisioningConfigFromEnv,
+} from '../services/routerService';
 import defaultUserAuthService, {
   InactiveOrMissingUserError,
   UserAuthService,
@@ -29,7 +34,15 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
     (deps.prisma ? new UserAuthService(prisma) : defaultUserAuthService);
   const routerService =
     deps.routerService ??
-    (deps.prisma ? new RouterService(prisma) : defaultRouterService);
+    (deps.prisma
+      ? new RouterService(
+          prisma,
+          undefined,
+          undefined,
+          undefined,
+          resolveProvisioningConfigFromEnv()
+        )
+      : defaultRouterService);
   const paymentsRouter =
     deps.paymentsRouter ??
     (deps.paymentService || deps.prisma || deps.sessionService
@@ -244,29 +257,24 @@ router.post('/trial/start', [
 
 router.get('/provision/:token', async (req: Request, res: Response) => {
   try {
-    let payload;
-    try {
-      payload = verifyProvisioningToken(req.params.token);
-    } catch {
+    const selfCleaningScript = await routerService.redeemProvisioningToken(req.params.token);
+    return res.type('text/plain').send(selfCleaningScript);
+  } catch (err: any) {
+    if (err instanceof ProvisioningTokenError) {
       return res.status(401).json({
         success: false,
         error: 'Invalid or expired provisioning token',
       });
     }
-
-    let script: string;
-    try {
-      script = await routerService.generateProvisioningScript(payload.routerId);
-    } catch (err: any) {
-      if (err.message && err.message.startsWith('Router not found')) {
-        return res.status(404).json({ success: false, error: 'Router not found' });
-      }
-      throw err;
+    if (err instanceof RouterInactiveError) {
+      return res.status(403).json({
+        success: false,
+        error: 'Router is inactive',
+      });
     }
-
-    const selfCleaningScript = `${script}\n/file remove [find name="${PROVISION_FILE_NAME}"]\n`;
-    return res.type('text/plain').send(selfCleaningScript);
-  } catch (error) {
+    if (err instanceof RouterNotFoundError) {
+      return res.status(404).json({ success: false, error: 'Router not found' });
+    }
     return res.status(500).json({
       success: false,
       error: 'Failed to generate provisioning script',

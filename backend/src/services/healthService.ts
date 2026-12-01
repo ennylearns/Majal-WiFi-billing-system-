@@ -1,9 +1,6 @@
-import { PrismaClient } from '@prisma/client';
-import { exec } from 'child_process';
-import { promisify } from 'util';
 import defaultPrisma from '../database/db';
-
-const defaultExecAsync = promisify(exec);
+import wireguardService from './wireguardService';
+import { WireguardClient } from './wireguardClient';
 
 export type HealthStatus = 'ok' | 'error';
 
@@ -18,26 +15,24 @@ export interface HealthCheckResponse {
   wireguard: ServiceHealth;
 }
 
-export type CommandExecFn = (command: string) => Promise<{ stdout: string; stderr: string }>;
-
 export class HealthService {
   private prisma: any;
-  private execFn: CommandExecFn;
+  private wireguard: WireguardClient;
 
   constructor(
     prismaClient: any = defaultPrisma,
-    execFn: CommandExecFn = defaultExecAsync
+    wireguardClient: WireguardClient = wireguardService
   ) {
     this.prisma = prismaClient;
-    this.execFn = execFn;
+    this.wireguard = wireguardClient;
   }
 
   public setPrisma(prismaClient: any): void {
     this.prisma = prismaClient;
   }
 
-  public setExecFn(execFn: CommandExecFn): void {
-    this.execFn = execFn;
+  public setWireguard(wireguardClient: WireguardClient): void {
+    this.wireguard = wireguardClient;
   }
 
   public async checkPostgres(): Promise<ServiceHealth> {
@@ -45,12 +40,12 @@ export class HealthService {
       await this.prisma.$queryRaw`SELECT 1`;
       return {
         status: 'ok',
-        message: 'Connected'
+        message: 'Connected',
       };
     } catch (error: any) {
       return {
         status: 'error',
-        message: error?.message || 'Database connection error'
+        message: error?.message || 'Database connection error',
       };
     }
   }
@@ -60,26 +55,22 @@ export class HealthService {
     if (key && key.trim().length > 0) {
       return {
         status: 'ok',
-        message: 'Configured'
+        message: 'Configured',
       };
     }
     return {
       status: 'error',
-      message: 'BACHS_API_KEY is not set'
+      message: 'BACHS_API_KEY is not set',
     };
   }
 
   public async checkWireguard(): Promise<ServiceHealth> {
     try {
-      await this.execFn('wg show');
-      return {
-        status: 'ok',
-        message: 'Interface active'
-      };
+      return await this.wireguard.checkHealth();
     } catch (error: any) {
       return {
         status: 'error',
-        message: error?.message || 'WireGuard check failed'
+        message: error?.message || 'WireGuard check failed',
       };
     }
   }
@@ -87,14 +78,14 @@ export class HealthService {
   public async checkHealth(): Promise<HealthCheckResponse> {
     const [postgres, wireguard] = await Promise.all([
       this.checkPostgres(),
-      this.checkWireguard()
+      this.checkWireguard(),
     ]);
     const bachs = this.checkBachs();
 
     return {
       postgres,
       bachs,
-      wireguard
+      wireguard,
     };
   }
 }

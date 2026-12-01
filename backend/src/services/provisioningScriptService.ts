@@ -1,5 +1,4 @@
 import jwt from 'jsonwebtoken';
-import wireguardService from './wireguardService';
 
 export const PROVISION_FILE_NAME = 'majal-provision.rsc';
 const PROVISIONING_TOKEN_PURPOSE = 'provision';
@@ -10,27 +9,36 @@ export interface ProvisioningTokenPayload {
   purpose: 'provision';
 }
 
-function getJwtSecret(): string {
-  const jwtSecret = process.env.JWT_SECRET;
+export class ProvisioningConfigError extends Error {
+  constructor(message = 'JWT_SECRET not configured') {
+    super(message);
+    this.name = 'ProvisioningConfigError';
+  }
+}
+
+function resolveJwtSecret(jwtSecret?: string): string {
   if (!jwtSecret) {
-    throw new Error('JWT_SECRET not configured');
+    throw new ProvisioningConfigError('JWT_SECRET not configured');
   }
   return jwtSecret;
 }
 
-export function signProvisioningToken(routerId: string): string {
+export function signProvisioningToken(routerId: string, jwtSecret?: string): string {
   if (!routerId) {
     throw new Error('routerId is required');
   }
   return jwt.sign(
     { routerId, purpose: PROVISIONING_TOKEN_PURPOSE },
-    getJwtSecret(),
+    resolveJwtSecret(jwtSecret),
     { expiresIn: PROVISIONING_TOKEN_EXPIRY }
   );
 }
 
-export function verifyProvisioningToken(token: string): ProvisioningTokenPayload {
-  const decoded = jwt.verify(token, getJwtSecret());
+export function verifyProvisioningToken(
+  token: string,
+  jwtSecret?: string
+): ProvisioningTokenPayload {
+  const decoded = jwt.verify(token, resolveJwtSecret(jwtSecret));
   if (
     typeof decoded !== 'object' ||
     decoded === null ||
@@ -48,7 +56,7 @@ export function verifyProvisioningToken(token: string): ProvisioningTokenPayload
 
 export function resolveProvisionBaseUrl(
   fallbackBaseUrl: string,
-  apiDomain = process.env.API_DOMAIN
+  apiDomain?: string
 ): string {
   if (apiDomain && apiDomain.trim() !== '') {
     const trimmed = apiDomain.trim().replace(/\/+$/, '');
@@ -63,6 +71,10 @@ export function resolveProvisionBaseUrl(
 export function buildProvisioningOneLiner(baseUrl: string, token: string): string {
   const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
   return `/tool fetch mode=https check-certificate=no url="${cleanBaseUrl}/api/public/provision/${token}" dst-path=${PROVISION_FILE_NAME};:delay 2s;/import ${PROVISION_FILE_NAME}`;
+}
+
+export function appendProvisioningSelfCleanup(script: string): string {
+  return `${script}\n/file remove [find name="${PROVISION_FILE_NAME}"]\n`;
 }
 
 export interface ProvisioningRouterInfo {
@@ -103,20 +115,13 @@ export function generateProvisioningScript(
   options?: ProvisioningScriptOptions
 ): string {
   const portalDomain = normalizeHost(
-    options?.portalDomain ||
-      process.env.PORTAL_DOMAIN ||
-      'wifi.majal.example.com'
+    options?.portalDomain || 'wifi.majal.example.com'
   );
 
-  const apiDomain = normalizeHost(
-    options?.apiDomain || process.env.API_DOMAIN || ''
-  );
+  const apiDomain = normalizeHost(options?.apiDomain || '');
 
   const rawServerEndpoint =
-    options?.serverEndpoint ||
-    wireguardService.getServerEndpoint() ||
-    process.env.WIREGUARD_SERVER_ENDPOINT ||
-    'vpn.majal.example.com:51820';
+    options?.serverEndpoint || 'vpn.majal.example.com:51820';
 
   let endpointAddress = rawServerEndpoint;
   let endpointPort = '51820';
@@ -126,21 +131,11 @@ export function generateProvisioningScript(
     endpointPort = parts[1] || '51820';
   }
 
-  const serverPublicKey =
-    options?.serverPublicKey ||
-    wireguardService.getServerPublicKey() ||
-    process.env.WIREGUARD_SERVER_PUBLIC_KEY ||
-    '';
+  const serverPublicKey = options?.serverPublicKey || '';
 
-  const serverIp =
-    options?.serverIp ||
-    wireguardService.getServerIp() ||
-    '10.250.0.1';
+  const serverIp = options?.serverIp || '10.250.0.1';
 
-  const tunnelSubnet =
-    options?.tunnelSubnet ||
-    wireguardService.getSubnet() ||
-    '10.250.0.0/24';
+  const tunnelSubnet = options?.tunnelSubnet || '10.250.0.0/24';
 
   const wgPrivateKey = router.wgPrivateKey || '';
   const wgTunnelIp = router.wgTunnelIp || '10.250.0.2';
@@ -245,5 +240,6 @@ export default {
   signProvisioningToken,
   verifyProvisioningToken,
   resolveProvisionBaseUrl,
-  buildProvisioningOneLiner
+  buildProvisioningOneLiner,
+  appendProvisioningSelfCleanup
 };
