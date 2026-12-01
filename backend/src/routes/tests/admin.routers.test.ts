@@ -768,3 +768,174 @@ describe('Admin Router Endpoints - Integration Tests', () => {
   });
 });
 
+describe('Provisioning Routes with FakeWireguard and Injected Config', () => {
+  let prisma: MockPrismaClient;
+  let fakeWireguard: FakeWireguard;
+  let server: http.Server;
+  let adminBaseUrl: string;
+  let publicBaseUrl: string;
+  let adminToken: string;
+  const AUTH_SECRET = 'auth_secret_for_injected_prov_tests';
+  const PROVISION_SECRET = 'injected_provisioning_jwt_secret';
+  const originalJwtSecret = process.env.JWT_SECRET;
+
+  before(async () => {
+    process.env.JWT_SECRET = AUTH_SECRET;
+    prisma = createMockPrisma();
+    fakeWireguard = new FakeWireguard({
+      subnet: '10.88.0.0/24',
+      serverEndpoint: 'vpn.injected.majal.test:51822',
+      serverPublicKey: 'injectedRouteServerPubKey=',
+    });
+
+    const routerService = new RouterService(
+      prisma,
+      fakeWireguard,
+      undefined,
+      undefined,
+      {
+        jwtSecret: PROVISION_SECRET,
+        portalDomain: 'portal.injected.majal.test',
+        apiDomain: 'api.injected.majal.test',
+      }
+    );
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/admin', createAdminRouter({ prisma, routerService }));
+    app.use('/api/public', createPublicRouter({ prisma, routerService }));
+
+    server = http.createServer(app);
+    await new Promise<void>((resolve) => {
+      server.listen(0, () => resolve());
+    });
+    const port = (server.address() as AddressInfo).port;
+    adminBaseUrl = `http://127.0.0.1:${port}/api/admin`;
+    publicBaseUrl = `http://127.0.0.1:${port}/api/public`;
+
+    const adminUser = await prisma.user.create({
+      data: {
+        phone: '+254700999888',
+        role: 'ADMIN',
+        isActive: true,
+      },
+    });
+    adminToken = jwt.sign({ userId: adminUser.id }, AUTH_SECRET);
+  });
+
+  after(async () => {
+    if (originalJwtSecret === undefined) {
+      delete process.env.JWT_SECRET;
+    } else {
+      process.env.JWT_SECRET = originalJwtSecret;
+    }
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
+    await prisma.$disconnect();
+  });
+
+  test('creates bundle with injected config and redeems token repeatedly with self-cleaning suffix', async () => {
+    const router = await prisma.router.create({
+      data: {
+        name: 'Injected Flow Router',
+        location: 'West',
+        host: '10.88.0.2',
+        port: 8728,
+        username: 'api_injected_flow',
+        password: 'injected_flow_password',
+        wgPrivateKey: 'injected_flow_priv_key=',
+        wgPublicKey: 'injected_flow_pub_key=',
+        wgTunnelIp: '10.88.0.2',
+        isActive: true,
+      },
+    });
+
+    try {
+      const bundleRes = await fetch(`${adminBaseUrl}/routers/${router.id}/provision-script`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      assert.equal(bundleRes.status, 200);
+      const bundleJson = (await bundleRes.json()) as any;
+      assert.equal(bundleJson.success, true);
+      assert.ok(bundleJson.script.includes('endpoint-address="vpn.injected.majal.test"'));
+      assert.ok(bundleJson.script.includes('endpoint-port=51822'));
+      assert.ok(bundleJson.script.includes('public-key="injectedRouteServerPubKey="'));
+      assert.ok(bundleJson.script.includes('dst-host="portal.injected.majal.test"'));
+      assert.ok(bundleJson.script.includes('dst-host="api.injected.majal.test"'));
+      assert.ok(!bundleJson.script.includes('/file remove [find name="majal-provision.rsc"]'));
+      assert.ok(
+        bundleJson.oneLiner.startsWith(
+          '/tool fetch mode=https check-certificate=no url="https://api.injected.majal.test/api/public/provision/'
+        )
+      );
+
+      const match = bundleJson.oneLiner.match(/\/api\/public\/provision\/([^"]+)"/);
+      assert.ok(match && match[1]);
+      const token = match[1];
+
+      const firstRedeem = await fetch(`${publicBaseUrl}/provision/${token}`);
+      assert.equal(firstRedeem.status, 200);
+      assert.ok(firstRedeem.headers.get('content-type')?.includes('text/plain'));
+      const firstScript = await firstRedeem.text();
+      assert.ok(firstScript.includes('/system/identity set name="Injected Flow Router"'));
+      assert.ok(firstScript.includes('public-key="injectedRouteServerPubKey="'));
+      assert.ok(firstScript.endsWith('\n/file remove [find name="majal-provision.rsc"]\n'));
+
+      const retryRedeem = await fetch(`${publicBaseUrl}/provision/${token}`);
+      assert.equal(retryRedeem.status, 200);
+      const retryScript = await retryRedeem.text();
+      assert.ok(retryScript.includes('/system/identity set name="Injected Flow Router"'));
+      assert.ok(retryScript.endsWith('\n/file remove [find name="majal-provision.rsc"]\n'));
+    } finally {
+      await prisma.router.delete({ where: { id: router.id } });
+    }
+  });
+
+  test('rejects public provisioning redemption for inactive router with 403', async () => {
+    const router = await prisma.router.create({
+      data: {
+        name: 'Inactive Provision Router',
+        location: 'South',
+        host: '10.88.0.3',
+        port: 8728,
+        username: 'api_inactive_secret_user',
+        password: 'inactive_super_secret_password',
+        wgPrivateKey: 'inactive_super_secret_priv_key=',
+        wgPublicKey: 'inactive_pub_key=',
+        wgTunnelIp: '10.88.0.3',
+        isActive: true,
+      },
+    });
+
+    try {
+      const bundleRes = await fetch(`${adminBaseUrl}/routers/${router.id}/provision-script`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      const bundleJson = (await bundleRes.json()) as any;
+      const match = bundleJson.oneLiner.match(/\/api\/public\/provision\/([^"]+)"/);
+      assert.ok(match && match[1]);
+      const token = match[1];
+
+      await prisma.router.update({
+        where: { id: router.id },
+        data: { isActive: false },
+      });
+
+      const redeemRes = await fetch(`${publicBaseUrl}/provision/${token}`);
+      assert.equal(redeemRes.status, 403);
+      const redeemBody = await redeemRes.text();
+      assert.ok(!redeemBody.includes('inactive_super_secret_password'));
+      assert.ok(!redeemBody.includes('inactive_super_secret_priv_key='));
+      const redeemJson = JSON.parse(redeemBody);
+      assert.deepEqual(redeemJson, {
+        success: false,
+        error: 'Router is inactive',
+      });
+    } finally {
+      await prisma.router.delete({ where: { id: router.id } });
+    }
+  });
+});
+
+

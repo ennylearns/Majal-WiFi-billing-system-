@@ -7,11 +7,6 @@ import defaultSessionService, { SessionService } from '../services/sessionServic
 import defaultRouterService, { RouterService } from '../services/routerService';
 import defaultPaymentService, { PaymentService } from '../services/paymentService';
 import defaultHealthService, { HealthService } from '../services/healthService';
-import {
-  signProvisioningToken,
-  resolveProvisionBaseUrl,
-  buildProvisioningOneLiner
-} from '../services/provisioningScriptService';
 
 export interface AdminRouterDeps {
   prisma?: PrismaClient;
@@ -679,9 +674,22 @@ router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Respon
   try {
     const { id } = req.params;
 
-    let script: string;
+    if (req.headers.accept === 'text/plain' || req.query.format === 'text') {
+      try {
+        const script = await routerService.generateProvisioningScript(id);
+        return res.type('text/plain').send(script);
+      } catch (err: any) {
+        if (err.message && err.message.startsWith('Router not found')) {
+          return res.status(404).json({ success: false, error: 'Router not found' });
+        }
+        throw err;
+      }
+    }
+
+    const fallbackBaseUrl = `${req.protocol}://${req.get('host')}`;
+    let bundle;
     try {
-      script = await routerService.generateProvisioningScript(id);
+      bundle = await routerService.getProvisioningBundle(id, fallbackBaseUrl);
     } catch (err: any) {
       if (err.message && err.message.startsWith('Router not found')) {
         return res.status(404).json({ success: false, error: 'Router not found' });
@@ -689,23 +697,14 @@ router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Respon
       throw err;
     }
 
-    if (req.headers.accept === 'text/plain' || req.query.format === 'text') {
-      return res.type('text/plain').send(script);
-    }
-
-    const token = signProvisioningToken(id);
-    const fallbackBaseUrl = `${req.protocol}://${req.get('host')}`;
-    const baseUrl = resolveProvisionBaseUrl(fallbackBaseUrl);
-    const oneLiner = buildProvisioningOneLiner(baseUrl, token);
-
     res.json({
       success: true,
       data: {
-        script,
-        oneLiner
+        script: bundle.script,
+        oneLiner: bundle.oneLiner
       },
-      script,
-      oneLiner
+      script: bundle.script,
+      oneLiner: bundle.oneLiner
     });
   } catch (error) {
     res.status(500).json({ success: false, error: 'Failed to generate provisioning script' });
