@@ -1,0 +1,329 @@
+import type { CreateRouterData, Router } from '../../types'
+import type {
+  DeleteRouterResult,
+  LoadRoutersResult,
+  RouterFleetModule,
+  RouterFleetSnapshot,
+  RouterFleetTransport,
+  RouterFormValues,
+  SubmitRouterResult,
+  UpdateRouterData,
+} from './types'
+
+export interface RouterFleetModuleDeps {
+  transport: RouterFleetTransport
+}
+
+const EMPTY_FORM: RouterFormValues = {
+  name: '',
+  location: '',
+  host: '',
+  port: '8728',
+  username: 'admin',
+  password: '',
+}
+
+const INITIAL_SNAPSHOT: RouterFleetSnapshot = {
+  routers: [],
+  loading: true,
+  refreshing: false,
+  modalOpen: false,
+  modalMode: 'create',
+  editingRouterId: null,
+  formValues: EMPTY_FORM,
+  showAdvancedSettings: false,
+  submitting: false,
+}
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message.trim() !== '' ? error.message : fallback
+}
+
+function parseOptionalPort(rawPort: string): { ok: true; value?: number } | { ok: false; error: string } {
+  const trimmed = rawPort.trim()
+  if (trimmed === '') {
+    return { ok: true }
+  }
+  const parsed = Number(trimmed)
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+    return { ok: false, error: 'Port must be a valid integer between 1 and 65535' }
+  }
+  return { ok: true, value: parsed }
+}
+
+function buildCreatePayload(
+  formValues: RouterFormValues,
+  showAdvancedSettings: boolean
+): { ok: true; payload: CreateRouterData } | { ok: false; error: string } {
+  const payload: CreateRouterData = {
+    name: formValues.name,
+    location: formValues.location,
+    isActive: true,
+  }
+  if (!showAdvancedSettings) {
+    return { ok: true, payload }
+  }
+
+  const portResult = parseOptionalPort(formValues.port)
+  if (!portResult.ok) {
+    return portResult
+  }
+
+  if (formValues.host) {
+    payload.host = formValues.host
+  }
+  if (portResult.value !== undefined) {
+    payload.port = portResult.value
+  }
+  if (formValues.username) {
+    payload.username = formValues.username
+  }
+  if (formValues.password) {
+    payload.password = formValues.password
+  }
+
+  return { ok: true, payload }
+}
+
+function buildEditPayload(
+  formValues: RouterFormValues
+): { ok: true; payload: UpdateRouterData } | { ok: false; error: string } {
+  const portResult = parseOptionalPort(formValues.port)
+  if (!portResult.ok || portResult.value === undefined) {
+    return {
+      ok: false,
+      error: portResult.ok ? 'Port must be a valid integer between 1 and 65535' : portResult.error,
+    }
+  }
+
+  const payload: UpdateRouterData = {
+    name: formValues.name,
+    location: formValues.location,
+    host: formValues.host,
+    port: portResult.value,
+    username: formValues.username,
+    isActive: true,
+  }
+  if (formValues.password) {
+    payload.password = formValues.password
+  }
+  return { ok: true, payload }
+}
+
+export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFleetModule {
+  let snapshot: RouterFleetSnapshot = INITIAL_SNAPSHOT
+  const listeners = new Set<() => void>()
+  let disposed = false
+
+  function commit(patch: Partial<RouterFleetSnapshot>) {
+    if (disposed) {
+      return
+    }
+    snapshot = { ...snapshot, ...patch }
+    for (const listener of listeners) {
+      listener()
+    }
+  }
+
+  async function fetchFleet(mode: 'load' | 'refresh'): Promise<LoadRoutersResult> {
+    if (mode === 'refresh') {
+      commit({ refreshing: true })
+    }
+    try {
+      const routers = await deps.transport.getRouters()
+      commit({
+        routers,
+        loading: false,
+        refreshing: false,
+      })
+      return { ok: true, routers }
+    } catch (error) {
+      const message = getErrorMessage(error, 'Failed to load routers')
+      commit({
+        loading: false,
+        refreshing: false,
+      })
+      return { ok: false, error: message }
+    }
+  }
+
+  async function syncFleetAfterMutation(fallbackRouters: Router[]): Promise<void> {
+    try {
+      const routers = await deps.transport.getRouters()
+      commit({ routers })
+    } catch {
+      commit({ routers: fallbackRouters })
+    }
+  }
+
+  return {
+    getSnapshot() {
+      return snapshot
+    },
+
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+
+    dispose() {
+      disposed = true
+      listeners.clear()
+    },
+
+    loadRouters() {
+      return fetchFleet('load')
+    },
+
+    refreshRouters() {
+      return fetchFleet('refresh')
+    },
+
+    openCreateModal() {
+      if (disposed) {
+        return
+      }
+      commit({
+        modalOpen: true,
+        modalMode: 'create',
+        editingRouterId: null,
+        formValues: { ...EMPTY_FORM },
+        showAdvancedSettings: false,
+      })
+    },
+
+    openEditModal(router: Router) {
+      if (disposed) {
+        return
+      }
+      commit({
+        modalOpen: true,
+        modalMode: 'edit',
+        editingRouterId: router.id,
+        formValues: {
+          name: router.name,
+          location: router.location,
+          host: router.host,
+          port: String(router.port),
+          username: router.username,
+          password: '',
+        },
+        showAdvancedSettings: false,
+      })
+    },
+
+    closeModal() {
+      if (disposed) {
+        return
+      }
+      commit({
+        modalOpen: false,
+        editingRouterId: null,
+        showAdvancedSettings: false,
+      })
+    },
+
+    setFormField(field, value) {
+      if (disposed) {
+        return
+      }
+      commit({
+        formValues: {
+          ...snapshot.formValues,
+          [field]: value,
+        },
+      })
+    },
+
+    toggleAdvancedSettings() {
+      if (disposed) {
+        return
+      }
+      commit({ showAdvancedSettings: !snapshot.showAdvancedSettings })
+    },
+
+    async submitForm(): Promise<SubmitRouterResult> {
+      if (disposed || snapshot.submitting) {
+        return { ok: false, mode: snapshot.modalMode, error: 'Submission unavailable' }
+      }
+      const mode = snapshot.modalMode
+
+      if (mode === 'edit') {
+        const targetId = snapshot.editingRouterId
+        if (!targetId) {
+          return { ok: false, mode, error: 'No router selected for update' }
+        }
+        const builtEdit = buildEditPayload(snapshot.formValues)
+        if (!builtEdit.ok) {
+          return { ok: false, mode, error: builtEdit.error }
+        }
+        commit({ submitting: true })
+        try {
+          const updated = await deps.transport.updateRouter(targetId, builtEdit.payload)
+          commit({
+            modalOpen: false,
+            editingRouterId: null,
+            showAdvancedSettings: false,
+            submitting: false,
+          })
+          await syncFleetAfterMutation(
+            snapshot.routers.map((item) => (item.id === targetId ? updated : item))
+          )
+          return { ok: true, mode: 'edit', router: updated }
+        } catch (error) {
+          const message = getErrorMessage(error, 'Failed to update router')
+          commit({ submitting: false })
+          return { ok: false, mode, error: message }
+        }
+      }
+
+      const built = buildCreatePayload(snapshot.formValues, snapshot.showAdvancedSettings)
+      if (!built.ok) {
+        return { ok: false, mode, error: built.error }
+      }
+
+      commit({ submitting: true })
+      try {
+        const created = await deps.transport.createRouter(built.payload)
+        commit({
+          modalOpen: false,
+          editingRouterId: null,
+          showAdvancedSettings: false,
+          submitting: false,
+        })
+        await syncFleetAfterMutation([...snapshot.routers, created])
+        return { ok: true, mode: 'create', router: created }
+      } catch (error) {
+        const message = getErrorMessage(error, 'Failed to create router')
+        commit({ submitting: false })
+        return { ok: false, mode, error: message }
+      }
+    },
+
+    async deleteRouter(routerId: string): Promise<DeleteRouterResult> {
+      if (disposed) {
+        return { ok: false, error: 'Module disposed' }
+      }
+      try {
+        const outcome = await deps.transport.deleteRouter(routerId)
+        const fallbackRouters =
+          outcome === 'deleted'
+            ? snapshot.routers.filter((item) => item.id !== routerId)
+            : snapshot.routers.map((item) =>
+                item.id === routerId
+                  ? { ...item, isActive: false, provisioningStatus: 'inactive' as const }
+                  : item
+              )
+        await syncFleetAfterMutation(fallbackRouters)
+        return { ok: true, outcome, routerId }
+      } catch (error) {
+        return {
+          ok: false,
+          error: getErrorMessage(error, 'Failed to delete router'),
+        }
+      }
+    },
+  }
+}

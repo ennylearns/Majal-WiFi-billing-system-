@@ -2,6 +2,7 @@ import { render, screen, waitFor, fireEvent, within } from '@testing-library/rea
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import RoutersManagement from './RoutersManagement'
 import { adminAPI } from '../services/api'
+import toast from 'react-hot-toast'
 
 vi.mock('../services/api', () => ({
   adminAPI: {
@@ -278,5 +279,109 @@ describe('RoutersManagement Component', () => {
       expect(screen.getByText('Offline')).toBeInTheDocument()
       expect(screen.getByText('Inactive')).toBeInTheDocument()
     })
+  })
+
+  it('uses unified collapsed-by-default Advanced network settings layout in Edit Router modal', async () => {
+    vi.mocked(adminAPI.getRouters).mockResolvedValue({
+      success: true,
+      data: mockRouters,
+    })
+    vi.mocked(adminAPI.updateRouter).mockResolvedValueOnce({
+      success: true,
+      data: { ...mockRouters[0], name: 'Nairobi Updated' },
+    })
+
+    render(<RoutersManagement />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Nairobi Main')).toBeInTheDocument()
+    })
+
+    const editButtons = screen.getAllByRole('button', { name: /edit router/i })
+    fireEvent.click(editButtons[0])
+
+    expect(screen.getByRole('heading', { name: /edit router/i })).toBeInTheDocument()
+    expect(screen.getByLabelText(/router name/i)).toHaveValue('Nairobi Main')
+    expect(screen.getByLabelText(/location/i)).toHaveValue('HQ Server Room')
+    expect(screen.queryByLabelText(/host \/ ip/i)).not.toBeInTheDocument()
+
+    const toggleBtn = screen.getByRole('button', { name: /advanced network settings/i })
+    fireEvent.click(toggleBtn)
+
+    expect(screen.getByLabelText(/host \/ ip/i)).toHaveValue('10.250.0.2')
+    expect(screen.getByText(/\(leave blank to keep current\)/i)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText(/router name/i), { target: { value: 'Nairobi Updated' } })
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+
+    await waitFor(() => {
+      expect(adminAPI.updateRouter).toHaveBeenCalledWith('router-1', {
+        name: 'Nairobi Updated',
+        location: 'HQ Server Room',
+        host: '10.250.0.2',
+        port: 8728,
+        username: 'router_api_1',
+        isActive: true,
+      })
+    })
+  })
+
+  it('shows distinct toast messages for deactivated vs deleted router outcomes', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(adminAPI.getRouters).mockResolvedValue({
+      success: true,
+      data: mockRouters,
+    })
+    vi.mocked(adminAPI.deleteRouter)
+      .mockResolvedValueOnce({
+        success: true,
+        message: 'Router deactivated successfully',
+        data: { ...mockRouters[0], isActive: false },
+      } as never)
+      .mockResolvedValueOnce({
+        success: true,
+        message: 'Router deleted successfully',
+      } as never)
+
+    render(<RoutersManagement />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Nairobi Main')).toBeInTheDocument()
+    })
+
+    const deleteButtons = screen.getAllByRole('button', { name: /delete router/i })
+    fireEvent.click(deleteButtons[0])
+
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledWith('Router deactivated (active sessions exist)')
+    })
+
+    fireEvent.click(deleteButtons[1])
+
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledWith('Router deleted')
+    })
+
+    confirmSpy.mockRestore()
+  })
+
+  it('triggers fleet reload when the Refresh button is clicked', async () => {
+    vi.mocked(adminAPI.getRouters)
+      .mockResolvedValueOnce({ success: true, data: [mockRouters[0]] })
+      .mockResolvedValueOnce({ success: true, data: mockRouters })
+
+    render(<RoutersManagement />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Nairobi Main')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('Mombasa Branch')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Mombasa Branch')).toBeInTheDocument()
+    })
+    expect(adminAPI.getRouters).toHaveBeenCalledTimes(2)
   })
 })
