@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React from 'react'
 import {
   X,
   Copy,
@@ -10,93 +10,29 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react'
-import { adminAPI } from '../services/api'
-import toast from 'react-hot-toast'
+import type {
+  ProvisioningCopyTarget,
+  ProvisioningState,
+} from '../modules/router-fleet'
 
 interface ProvisioningScriptModalProps {
-  isOpen: boolean
+  provisioning: ProvisioningState
   onClose: () => void
-  router: {
-    id: string
-    name: string
-    location?: string
-  } | null
+  onRetry: () => void
+  onCopy: (target: ProvisioningCopyTarget) => void
 }
 
 const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
-  isOpen,
+  provisioning,
   onClose,
-  router,
+  onRetry,
+  onCopy,
 }) => {
-  const [script, setScript] = useState<string>('')
-  const [oneLiner, setOneLiner] = useState<string>('')
-  const [loading, setLoading] = useState<boolean>(false)
-  const [error, setError] = useState<string | null>(null)
-  const [copied, setCopied] = useState<boolean>(false)
-  const [copiedCommand, setCopiedCommand] = useState<boolean>(false)
+  const { router, script, oneLiner, loading, error, copiedTarget } = provisioning
+  if (!router) return null
 
-  const fetchScript = useCallback(async (routerId: string) => {
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await adminAPI.getProvisionScript(routerId)
-      const scriptContent = res.data?.script || res.script || ''
-      const oneLinerContent = res.data?.oneLiner || res.oneLiner || ''
-      if (scriptContent) {
-        setScript(scriptContent)
-        setOneLiner(oneLinerContent)
-      } else {
-        setOneLiner('')
-        setError('Empty script returned from server')
-      }
-    } catch (err: any) {
-      const errMsg = err?.response?.data?.error || err?.message || 'Failed to load provisioning script'
-      setError(errMsg)
-      toast.error('Failed to load provisioning script')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (isOpen && router?.id) {
-      setCopied(false)
-      setCopiedCommand(false)
-      fetchScript(router.id)
-    } else {
-      setScript('')
-      setOneLiner('')
-      setError(null)
-      setCopied(false)
-      setCopiedCommand(false)
-    }
-  }, [isOpen, router?.id, fetchScript])
-
-  if (!isOpen || !router) return null
-
-  const handleCopyCommand = async () => {
-    if (!oneLiner) return
-    try {
-      await navigator.clipboard.writeText(oneLiner)
-      setCopiedCommand(true)
-      toast.success('Quick setup command copied to clipboard')
-      setTimeout(() => setCopiedCommand(false), 2500)
-    } catch {
-      toast.error('Failed to copy to clipboard')
-    }
-  }
-
-  const handleCopy = async () => {
-    if (!script) return
-    try {
-      await navigator.clipboard.writeText(script)
-      setCopied(true)
-      toast.success('Provisioning script copied to clipboard')
-      setTimeout(() => setCopied(false), 2500)
-    } catch {
-      toast.error('Failed to copy to clipboard')
-    }
-  }
+  const copiedCommand = copiedTarget === 'command'
+  const copiedScript = copiedTarget === 'script'
 
   return (
     <div
@@ -187,7 +123,7 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
               <p className="text-sm font-medium text-red-800">Failed to load provisioning script</p>
               <p className="text-xs text-red-600 max-w-md">{error}</p>
               <button
-                onClick={() => fetchScript(router.id)}
+                onClick={onRetry}
                 className="mt-2 inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700 transition-colors shadow-sm"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
@@ -210,7 +146,7 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={handleCopyCommand}
+                      onClick={() => onCopy('command')}
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-sm flex-shrink-0 ${
                         copiedCommand
                           ? 'bg-emerald-600 text-white'
@@ -247,15 +183,15 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
                     )}
                   </div>
                   <button
-                    onClick={handleCopy}
+                    onClick={() => onCopy('script')}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-sm ${
-                      copied
+                      copiedScript
                         ? 'bg-emerald-600 text-white'
                         : 'bg-indigo-600 text-white hover:bg-indigo-700'
                     }`}
                   >
-                    {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copied ? 'Copied!' : 'Copy Script'}
+                    {copiedScript ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedScript ? 'Copied!' : 'Copy Script'}
                   </button>
                 </div>
 
@@ -288,15 +224,15 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
             <button
               type="button"
               disabled={!script || loading}
-              onClick={handleCopy}
+              onClick={() => onCopy('script')}
               className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl text-white transition-all shadow-md disabled:opacity-50 disabled:cursor-not-allowed ${
-                copied
+                copiedScript
                   ? 'bg-emerald-600 hover:bg-emerald-700'
                   : 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700'
               }`}
             >
-              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copied ? 'Copied to Clipboard' : 'Copy to Clipboard'}
+              {copiedScript ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedScript ? 'Copied to Clipboard' : 'Copy to Clipboard'}
             </button>
           </div>
         </div>

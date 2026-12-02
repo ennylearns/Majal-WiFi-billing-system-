@@ -1,0 +1,78 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  createBrowserClipboard,
+  createBrowserClock,
+  createHttpRouterFleetTransport,
+  createRouterFleetModule,
+} from '../modules/router-fleet'
+import type {
+  RouterFleetClipboard,
+  RouterFleetClock,
+  RouterFleetModule,
+  RouterFleetTransport,
+} from '../modules/router-fleet'
+
+export interface UseRouterFleetOptions {
+  module?: RouterFleetModule
+  transport?: RouterFleetTransport
+  clipboard?: RouterFleetClipboard
+  clock?: RouterFleetClock
+  onLoadError?: (error: string) => void
+}
+
+export function useRouterFleet(options?: UseRouterFleetOptions) {
+  const onLoadErrorRef = useRef(options?.onLoadError)
+  onLoadErrorRef.current = options?.onLoadError
+
+  const createDefaultModule = () =>
+    createRouterFleetModule({
+      transport: options?.transport ?? createHttpRouterFleetTransport(),
+      clipboard: options?.clipboard ?? createBrowserClipboard(),
+      clock: options?.clock ?? createBrowserClock(),
+    })
+
+  const [internalModule, setInternalModule] = useState<RouterFleetModule | null>(() =>
+    options?.module ? null : createDefaultModule()
+  )
+  const module = options?.module ?? internalModule!
+  const disposedOnUnmountRef = useRef(false)
+
+  useEffect(() => {
+    if (!options?.module && disposedOnUnmountRef.current) {
+      disposedOnUnmountRef.current = false
+      setInternalModule(createDefaultModule())
+      return
+    }
+    let active = true
+    void module.loadRouters().then((result) => {
+      if (active && !result.ok) {
+        onLoadErrorRef.current?.(result.error)
+      }
+    })
+    return () => {
+      active = false
+      disposedOnUnmountRef.current = true
+      module.dispose()
+    }
+  }, [module, options?.module])
+
+  const snapshot = useSyncExternalStore(module.subscribe, module.getSnapshot, module.getSnapshot)
+
+  return {
+    ...snapshot,
+    loadRouters: module.loadRouters,
+    refreshRouters: module.refreshRouters,
+    openCreateModal: module.openCreateModal,
+    openEditModal: module.openEditModal,
+    closeModal: module.closeModal,
+    setFormField: module.setFormField,
+    toggleAdvancedSettings: module.toggleAdvancedSettings,
+    submitForm: module.submitForm,
+    deleteRouter: module.deleteRouter,
+    testRouterConnection: module.testRouterConnection,
+    openProvisioning: module.openProvisioning,
+    closeProvisioning: module.closeProvisioning,
+    retryProvisioning: module.retryProvisioning,
+    copyProvisioning: module.copyProvisioning,
+  }
+}
