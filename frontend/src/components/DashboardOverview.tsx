@@ -1,34 +1,45 @@
-import React, { useState, useEffect } from 'react'
-import { formatCurrency } from '../utils/formatters'
+import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
+import {
+  Users,
+  Wallet,
+  Banknote,
+  RefreshCw,
+  Database,
+  ShieldCheck,
+  Globe,
+  ChevronRight,
+  ArrowUpRight,
+  ArrowRight,
+  UserCog,
+  PlusSquare,
+  Router as RouterIcon,
+} from 'lucide-react'
+import { formatCurrency } from '../utils/formatters'
 import { adminAPI } from '../services/api'
 import type { DashboardStats, Payment, HealthCheckResponse } from '../types'
 
 interface DashboardOverviewProps {
   stats: DashboardStats | null
+  statsError?: boolean
   onRefresh?: () => void
+  refreshing?: boolean
 }
 
 type BadgeVariant = 'success' | 'warning' | 'danger' | 'neutral'
 
 const BADGE_CLASSES: Record<BadgeVariant, string> = {
-  success: 'bg-status-success-bg border-status-success-border text-status-success',
-  warning: 'bg-status-warning-bg border-status-warning-border text-status-warning',
-  danger:  'bg-status-danger-bg  border-status-danger-border  text-status-danger',
-  neutral: 'bg-status-neutral-bg border-status-neutral-border text-status-neutral',
-}
-
-const DOT_CLASSES: Record<BadgeVariant, string> = {
-  success: 'bg-status-success',
-  warning: 'bg-status-warning',
-  danger:  'bg-status-danger',
-  neutral: 'bg-status-neutral',
+  success: 'bg-admin-accent-bg text-admin-text border-admin-accent/30',
+  warning: 'bg-admin-warning-bg text-admin-warning border-admin-warning/30',
+  danger: 'bg-admin-danger-bg text-admin-danger border-admin-danger/30',
+  neutral: 'bg-admin-control text-admin-text-secondary border-admin-border-strong',
 }
 
 function StatusBadge({ variant, label }: { variant: BadgeVariant; label: string }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-badge border micro-label ${BADGE_CLASSES[variant]}`}>
-      <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${DOT_CLASSES[variant]}`} />
+    <span
+      className={`inline-flex items-center px-2.5 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] ${BADGE_CLASSES[variant]}`}
+    >
       {label}
     </span>
   )
@@ -36,32 +47,62 @@ function StatusBadge({ variant, label }: { variant: BadgeVariant; label: string 
 
 function paymentVariant(status: Payment['status']): BadgeVariant {
   if (status === 'COMPLETED') return 'success'
-  if (status === 'PENDING')   return 'warning'
-  if (status === 'FAILED')    return 'danger'
+  if (status === 'PENDING') return 'warning'
+  if (status === 'FAILED') return 'danger'
   return 'neutral'
 }
 
 function formatTimestamp(iso: string): string {
   try {
     return new Date(iso).toLocaleString('en-KE', {
-      month: 'short', day: 'numeric',
-      hour: '2-digit', minute: '2-digit', hour12: false,
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
     })
   } catch {
     return iso
   }
 }
 
-const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh }) => {
+const QUICK_ACTIONS = [
+  {
+    href: '/admin/users',
+    icon: UserCog,
+    label: 'Manage Customers',
+    desc: 'Review user accounts, subscriptions, and MAC bindings.',
+  },
+  {
+    href: '/admin/plans',
+    icon: PlusSquare,
+    label: 'Create New Plan',
+    desc: 'Configure bandwidth limits, durations, and NGN tariffs.',
+  },
+  {
+    href: '/admin/routers',
+    icon: RouterIcon,
+    label: 'MikroTik Fleet',
+    desc: 'Deploy ROS scripts and monitor router link health.',
+  },
+] as const
+
+const DashboardOverview: React.FC<DashboardOverviewProps> = ({
+  stats,
+  statsError = false,
+  onRefresh,
+  refreshing = false,
+}) => {
   const navigate = useNavigate()
 
-  const [payments, setPayments]             = useState<Payment[]>([])
+  const [payments, setPayments] = useState<Payment[]>([])
   const [paymentsLoading, setPaymentsLoading] = useState(true)
+  const [paymentsError, setPaymentsError] = useState(false)
 
-  const [health, setHealth]                 = useState<HealthCheckResponse | null>(null)
-  const [healthLoading, setHealthLoading]   = useState(true)
+  const [health, setHealth] = useState<HealthCheckResponse | null>(null)
+  const [healthLoading, setHealthLoading] = useState(true)
 
-  const fetchHealth = () => {
+  const fetchHealth = useCallback(() => {
     if (typeof adminAPI.getHealth !== 'function') {
       setHealthLoading(false)
       return
@@ -76,35 +117,71 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh 
         setHealth({
           postgres: { status: 'error', message: 'Failed to fetch status' },
           bachs: { status: 'error', message: 'Failed to fetch status' },
-          wireguard: { status: 'error', message: 'Failed to fetch status' }
+          wireguard: { status: 'error', message: 'Failed to fetch status' },
         })
       })
       .finally(() => setHealthLoading(false))
-  }
-
-  useEffect(() => {
-    fetchHealth()
   }, [])
 
-  useEffect(() => {
+  const fetchPayments = useCallback(() => {
+    setPaymentsLoading(true)
+    setPaymentsError(false)
     adminAPI
       .getPayments({ limit: 5, page: 1 })
       .then(res => {
         if (res.success && res.data?.payments) setPayments(res.data.payments)
-        else if (res.success && (res.data as any)?.data) setPayments((res.data as any).data as Payment[])
+        else if (res.success && (res.data as any)?.data) {
+          setPayments((res.data as any).data as Payment[])
+        }
       })
-      .catch(() => {})
+      .catch(() => {
+        setPaymentsError(true)
+      })
       .finally(() => setPaymentsLoading(false))
   }, [])
 
+  useEffect(() => {
+    fetchHealth()
+    fetchPayments()
+  }, [fetchHealth, fetchPayments])
+
+  const handleRefreshAll = () => {
+    fetchHealth()
+    fetchPayments()
+    onRefresh?.()
+  }
+
   if (!stats) {
+    if (statsError) {
+      return (
+        <div className="bg-admin-surface rounded-[10px] border border-admin-border p-8 flex flex-col items-center justify-center text-center gap-3">
+          <p className="text-sm font-medium text-admin-text">
+            Unable to load dashboard metrics
+          </p>
+          <p className="text-xs text-admin-text-muted">
+            Check that the backend API is reachable and try again.
+          </p>
+          <button
+            type="button"
+            onClick={handleRefreshAll}
+            className="mt-1 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-admin-control border border-admin-border-strong text-[13px] font-medium text-admin-text hover:bg-admin-canvas transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>Retry</span>
+          </button>
+        </div>
+      )
+    }
     return (
-      <div className="space-y-6">
+      <div className="flex flex-col gap-8">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[...Array(4)].map((_, i) => (
-            <div key={i} className="bg-surface-card rounded-card border border-border-subtle shadow-card p-5 animate-pulse">
-              <div className="h-3 bg-surface-dim rounded w-1/2 mb-4" />
-              <div className="h-8 bg-surface-dim rounded w-3/4" />
+            <div
+              key={i}
+              className="bg-admin-surface rounded-[10px] border border-admin-border p-5 animate-pulse"
+            >
+              <div className="h-3 bg-admin-control rounded w-1/2 mb-4" />
+              <div className="h-7 bg-admin-control rounded w-2/3" />
             </div>
           ))}
         </div>
@@ -112,294 +189,386 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({ stats, onRefresh 
     )
   }
 
-  const statCards = [
+  const allOperational =
+    !!health &&
+    health.postgres.status === 'ok' &&
+    health.bachs.status === 'ok' &&
+    health.wireguard.status === 'ok'
+
+  const infraRows: Array<{
+    label: string
+    detail: string
+    status: string
+    variant: BadgeVariant
+    icon: React.ComponentType<{ className?: string }>
+  }> = [
     {
-      title:    'Total Users',
-      value:    stats.totalUsers.toLocaleString(),
-      icon:     'group',
-      sub:      null,
-      subIcon:  null,
-      subClass: 'text-text-muted',
+      label: 'PostgreSQL Database',
+      status: health?.postgres.status === 'ok' ? 'Online' : 'Error',
+      detail:
+        health?.postgres.message ||
+        (health?.postgres.status === 'ok' ? 'Connected' : 'Unavailable'),
+      variant: health?.postgres.status === 'ok' ? 'success' : 'danger',
+      icon: Database,
     },
     {
-      title:    'Total Revenue',
-      value:    formatCurrency(stats.totalRevenue),
-      icon:     'payments',
-      sub:      null,
-      subIcon:  null,
-      subClass: 'text-text-muted',
+      label: 'Bachs',
+      status: health?.bachs.status === 'ok' ? 'Online' : 'Error',
+      detail:
+        health?.bachs.message ||
+        (health?.bachs.status === 'ok' ? 'Configured' : 'Missing configuration'),
+      variant: health?.bachs.status === 'ok' ? 'success' : 'danger',
+      icon: ShieldCheck,
     },
     {
-      title:    'Active Sessions',
-      value:    stats.activeSessions.toLocaleString(),
-      icon:     'wifi_tethering',
-      sub:      stats.activeSessions > 0 ? 'Live across access points' : 'No active sessions',
-      subIcon:  null,
-      subClass: 'text-text-muted',
-    },
-    {
-      title:    "Today's Revenue",
-      value:    formatCurrency(stats.todayRevenue),
-      icon:     'trending_up',
-      sub:      'Today',
-      subIcon:  null,
-      subClass: 'text-text-muted',
+      label: 'WireGuard',
+      status: health?.wireguard.status === 'ok' ? 'Online' : 'Error',
+      detail:
+        health?.wireguard.message ||
+        (health?.wireguard.status === 'ok' ? 'Interface active' : 'Unavailable'),
+      variant: health?.wireguard.status === 'ok' ? 'success' : 'danger',
+      icon: Globe,
     },
   ]
 
-  return (
-    <div className="flex flex-col gap-6">
+  const isBusy = refreshing || healthLoading
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+  return (
+    <div className="flex flex-col gap-8">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-text-primary">Dashboard Overview</h1>
-          <p className="text-xs text-text-muted mt-0.5">
+          <h1 className="font-display text-[28px] font-semibold tracking-[-0.025em] leading-tight text-admin-text">
+            Dashboard Overview
+          </h1>
+          <p className="text-[13px] text-admin-text-muted mt-1">
             Hotspot operations, RADIUS session accounting, and gateway throughput.
           </p>
         </div>
 
+        <button
+          type="button"
+          onClick={handleRefreshAll}
+          disabled={isBusy}
+          className="inline-flex items-center gap-2 self-start sm:self-auto px-3 py-1.5 rounded-lg bg-admin-control border border-admin-border-strong text-[13px] font-medium text-admin-text hover:bg-admin-surface transition-colors duration-150 disabled:opacity-50"
+          aria-label="Refresh data"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 text-admin-text-secondary ${isBusy ? 'animate-spin' : ''}`} />
+          <span>Refresh</span>
+        </button>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {statCards.map((card, i) => (
-          <div
-            key={i}
-            className="group bg-surface-card rounded-card border border-border-subtle shadow-card p-5 flex flex-col justify-between
-                       hover:border-border-strong hover:shadow-card-hover transition-all duration-150"
-          >
-            <div className="flex items-center justify-between">
-              <span className="micro-label text-text-secondary">{card.title}</span>
-              <span className="material-symbols-outlined text-[18px] text-text-placeholder">{card.icon}</span>
-            </div>
-            <div className="mt-3">
-              <div className="text-[2rem] font-bold tabular-nums text-text-primary leading-none">{card.value}</div>
-              <div className={`flex items-center gap-0.5 mt-2.5 text-xs ${card.subClass}`}>
-                {card.subIcon && (
-                  <span className="material-symbols-outlined text-[14px]">{card.subIcon}</span>
-                )}
-                {!card.subIcon && card.title === 'Active Sessions' && (
-                  <span className="w-2 h-2 rounded-full bg-status-success mr-1" />
-                )}
-                <span>{card.sub}</span>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-
-        <div className="lg:col-span-6 flex flex-col gap-3">
+        <div className="bg-admin-surface rounded-[10px] border border-admin-border p-5 flex flex-col min-h-[124px]">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-text-primary">Quick Actions</h2>
-            <span className="text-[11px] font-mono text-text-muted">Shortcuts</span>
+            <span className="text-[11px] font-mono uppercase tracking-[0.06em] font-medium text-admin-text-secondary">
+              Active Sessions
+            </span>
+            <span
+              className={`w-2 h-2 rounded-full ${
+                stats.activeSessions > 0 ? 'bg-admin-accent' : 'bg-admin-text-muted'
+              }`}
+            />
           </div>
-          <div className="flex flex-col gap-2.5">
-            {[
-              {
-                href: '/admin/users',
-                icon: 'manage_accounts',
-                label: 'Manage Customers',
-                desc: 'Review user accounts, active subscriptions, and bind device MAC addresses.',
-              },
-              {
-                href: '/admin/plans',
-                icon: 'add_card',
-                label: 'Create New Plan',
-                desc: 'Configure bandwidth speed limits, session durations, and NGN tariffs.',
-              },
-              {
-                href: '/admin/routers',
-                icon: 'router',
-                label: 'MikroTik Fleet',
-                desc: 'Deploy ROS configuration scripts, monitor CAPsMAN, and check link health.',
-              },
-            ].map(action => (
-              <button
-                key={action.href}
-                onClick={() => navigate(action.href)}
-                className="group bg-surface-card p-3.5 rounded-card border border-border-subtle hover:border-[#0045A9] transition-colors flex items-center justify-between text-left"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded border border-border-subtle bg-surface-canvas flex items-center justify-center text-text-muted group-hover:text-[#0045A9] transition-colors flex-shrink-0">
-                    <span className="material-symbols-outlined text-[18px]">{action.icon}</span>
-                  </div>
-                  <div className="flex flex-col min-w-0">
-                    <span className="text-xs font-semibold text-text-primary group-hover:text-[#0045A9] transition-colors">{action.label}</span>
-                    <span className="text-[11px] text-text-muted truncate">{action.desc}</span>
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-[16px] text-text-placeholder group-hover:text-[#0045A9] group-hover:translate-x-0.5 transition-all ml-2 flex-shrink-0">
-                  chevron_right
-                </span>
-              </button>
-            ))}
+          <div className="mt-4">
+            <div className="text-[28px] font-semibold tabular-nums text-admin-text leading-none tracking-[-0.02em]">
+              {stats.activeSessions.toLocaleString()}
+            </div>
+            <div className="flex items-center gap-1.5 mt-2.5 text-xs text-admin-text-muted">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  stats.activeSessions > 0 ? 'bg-admin-accent' : 'bg-admin-text-muted'
+                }`}
+              />
+              <span>
+                {stats.activeSessions > 0 ? 'Live across access points' : 'No active sessions'}
+              </span>
+            </div>
           </div>
         </div>
 
-        <div className="lg:col-span-6 flex flex-col gap-3">
+        <div className="bg-admin-surface rounded-[10px] border border-admin-border p-5 flex flex-col min-h-[124px]">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-text-primary">Infrastructure Status</h2>
+            <span className="text-[11px] font-mono uppercase tracking-[0.06em] font-medium text-admin-text-secondary">
+              Today&apos;s Revenue
+            </span>
+            <Banknote className="w-4 h-4 text-admin-text-muted" />
+          </div>
+          <div className="mt-4">
+            <div className="text-[28px] font-semibold tabular-nums text-admin-text leading-none tracking-[-0.02em]">
+              {formatCurrency(stats.todayRevenue)}
+            </div>
+            <div className="mt-2.5 text-xs text-admin-text-muted">Today</div>
+          </div>
+        </div>
+
+        <div className="bg-admin-surface rounded-[10px] border border-admin-border p-5 flex flex-col min-h-[124px]">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-mono uppercase tracking-[0.06em] font-medium text-admin-text-secondary">
+              Total Revenue
+            </span>
+            <Wallet className="w-4 h-4 text-admin-text-muted" />
+          </div>
+          <div className="mt-4">
+            <div className="text-[28px] font-semibold tabular-nums text-admin-text leading-none tracking-[-0.02em]">
+              {formatCurrency(stats.totalRevenue)}
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-admin-surface rounded-[10px] border border-admin-border p-5 flex flex-col min-h-[124px]">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-mono uppercase tracking-[0.06em] font-medium text-admin-text-secondary">
+              Total Users
+            </span>
+            <Users className="w-4 h-4 text-admin-text-muted" />
+          </div>
+          <div className="mt-4">
+            <div className="text-[28px] font-semibold tabular-nums text-admin-text leading-none tracking-[-0.02em]">
+              {stats.totalUsers.toLocaleString()}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg font-semibold tracking-[-0.015em] text-admin-text">
+              Infrastructure Status
+            </h2>
             <button
-              onClick={() => {
-                fetchHealth()
-                onRefresh?.()
-              }}
-              className={`text-[11px] font-mono font-medium hover:underline ${
-                health &&
-                health.postgres.status === 'ok' &&
-                health.bachs.status === 'ok' &&
-                health.wireguard.status === 'ok'
-                  ? 'text-status-success'
+              type="button"
+              onClick={handleRefreshAll}
+              className={`inline-flex items-center gap-1.5 text-xs font-medium hover:underline ${
+                allOperational
+                  ? 'text-admin-accent'
                   : health
-                  ? 'text-status-danger'
-                  : 'text-text-muted'
+                  ? 'text-admin-danger'
+                  : 'text-admin-text-muted'
               }`}
             >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  allOperational
+                    ? 'bg-admin-accent'
+                    : health
+                    ? 'bg-admin-danger'
+                    : 'bg-admin-text-muted'
+                }`}
+              />
               {healthLoading && !health
                 ? 'Checking Systems…'
-                : health &&
-                  health.postgres.status === 'ok' &&
-                  health.bachs.status === 'ok' &&
-                  health.wireguard.status === 'ok'
+                : allOperational
                 ? 'All Systems Operational'
                 : 'System Issues Detected'}
             </button>
           </div>
-          <div className="bg-surface-card rounded-card border border-border-subtle divide-y divide-border-subtle">
+
+          <div className="bg-admin-surface rounded-[10px] border border-admin-border divide-y divide-admin-border">
             {healthLoading && !health ? (
-              <div className="p-4 text-xs text-text-muted text-center">Loading infrastructure status…</div>
+              <div className="p-6 text-[13px] text-admin-text-muted text-center">
+                Loading infrastructure status…
+              </div>
             ) : (
-              ([
-                {
-                  label: 'PostgreSQL Database',
-                  status: health?.postgres.status === 'ok' ? 'Online' : 'Error',
-                  detail: health?.postgres.message || (health?.postgres.status === 'ok' ? 'Connected' : 'Unavailable'),
-                  variant: (health?.postgres.status === 'ok' ? 'success' : 'danger') as BadgeVariant
-                },
-                {
-                  label: 'Bachs',
-                  status: health?.bachs.status === 'ok' ? 'Online' : 'Error',
-                  detail: health?.bachs.message || (health?.bachs.status === 'ok' ? 'Configured' : 'Missing configuration'),
-                  variant: (health?.bachs.status === 'ok' ? 'success' : 'danger') as BadgeVariant
-                },
-                {
-                  label: 'WireGuard',
-                  status: health?.wireguard.status === 'ok' ? 'Online' : 'Error',
-                  detail: health?.wireguard.message || (health?.wireguard.status === 'ok' ? 'Interface active' : 'Unavailable'),
-                  variant: (health?.wireguard.status === 'ok' ? 'success' : 'danger') as BadgeVariant
-                }
-              ] as Array<{ label: string; detail: string; status: string; variant: BadgeVariant }>).map(svc => (
-                <div key={svc.label} className="p-3.5 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <span className={`w-2 h-2 rounded-full flex-shrink-0 ${DOT_CLASSES[svc.variant]}`} />
-                    <div>
-                      <div className="text-xs font-semibold text-text-primary">{svc.label}</div>
-                      <div className="text-[11px] font-mono text-text-muted">{svc.detail}</div>
+              infraRows.map(svc => {
+                const Icon = svc.icon
+                return (
+                  <div
+                    key={svc.label}
+                    className="px-5 py-4 flex items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-9 h-9 rounded-lg bg-admin-canvas border border-admin-border flex items-center justify-center text-admin-text-secondary shrink-0">
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-medium text-admin-text truncate">
+                          {svc.label}
+                        </div>
+                        <div className="text-xs text-admin-text-muted truncate mt-0.5">
+                          {svc.detail}
+                        </div>
+                      </div>
                     </div>
+                    <StatusBadge variant={svc.variant} label={svc.status} />
                   </div>
-                  <StatusBadge variant={svc.variant} label={svc.status} />
-                </div>
-              ))
+                )
+              })
             )}
           </div>
         </div>
+
+        <div className="lg:col-span-5 flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-lg font-semibold tracking-[-0.015em] text-admin-text">
+              Quick Actions
+            </h2>
+          </div>
+
+          <div className="bg-admin-surface rounded-[10px] border border-admin-border divide-y divide-admin-border">
+            {QUICK_ACTIONS.map(action => {
+              const Icon = action.icon
+              return (
+                <button
+                  key={action.href}
+                  type="button"
+                  onClick={() => navigate(action.href)}
+                  className="group w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-admin-control transition-colors duration-150 first:rounded-t-[10px] last:rounded-b-[10px]"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-9 h-9 rounded-lg bg-admin-canvas border border-admin-border flex items-center justify-center text-admin-text-secondary group-hover:text-admin-text group-hover:border-admin-border-strong transition-colors duration-150 shrink-0">
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-medium text-admin-text">
+                        {action.label}
+                      </div>
+                      <div className="text-xs text-admin-text-muted truncate mt-0.5">
+                        {action.desc}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-admin-text-muted group-hover:text-admin-text group-hover:translate-x-0.5 transition-all duration-150 shrink-0" />
+                </button>
+              )
+            })}
+          </div>
+        </div>
       </div>
 
-      <div className="bg-surface-card rounded-card border border-border-subtle shadow-card overflow-hidden">
-
-        <div className="px-4 py-3 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-text-primary">Recent Transactions</h2>
-            <p className="text-[11px] text-text-muted">Real-time captive portal checkout events &amp; automated session provisioning.</p>
+            <h2 className="font-display text-lg font-semibold tracking-[-0.015em] text-admin-text">
+              Recent Transactions
+            </h2>
+            <p className="text-xs text-admin-text-muted mt-0.5">
+              Real-time captive portal checkout events &amp; automated session provisioning.
+            </p>
           </div>
-          <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate('/admin/payments')}
+            className="inline-flex items-center gap-1 self-start sm:self-auto text-xs font-medium text-admin-text-secondary hover:text-admin-text transition-colors"
+          >
+            <span>View All</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="bg-admin-surface rounded-[10px] border border-admin-border overflow-hidden">
+          <div className="w-full overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-admin-canvas/60 border-b border-admin-border">
+                  {(
+                    [
+                      'Identifier / Phone',
+                      'Plan',
+                      'Reference',
+                      'Amount (NGN)',
+                      'Timestamp',
+                      'Status',
+                    ] as const
+                  ).map((col, ci) => (
+                    <th
+                      key={col}
+                      className={`h-10 px-5 text-[11px] font-mono uppercase tracking-[0.06em] font-medium text-admin-text-secondary whitespace-nowrap ${
+                        ci === 3 || ci === 5 ? 'text-right' : 'text-left'
+                      }`}
+                    >
+                      {col}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-admin-border">
+                {paymentsLoading && (
+                  <tr>
+                    <td colSpan={6} className="h-14 px-5 text-[13px] text-admin-text-muted text-center">
+                      Loading…
+                    </td>
+                  </tr>
+                )}
+                {!paymentsLoading && paymentsError && (
+                  <tr>
+                    <td colSpan={6} className="h-16 px-5 text-[13px] text-admin-danger text-center">
+                      <div className="inline-flex items-center gap-3">
+                        <span>Failed to load recent transactions.</span>
+                        <button
+                          type="button"
+                          onClick={fetchPayments}
+                          className="px-2.5 py-1 rounded-md bg-admin-control border border-admin-border-strong text-xs text-admin-text hover:bg-admin-canvas"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+                {!paymentsLoading && !paymentsError && payments.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="h-14 px-5 text-[13px] text-admin-text-muted text-center">
+                      No recent transactions.
+                    </td>
+                  </tr>
+                )}
+                {!paymentsLoading &&
+                  !paymentsError &&
+                  payments.map(p => {
+                    const identifier = p.user?.phone || p.user?.email || '—'
+                    const plan = p.plan?.name || '—'
+                    const ref = p.paymentReference || p.checkoutRequestId || '—'
+                    const amount = formatCurrency(p.amount)
+                    const ts = formatTimestamp(p.createdAt)
+                    const variant = paymentVariant(p.status)
+                    const label = p.status.charAt(0) + p.status.slice(1).toLowerCase()
+
+                    return (
+                      <tr
+                        key={p.id}
+                        className="hover:bg-admin-control/60 transition-colors duration-150"
+                      >
+                        <td className="h-12 px-5 text-[13px] text-admin-text whitespace-nowrap tabular-nums">
+                          {identifier}
+                        </td>
+                        <td className="h-12 px-5 text-[13px] text-admin-text whitespace-nowrap">
+                          {plan}
+                        </td>
+                        <td className="h-12 px-5 text-xs font-mono text-admin-text-muted whitespace-nowrap">
+                          {ref}
+                        </td>
+                        <td className="h-12 px-5 text-[13px] font-medium text-admin-text whitespace-nowrap text-right tabular-nums">
+                          {amount}
+                        </td>
+                        <td className="h-12 px-5 text-xs text-admin-text-muted whitespace-nowrap tabular-nums">
+                          {ts}
+                        </td>
+                        <td className="h-12 px-5 whitespace-nowrap text-right">
+                          <StatusBadge variant={variant} label={label} />
+                        </td>
+                      </tr>
+                    )
+                  })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="px-5 py-3 border-t border-admin-border flex items-center justify-between text-xs text-admin-text-muted">
+            <span>
+              Showing {payments.length} recent transaction{payments.length !== 1 ? 's' : ''}
+            </span>
             <button
-              onClick={() => navigate('/admin/payments')}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-surface-canvas border border-border-subtle text-xs font-medium text-text-primary hover:bg-surface-dim transition-colors"
               type="button"
+              onClick={() => navigate('/admin/payments')}
+              className="inline-flex items-center gap-1 text-admin-text-secondary hover:text-admin-text font-medium transition-colors"
             >
-              View All
-              <span className="material-symbols-outlined text-[14px] text-text-muted">north_east</span>
+              <span>View all payments</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
-
-        <div className="w-full overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-surface-canvas border-b border-border-subtle">
-                {(
-                  ['Identifier / Phone', 'Plan', 'Reference', 'Amount (NGN)', 'Timestamp', 'Status'] as const
-                ).map((col, ci) => (
-                  <th
-                    key={col}
-                    className={`micro-label h-10 px-4 text-text-secondary ${
-                      ci === 3 || ci === 5 ? 'text-right' : 'text-left'
-                    }`}
-                  >
-                    {col}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {paymentsLoading && (
-                <tr>
-                  <td colSpan={6} className="h-12 px-4 text-sm text-text-muted text-center">
-                    Loading…
-                  </td>
-                </tr>
-              )}
-              {!paymentsLoading && payments.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="h-12 px-4 text-sm text-text-muted text-center">
-                    No recent transactions.
-                  </td>
-                </tr>
-              )}
-              {!paymentsLoading && payments.map(p => {
-                const identifier = p.user?.phone || p.user?.email || '—'
-                const plan       = p.plan?.name  || '—'
-                const ref        = p.paymentReference || p.checkoutRequestId || '—'
-                const amount     = formatCurrency(p.amount)
-                const ts         = formatTimestamp(p.createdAt)
-                const variant    = paymentVariant(p.status)
-                const label      = p.status.charAt(0) + p.status.slice(1).toLowerCase()
-
-                return (
-                  <tr key={p.id} className="border-b border-border-subtle last:border-0 hover:bg-surface-canvas transition-colors">
-                    <td className="h-12 px-4 text-sm text-text-primary whitespace-nowrap tabular-nums font-mono">
-                      {identifier}
-                    </td>
-                    <td className="h-12 px-4 text-sm text-text-primary whitespace-nowrap">{plan}</td>
-                    <td className="h-12 px-4 text-[11px] text-text-muted whitespace-nowrap tabular-nums font-mono">{ref}</td>
-                    <td className="h-12 px-4 text-sm text-text-primary whitespace-nowrap text-right tabular-nums font-mono font-semibold">
-                      {amount}
-                    </td>
-                    <td className="h-12 px-4 text-[11px] text-text-muted whitespace-nowrap tabular-nums font-mono">{ts}</td>
-                    <td className="h-12 px-4 whitespace-nowrap text-right">
-                      <StatusBadge variant={variant} label={label} />
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="px-4 py-2.5 bg-surface-card border-t border-border-subtle flex items-center justify-between text-xs text-text-muted">
-          <span>Showing {payments.length} recent transaction{payments.length !== 1 ? 's' : ''}</span>
-          <button
-            onClick={() => navigate('/admin/payments')}
-            className="px-2.5 py-1 rounded border border-border-subtle bg-surface-card text-text-primary hover:bg-surface-canvas text-xs font-medium"
-            type="button"
-          >
-            View all payments
-          </button>
-        </div>
       </div>
-
     </div>
   )
 }

@@ -87,6 +87,7 @@ public
 tmp/
 temp/
 scratch/
+.scratch/
 
 # Editor directories and files
 .vscode/
