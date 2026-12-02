@@ -1,0 +1,105 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import {
+  createBrowserClock,
+  createBrowserNavigation,
+  createCaptivePortalModule,
+  createHttpCaptivePortalTransport,
+} from '../modules/captive-portal'
+import type {
+  CaptivePortalClock,
+  CaptivePortalModule,
+  CaptivePortalNavigation,
+  CaptivePortalNotifier,
+  CaptivePortalQuery,
+  CaptivePortalTransport,
+} from '../modules/captive-portal'
+
+export interface UseCaptivePortalOptions {
+  module?: CaptivePortalModule
+  transport?: CaptivePortalTransport
+  navigation?: CaptivePortalNavigation
+  clock?: CaptivePortalClock
+  notifier?: CaptivePortalNotifier
+}
+
+const defaultNotifier: CaptivePortalNotifier = (notice) => {
+  if (notice.level === 'success') {
+    toast.success(notice.message)
+    return
+  }
+  toast.error(notice.message)
+}
+
+function readQueryFromSearchParams(searchParams: URLSearchParams): CaptivePortalQuery {
+  return {
+    routerId: searchParams.get('routerId'),
+    router: searchParams.get('router'),
+    mac: searchParams.get('mac'),
+    macAddress: searchParams.get('macAddress'),
+    ip: searchParams.get('ip'),
+    ipAddress: searchParams.get('ipAddress'),
+    phone: searchParams.get('phone'),
+    email: searchParams.get('email'),
+    checkoutId: searchParams.get('checkout_id'),
+    paymentCancelled: searchParams.get('payment_cancelled'),
+    cancelled: searchParams.get('cancelled'),
+  }
+}
+
+export function useCaptivePortal(overrides?: UseCaptivePortalOptions) {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const setSearchParamsRef = useRef(setSearchParams)
+  setSearchParamsRef.current = setSearchParams
+
+  const createDefaultModule = () =>
+    createCaptivePortalModule({
+      transport: overrides?.transport ?? createHttpCaptivePortalTransport(),
+      navigation:
+        overrides?.navigation ??
+        createBrowserNavigation((updater) => setSearchParamsRef.current(updater)),
+      clock: overrides?.clock ?? createBrowserClock(),
+      notifier: overrides?.notifier ?? defaultNotifier,
+    })
+
+  const [internalModule, setInternalModule] = useState<CaptivePortalModule | null>(() =>
+    overrides?.module ? null : createDefaultModule()
+  )
+  const module = overrides?.module ?? internalModule!
+  const disposedOnUnmountRef = useRef(false)
+
+  useEffect(() => {
+    if (!overrides?.module && disposedOnUnmountRef.current) {
+      disposedOnUnmountRef.current = false
+      setInternalModule(createDefaultModule())
+      return
+    }
+    return () => {
+      disposedOnUnmountRef.current = true
+      module.dispose()
+    }
+  }, [module, overrides?.module])
+
+  const queryKey = searchParams.toString()
+
+  useEffect(() => {
+    void module.syncQuery(readQueryFromSearchParams(new URLSearchParams(queryKey)))
+  }, [module, queryKey])
+
+  const snapshot = useSyncExternalStore(module.subscribe, module.getSnapshot, module.getSnapshot)
+
+  return {
+    ...snapshot,
+    unrecognizedParam: snapshot.unrecognizedRouterParam,
+    selectRouter: module.selectRouter,
+    setChangingLocation: module.setChangingLocation,
+    selectPlan: module.selectPlan,
+    pay: module.pay,
+    setGuestContact: module.setGuestContact,
+    submitGuestContact: module.submitGuestContact,
+    dismissGuestContact: module.dismissGuestContact,
+    startTrial: module.startTrial,
+    dismissPayment: module.dismissPayment,
+  }
+}

@@ -1,57 +1,20 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import CustomerPortal from './CustomerPortal'
-import { publicAPI } from '../services/api'
+import { useCaptivePortal } from '../hooks/useCaptivePortal'
+import type { Plan, PublicRouter } from '../types'
 
-vi.mock('../services/api', () => ({
-  publicAPI: {
-    getRouters: vi.fn(),
-    getPlans: vi.fn(),
-    makePayment: vi.fn(),
-    getPaymentStatus: vi.fn(),
-    connect: vi.fn(),
-    getTrialStatus: vi.fn(),
-    startTrial: vi.fn(),
-  },
+vi.mock('../hooks/useCaptivePortal', () => ({
+  useCaptivePortal: vi.fn(),
 }))
 
-vi.mock('react-hot-toast', () => ({
-  default: {
-    success: vi.fn(),
-    error: vi.fn(),
-  },
-}))
-
-const mockCountdown = vi.hoisted(() => ({
-  display: '09:42',
-  remainingSeconds: 582,
-  isExpired: false,
-  isWarning: false,
-}))
-
-vi.mock('../hooks/useTrialCountdown', () => ({
-  useTrialCountdown: vi.fn(() => mockCountdown),
-}))
-
-const mockRouters = [
-  {
-    id: 'router-1',
-    name: 'Westlands Hub #02',
-    location: 'Westlands Hub #02',
-    ipAddress: '192.168.88.1',
-    isActive: true,
-  },
-  {
-    id: 'router-2',
-    name: 'Kilimani Center',
-    location: 'Kilimani Center',
-    ipAddress: '192.168.88.2',
-    isActive: true,
-  },
+const mockRouters: PublicRouter[] = [
+  { id: 'router-1', name: 'Westlands Hub #02', location: 'Westlands Hub #02' },
+  { id: 'router-2', name: 'Kilimani Center', location: 'Kilimani Center' },
 ]
 
-const mockPlans = [
+const mockPlans: Plan[] = [
   {
     id: 'plan-1',
     name: '1 Hour Pass',
@@ -80,505 +43,227 @@ const mockPlans = [
   },
 ]
 
-describe('CustomerPortal Component', () => {
+function createPortalHookState(
+  overrides?: Partial<ReturnType<typeof useCaptivePortal>>
+): ReturnType<typeof useCaptivePortal> {
+  return {
+    routers: mockRouters,
+    plans: mockPlans,
+    displayedPlans: mockPlans,
+    selectedRouter: mockRouters[0],
+    selectedPlan: null,
+    isChangingLocation: false,
+    unrecognizedRouterParam: null,
+    unrecognizedParam: null,
+    loadingData: false,
+    session: null,
+    checkout: { phase: 'idle' },
+    trialStatus: { status: 'ELIGIBLE', isEligible: true, inCooldown: false },
+    trialCountdown: { display: '', remainingSeconds: 0, isExpired: false, isWarning: false },
+    trialLoading: false,
+    trialExpiredBanner: false,
+    guestContact: {
+      isOpen: false,
+      phone: '',
+      email: '',
+      errors: {},
+      pendingPlan: null,
+    },
+    selectRouter: vi.fn(),
+    setChangingLocation: vi.fn(),
+    selectPlan: vi.fn(),
+    pay: vi.fn().mockResolvedValue(undefined),
+    setGuestContact: vi.fn(),
+    submitGuestContact: vi.fn().mockResolvedValue(undefined),
+    dismissGuestContact: vi.fn(),
+    startTrial: vi.fn().mockResolvedValue(undefined),
+    dismissPayment: vi.fn(),
+    ...overrides,
+  }
+}
+
+function renderPortal(stateOverrides?: Partial<ReturnType<typeof useCaptivePortal>>) {
+  const state = createPortalHookState(stateOverrides)
+  vi.mocked(useCaptivePortal).mockReturnValue(state)
+  render(
+    <MemoryRouter>
+      <CustomerPortal />
+    </MemoryRouter>
+  )
+  return state
+}
+
+describe('CustomerPortal UI wiring', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(publicAPI.getRouters).mockResolvedValue({
-      success: true,
-      data: mockRouters,
-    })
-    vi.mocked(publicAPI.getPlans).mockResolvedValue({
-      success: true,
-      data: mockPlans,
-    })
-    vi.mocked(publicAPI.connect).mockResolvedValue({
-      success: true,
-      data: { message: 'Connected', session: {} },
-    })
-    vi.mocked(publicAPI.getTrialStatus).mockResolvedValue({
-      success: true,
-      data: {
-        status: 'ELIGIBLE',
-        isEligible: true,
-        inCooldown: false,
-      },
-    })
   })
 
-  it('renders Connect 10 Mins Free button and initiates trial with forwarded MAC address', async () => {
-    vi.mocked(publicAPI.startTrial).mockResolvedValue({
-      success: true,
-      data: {
-        message: '10-minute trial activated successfully',
-        session: {
-          id: 'trial-sess-1',
-          sessionToken: 'tok-trial-1',
-          startTime: new Date().toISOString(),
-          endTime: new Date(Date.now() + 600000).toISOString(),
-          durationMinutes: 10,
-        },
+  it('renders sticky header and wires location drawer toggle and router selection', () => {
+    const state = renderPortal({
+      isChangingLocation: true,
+      unrecognizedParam: 'unknown-hub',
+    })
+
+    expect(screen.getByText(/Customer Hotspot/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/Majal/i).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/ISP/i).length).toBeGreaterThan(0)
+    expect(screen.getByText(/Unrecognized hotspot location/i)).toBeInTheDocument()
+    expect(screen.getByText(/Select Access Point/i)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /change/i }))
+    expect(state.setChangingLocation).toHaveBeenCalledWith(false)
+
+    fireEvent.click(screen.getByRole('button', { name: /Kilimani Center/i }))
+    expect(state.selectRouter).toHaveBeenCalledWith('router-2')
+  })
+
+  it('renders plan cards, selected ring state, and wires selectPlan and pay actions', () => {
+    const state = renderPortal({ selectedPlan: mockPlans[0] })
+
+    const selectedCard = screen.getByText('1 Hour Pass').closest('.cursor-pointer')
+    expect(selectedCard).toHaveClass('border-primary', 'ring-2')
+
+    fireEvent.click(screen.getByText('24 Hours Unlimited').closest('.cursor-pointer')!)
+    expect(state.selectPlan).toHaveBeenCalledWith(mockPlans[1])
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Pay/i })[0])
+    expect(state.pay).toHaveBeenCalledWith(mockPlans[0])
+  })
+
+  it('renders free trial card, countdown warning banner, expired banner, and paid active banner', () => {
+    const trialState = renderPortal({
+      session: {
+        kind: 'trial',
+        status: 'ACTIVE',
+        planName: '10-Minute Free Trial',
+        endTime: '2026-01-01T10:10:00.000Z',
+      },
+      trialCountdown: {
+        display: '01:30',
+        remainingSeconds: 90,
+        isExpired: false,
+        isWarning: true,
       },
     })
 
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1&mac=00:11:22:33:44:55&ip=192.168.88.50']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Connect 10 Mins Free/i })).toBeInTheDocument()
-    })
+    expect(screen.getByRole('status', { name: /trial countdown/i })).toBeInTheDocument()
+    const timer = screen.getByTestId('trial-countdown')
+    expect(timer).toHaveTextContent('01:30')
+    expect(timer).toHaveClass('animate-pulse')
 
     fireEvent.click(screen.getByRole('button', { name: /Connect 10 Mins Free/i }))
+    expect(trialState.startTrial).toHaveBeenCalledTimes(1)
 
-    await waitFor(() => {
-      expect(publicAPI.startTrial).toHaveBeenCalledWith({
-        routerId: 'router-1',
-        macAddress: '00:11:22:33:44:55',
-        ipAddress: '192.168.88.50',
-      })
-      expect(screen.getByText(/Internet Activated/i)).toBeInTheDocument()
-      expect(screen.getAllByText(/10-Minute Free Trial/i).length).toBeGreaterThan(0)
-    })
-  })
-
-  it('displays cooldown badge when device has used a trial within the last 24 hours', async () => {
-    vi.mocked(publicAPI.getTrialStatus).mockResolvedValue({
-      success: true,
-      data: {
+    vi.clearAllMocks()
+    cleanup()
+    renderPortal({
+      trialStatus: {
         status: 'COOLDOWN',
         isEligible: false,
         inCooldown: true,
         remainingHours: 18,
         remainingMinutes: 30,
-        remainingSeconds: 66600,
       },
+      trialExpiredBanner: true,
     })
 
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1&mac=00:11:22:33:44:55']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText(/free trial has ended/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/Available in 18h 30m/i).length).toBeGreaterThan(0)
 
-    await waitFor(() => {
-      expect(screen.getAllByText(/Available in 18h 30m/i).length).toBeGreaterThan(0)
-    })
-  })
-
-  it('renders design system sticky header with brand logo and customer hotspot label', async () => {
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getByText(/Customer Hotspot/i)).toBeInTheDocument()
-    })
-
-    expect(screen.getAllByText(/Majal/i).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/ISP/i).length).toBeGreaterThan(0)
-  })
-
-  it('renders plan selection cards and applies selected ring state on selection', async () => {
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getByText('1 Hour Pass')).toBeInTheDocument()
-      expect(screen.getByText('24 Hours Unlimited')).toBeInTheDocument()
-    })
-
-    const card = screen.getByText('1 Hour Pass').closest('.cursor-pointer')
-    expect(card).toBeInTheDocument()
-    expect(card).toHaveClass('rounded-card')
-    expect(card).toHaveClass('shadow-card')
-
-    fireEvent.click(card!)
-    expect(card).toHaveClass('border-primary')
-    expect(card).toHaveClass('ring-2')
-  })
-
-  it('toggles location selection drawer when change button is clicked', async () => {
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getAllByText('Westlands Hub #02').length).toBeGreaterThan(0)
-    })
-
-    const changeBtn = screen.getByRole('button', { name: /change/i })
-    fireEvent.click(changeBtn)
-
-    await waitFor(() => {
-      expect(screen.getByText(/Select Access Point/i)).toBeInTheDocument()
-      expect(screen.getAllByText('Kilimani Center').length).toBeGreaterThan(0)
-    })
-  })
-
-  it('renders identity prompt modal when payment is triggered without contact params', async () => {
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: /Pay/i }).length).toBeGreaterThan(0)
-    })
-
-    fireEvent.click(screen.getAllByRole('button', { name: /Pay/i })[0])
-
-    await waitFor(() => {
-      expect(screen.getByTestId('identity-prompt-modal')).toBeInTheDocument()
-      expect(screen.getByText(/Contact Information/i)).toBeInTheDocument()
-    })
-  })
-
-  it('skips identity prompt modal when phone and email are present in URL params', async () => {
-    vi.mocked(publicAPI.makePayment).mockReturnValue(new Promise(() => {}))
-
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1&phone=0712345678&email=guest@test.com']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: /Pay/i }).length).toBeGreaterThan(0)
-    })
-
-    fireEvent.click(screen.getAllByRole('button', { name: /Pay/i })[0])
-
-    await waitFor(() => {
-      expect(screen.queryByTestId('identity-prompt-modal')).not.toBeInTheDocument()
-      expect(publicAPI.makePayment).toHaveBeenCalledWith(
-        expect.objectContaining({
-          phone: '0712345678',
-          email: 'guest@test.com',
-        })
-      )
-      expect(screen.getByText(/Redirecting to Checkout/i)).toBeInTheDocument()
-    })
-  })
-
-  it('validates that phone and email are non-empty before allowing progression', async () => {
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: /Pay/i }).length).toBeGreaterThan(0)
-    })
-
-    fireEvent.click(screen.getAllByRole('button', { name: /Pay/i })[0])
-
-    await waitFor(() => {
-      expect(screen.getByTestId('identity-prompt-modal')).toBeInTheDocument()
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: /Continue to Payment/i }))
-
-    expect(screen.getByText(/Phone number is required/i)).toBeInTheDocument()
-    expect(screen.getByText(/Email address is required/i)).toBeInTheDocument()
-    expect(publicAPI.makePayment).not.toHaveBeenCalled()
-  })
-
-  it('pre-populates phone from URL param if only phone is provided, requiring only email', async () => {
-    vi.mocked(publicAPI.makePayment).mockReturnValue(new Promise(() => {}))
-
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1&phone=0712345678']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: /Pay/i }).length).toBeGreaterThan(0)
-    })
-
-    fireEvent.click(screen.getAllByRole('button', { name: /Pay/i })[0])
-
-    await waitFor(() => {
-      expect(screen.getByTestId('identity-prompt-modal')).toBeInTheDocument()
-    })
-
-    const phoneInput = screen.getByLabelText(/Phone Number/i) as HTMLInputElement
-    expect(phoneInput.value).toBe('0712345678')
-
-    const emailInput = screen.getByLabelText(/Email Address/i)
-    fireEvent.change(emailInput, { target: { value: 'user@example.com' } })
-    fireEvent.click(screen.getByRole('button', { name: /Continue to Payment/i }))
-
-    await waitFor(() => {
-      expect(publicAPI.makePayment).toHaveBeenCalledWith(
-        expect.objectContaining({
-          phone: '0712345678',
-          email: 'user@example.com',
-        })
-      )
-    })
-  })
-
-  it('redirects browser to Bachs authorization_url for hosted checkout', async () => {
-    const originalLocation = window.location
-    const locationMock = { ...originalLocation, href: 'http://localhost:3000/' }
-    Object.defineProperty(window, 'location', {
-      value: locationMock,
-      writable: true,
-      configurable: true,
-    })
-
-    try {
-      vi.mocked(publicAPI.makePayment).mockResolvedValue({
-        success: true,
-        data: {
-          reference: 'chk_live_123',
-          access_code: 'chk_live_123',
-          authorization_url: 'https://checkout.bachs.io/chk_live_123',
-        },
-        reference: 'chk_live_123',
-        access_code: 'chk_live_123',
-      })
-
-      render(
-        <MemoryRouter initialEntries={['/?routerId=router-1&phone=0712345678&email=guest@test.com']}>
-          <CustomerPortal />
-        </MemoryRouter>
-      )
-
-      await waitFor(() => {
-        expect(screen.getAllByRole('button', { name: /Pay/i }).length).toBeGreaterThan(0)
-      })
-
-      fireEvent.click(screen.getAllByRole('button', { name: /Pay/i })[0])
-
-      await waitFor(() => {
-        expect(window.location.href).toBe('https://checkout.bachs.io/chk_live_123')
-      })
-    } finally {
-      Object.defineProperty(window, 'location', {
-        value: originalLocation,
-        writable: true,
-        configurable: true,
-      })
-    }
-  })
-
-  it('polls payment status directly without redirecting when authorization_url is a Bachs mock URL', async () => {
-    vi.mocked(publicAPI.makePayment).mockResolvedValue({
-      success: true,
-      data: {
-        reference: 'chk_mock_123',
-        access_code: 'chk_mock_123',
-        authorization_url: 'https://checkout.bachs.io/mock/chk_mock_123',
-      },
-    })
-    vi.mocked(publicAPI.getPaymentStatus).mockResolvedValue({
-      success: true,
-      data: {
-        status: 'completed',
-        sessionToken: 'tok-mock-1',
-      },
-    })
-    vi.mocked(publicAPI.connect).mockResolvedValue({
-      success: true,
-      data: {
-        message: 'Connected',
-        session: { plan: '1 Hour Pass', endTime: new Date(Date.now() + 3600000).toISOString() },
-      },
-    })
-
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1&phone=0712345678&email=guest@test.com']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: /Pay/i }).length).toBeGreaterThan(0)
-    })
-
-    fireEvent.click(screen.getAllByRole('button', { name: /Pay/i })[0])
-
-    await waitFor(() => {
-      expect(publicAPI.getPaymentStatus).toHaveBeenCalledWith('chk_mock_123', {
-        phone: '0712345678',
-        email: 'guest@test.com',
-      })
-      expect(screen.getByText(/Internet Activated/i)).toBeInTheDocument()
-    })
-  })
-
-  it('handles checkout_id return redirect by polling status and connecting', async () => {
-    vi.mocked(publicAPI.getPaymentStatus).mockResolvedValue({
-      success: true,
-      data: {
-        status: 'completed',
-        sessionToken: 'tok-return-1',
-      },
-    })
-    vi.mocked(publicAPI.connect).mockResolvedValue({
-      success: true,
-      data: {
-        message: 'Connected',
-        session: { plan: '1 Hour Pass', endTime: new Date(Date.now() + 3600000).toISOString() },
-      },
-    })
-
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1&checkout_id=chk_return_123']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(publicAPI.getPaymentStatus).toHaveBeenCalledWith('chk_return_123', {
-        phone: undefined,
-        email: undefined,
-      })
-      expect(screen.getByText(/Internet Activated/i)).toBeInTheDocument()
-    })
-  })
-
-  it('handles payment_cancelled return redirect by showing cancelled modal', async () => {
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1&payment_cancelled=true']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getByText(/Payment Cancelled/i)).toBeInTheDocument()
-    })
-  })
-})
-
-describe('CustomerPortal – Trial Countdown Banner', () => {
-  const activeTrialStatus = {
-    status: 'ACTIVE' as const,
-    isEligible: false,
-    inCooldown: false,
-    remainingSeconds: 582,
-    session: {
-      id: 'sess-t',
-      sessionToken: 'tok-t',
-      startTime: new Date().toISOString(),
-      endTime: new Date(Date.now() + 582000).toISOString(),
-      routerId: 'router-1',
-    },
-  }
-
-  beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(publicAPI.getRouters).mockResolvedValue({ success: true, data: mockRouters })
-    vi.mocked(publicAPI.getPlans).mockResolvedValue({ success: true, data: mockPlans })
-    vi.mocked(publicAPI.connect).mockResolvedValue({
-      success: true,
-      data: { message: 'Connected', session: {} },
-    })
-    Object.assign(mockCountdown, {
-      display: '09:42',
-      remainingSeconds: 582,
-      isExpired: false,
-      isWarning: false,
-    })
-  })
-
-  it('renders sticky countdown banner when trial is active', async () => {
-    vi.mocked(publicAPI.getTrialStatus).mockResolvedValue({
-      success: true,
-      data: activeTrialStatus,
-    })
-
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1&mac=00:11:22:33:44:55']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getByRole('status', { name: /trial countdown/i })).toBeInTheDocument()
-      expect(screen.getByTestId('trial-countdown')).toHaveTextContent('09:42')
-    })
-  })
-
-  it('renders warning styles when fewer than 2 minutes remain', async () => {
-    Object.assign(mockCountdown, {
-      display: '01:30',
-      remainingSeconds: 90,
-      isExpired: false,
-      isWarning: true,
-    })
-
-    vi.mocked(publicAPI.getTrialStatus).mockResolvedValue({
-      success: true,
-      data: { ...activeTrialStatus, remainingSeconds: 90 },
-    })
-
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1&mac=00:11:22:33:44:55']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      const timer = screen.getByTestId('trial-countdown')
-      expect(timer).toHaveTextContent('01:30')
-      expect(timer).toHaveClass('animate-pulse')
-    })
-  })
-
-  it('renders expired banner when trial status is COOLDOWN (no active session)', async () => {
-    vi.mocked(publicAPI.getTrialStatus).mockResolvedValue({
-      success: true,
-      data: {
-        status: 'COOLDOWN',
-        isEligible: false,
-        inCooldown: true,
-        remainingHours: 23,
-        remainingMinutes: 0,
-        remainingSeconds: 82800,
+    cleanup()
+    renderPortal({
+      session: {
+        kind: 'paid',
+        status: 'ACTIVE',
+        planName: '1 Hour Pass',
+        endTime: '2026-01-01T12:00:00.000Z',
       },
     })
 
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1&mac=00:11:22:33:44:55']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toBeInTheDocument()
-      expect(screen.getByText(/free trial has ended/i)).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /buy a plan/i })).toBeInTheDocument()
-    })
+    expect(screen.getByTestId('paid-plan-active-banner')).toBeInTheDocument()
+    expect(screen.getByText(/Active Plan/i)).toBeInTheDocument()
   })
 
-  it('countdown banner contains a View Plans button', async () => {
-    vi.mocked(publicAPI.getTrialStatus).mockResolvedValue({
-      success: true,
-      data: activeTrialStatus,
+  it('renders Guest Contact modal with errors and wires change, submit, and dismiss actions', () => {
+    const state = renderPortal({
+      guestContact: {
+        isOpen: true,
+        phone: '0712345678',
+        email: '',
+        errors: { email: 'Email address is required' },
+        pendingPlan: mockPlans[0],
+      },
     })
 
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1&mac=00:11:22:33:44:55']}>
-        <CustomerPortal />
-      </MemoryRouter>
-    )
+    expect(screen.getByTestId('identity-prompt-modal')).toBeInTheDocument()
+    expect((screen.getByLabelText(/Phone Number/i) as HTMLInputElement).value).toBe('0712345678')
+    expect(screen.getByText('Email address is required')).toBeInTheDocument()
 
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /view plans/i })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Email Address/i), {
+      target: { value: 'guest@example.com' },
     })
+    expect(state.setGuestContact).toHaveBeenCalledWith({ email: 'guest@example.com' })
+
+    fireEvent.click(screen.getByRole('button', { name: /Continue to Payment/i }))
+    expect(state.submitGuestContact).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(state.dismissGuestContact).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders checkout modal phases and wires dismissPayment and selectPlan actions', () => {
+    renderPortal({
+      checkout: { phase: 'initiating', plan: mockPlans[0] },
+    })
+    expect(screen.getByText(/Redirecting to Checkout/i)).toBeInTheDocument()
+
+    vi.clearAllMocks()
+    cleanup()
+    renderPortal({
+      checkout: { phase: 'verifying', reference: 'chk_1', plan: mockPlans[0] },
+    })
+    expect(screen.getByText(/Confirming Payment/i)).toBeInTheDocument()
+
+    vi.clearAllMocks()
+    cleanup()
+    const cancelledState = renderPortal({ checkout: { phase: 'cancelled' } })
+    expect(screen.getByText(/Payment Cancelled/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Try Again/i }))
+    expect(cancelledState.dismissPayment).toHaveBeenCalledTimes(1)
+
+    vi.clearAllMocks()
+    cleanup()
+    const failedState = renderPortal({
+      checkout: { phase: 'failed', message: 'Card declined' },
+    })
+    expect(screen.getByText(/Payment Failed/i)).toBeInTheDocument()
+    expect(screen.getByText('Card declined')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Try Again/i }))
+    expect(failedState.dismissPayment).toHaveBeenCalledTimes(1)
+
+    vi.clearAllMocks()
+    cleanup()
+    const timeoutState = renderPortal({ checkout: { phase: 'timeout' } })
+    expect(screen.getByText(/Payment Verification Timeout/i)).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: /Close/i })[1])
+    expect(timeoutState.dismissPayment).toHaveBeenCalledTimes(1)
+
+    vi.clearAllMocks()
+    cleanup()
+    const completedState = renderPortal({
+      session: {
+        kind: 'paid',
+        status: 'ACTIVE',
+        planName: '1 Hour Pass',
+        endTime: '2026-01-01T12:00:00.000Z',
+      },
+      checkout: { phase: 'completed', plan: mockPlans[0] },
+    })
+    expect(screen.getByText(/Internet Activated/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Start Browsing/i }))
+    expect(completedState.dismissPayment).toHaveBeenCalledTimes(1)
+    expect(completedState.selectPlan).toHaveBeenCalledWith(null)
   })
 })
