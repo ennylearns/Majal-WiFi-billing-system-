@@ -39,12 +39,26 @@ export type RouterFormValues = {
 
 export type UpdateRouterData = Partial<Omit<Router, 'id' | 'createdAt' | 'updatedAt'>>
 
+export type ProvisioningScriptPayload = {
+  script: string
+  oneLiner: string
+}
+
 export interface RouterFleetTransport {
   getRouters(): Promise<Router[]>
   createRouter(data: CreateRouterData): Promise<Router>
   updateRouter(id: string, data: UpdateRouterData): Promise<Router>
   deleteRouter(id: string): Promise<DeleteRouterOutcome>
   testRouterConnection(id: string): Promise<TunnelDiagnosticResult>
+  getProvisionScript(id: string): Promise<ProvisioningScriptPayload>
+}
+
+export interface RouterFleetClipboard {
+  writeText(text: string): Promise<void>
+}
+
+export interface RouterFleetClock {
+  setTimeout(callback: () => void, ms: number): () => void
 }
 
 export type LoadRoutersResult =
@@ -60,6 +74,31 @@ export type DeleteRouterResult =
   | { ok: true; outcome: DeleteRouterOutcome; routerId: string }
   | { ok: false; error: string }
 
+export type ProvisioningRouterTarget = {
+  id: string
+  name: string
+  location?: string
+}
+
+export type ProvisioningCopyTarget = 'command' | 'script'
+
+export type ProvisioningState = {
+  router: ProvisioningRouterTarget | null
+  script: string
+  oneLiner: string
+  loading: boolean
+  error: string | null
+  copiedTarget: ProvisioningCopyTarget | null
+}
+
+export type LoadProvisioningResult =
+  | { ok: true; script: string; oneLiner: string }
+  | { ok: false; error: string }
+
+export type CopyProvisioningResult =
+  | { ok: true; target: ProvisioningCopyTarget }
+  | { ok: false; target: ProvisioningCopyTarget; error: string }
+
 export type RouterFleetSnapshot = {
   routers: Router[]
   rows: RouterFleetRow[]
@@ -72,6 +111,7 @@ export type RouterFleetSnapshot = {
   formValues: RouterFormValues
   showAdvancedSettings: boolean
   submitting: boolean
+  provisioning: ProvisioningState
 }
 
 export interface RouterFleetModule {
@@ -88,4 +128,8 @@ export interface RouterFleetModule {
   submitForm(): Promise<SubmitRouterResult>
   deleteRouter(routerId: string): Promise<DeleteRouterResult>
   testRouterConnection(routerId: string): Promise<TunnelDiagnosticResult>
+  openProvisioning(router: ProvisioningRouterTarget): Promise<LoadProvisioningResult>
+  closeProvisioning(): void
+  retryProvisioning(): Promise<LoadProvisioningResult>
+  copyProvisioning(target: ProvisioningCopyTarget): Promise<CopyProvisioningResult>
 }

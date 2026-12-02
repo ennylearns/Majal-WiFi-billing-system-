@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { createRouterFleetModule } from './routerFleetModule'
 import type {
   DeleteRouterOutcome,
+  ProvisioningScriptPayload,
+  RouterFleetClipboard,
+  RouterFleetClock,
   RouterFleetTransport,
   TunnelDiagnosticResult,
   UpdateRouterData,
@@ -41,12 +44,14 @@ function createMemoryTransport(overrides?: {
   updateRouter?: (id: string, data: UpdateRouterData) => Promise<Router>
   deleteRouter?: (id: string) => Promise<DeleteRouterOutcome>
   testRouterConnection?: (id: string) => Promise<TunnelDiagnosticResult>
+  getProvisionScript?: (id: string) => Promise<ProvisioningScriptPayload>
 }) {
   let storedRouters = [...(overrides?.routers ?? [routerA, routerB])]
   const createCalls: CreateRouterData[] = []
   const updateCalls: Array<{ id: string; data: UpdateRouterData }> = []
   const deleteCalls: string[] = []
   const testCalls: string[] = []
+  const provisionCalls: string[] = []
   let getCalls = 0
 
   const transport: RouterFleetTransport = {
@@ -102,6 +107,16 @@ function createMemoryTransport(overrides?: {
       }
       return { status: 'online', message: 'Router online' }
     },
+    async getProvisionScript(id) {
+      provisionCalls.push(id)
+      if (overrides?.getProvisionScript) {
+        return overrides.getProvisionScript(id)
+      }
+      return {
+        script: `/interface wireguard add name=wg-${id}`,
+        oneLiner: `/tool fetch url="https://api.majal.test/${id}.rsc"`,
+      }
+    },
   }
 
   return {
@@ -110,9 +125,56 @@ function createMemoryTransport(overrides?: {
     updateCalls,
     deleteCalls,
     testCalls,
+    provisionCalls,
     getGetCalls: () => getCalls,
     setStoredRouters: (next: Router[]) => {
       storedRouters = next
+    },
+  }
+}
+
+function createFakeClipboard(shouldRejectWith?: Error) {
+  const writes: string[] = []
+  const clipboard: RouterFleetClipboard = {
+    async writeText(text) {
+      if (shouldRejectWith) {
+        throw shouldRejectWith
+      }
+      writes.push(text)
+    },
+  }
+  return { clipboard, writes }
+}
+
+function createFakeClock() {
+  let nextId = 1
+  const timers = new Map<number, { callback: () => void; ms: number }>()
+  const cancelledIds: number[] = []
+
+  const clock: RouterFleetClock = {
+    setTimeout(callback, ms) {
+      const id = nextId++
+      timers.set(id, { callback, ms })
+      return () => {
+        if (timers.delete(id)) {
+          cancelledIds.push(id)
+        }
+      }
+    },
+  }
+
+  return {
+    clock,
+    getPendingTimers: () => Array.from(timers.entries()).map(([id, entry]) => ({ id, ...entry })),
+    getCancelledIds: () => [...cancelledIds],
+    runLatestTimer: () => {
+      const entries = Array.from(timers.entries())
+      const last = entries[entries.length - 1]
+      if (!last) {
+        return
+      }
+      timers.delete(last[0])
+      last[1].callback()
     },
   }
 }
@@ -595,5 +657,161 @@ describe('routerFleetModule', () => {
     await staleInFlight
     expect(mod.getSnapshot().diagnostics).toEqual({})
     expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('online')
+  })
+
+  it('auto-opens provisioning after creating a router and does not open provisioning on edit', async () => {
+    const harness = createMemoryTransport({ routers: [routerA] })
+    const mod = createRouterFleetModule({ transport: harness.transport })
+    await mod.loadRouters()
+
+    mod.openCreateModal()
+    mod.setFormField('name', 'Kisumu Hub')
+    mod.setFormField('location', 'Kisumu CBD')
+    const createResult = await mod.submitForm()
+
+    expect(createResult.ok).toBe(true)
+    expect(harness.provisionCalls).toEqual(['router-2'])
+    expect(mod.getSnapshot().provisioning).toEqual({
+      router: { id: 'router-2', name: 'Kisumu Hub', location: 'Kisumu CBD' },
+      script: '/interface wireguard add name=wg-router-2',
+      oneLiner: '/tool fetch url="https://api.majal.test/router-2.rsc"',
+      loading: false,
+      error: null,
+      copiedTarget: null,
+    })
+
+    mod.closeProvisioning()
+    expect(mod.getSnapshot().provisioning.router).toBeNull()
+
+    mod.openEditModal(routerA)
+    mod.setFormField('name', 'Nairobi Updated')
+    await mod.submitForm()
+    expect(mod.getSnapshot().provisioning.router).toBeNull()
+    expect(harness.provisionCalls).toEqual(['router-2'])
+  })
+
+  it('handles provisioning load errors, retry recovery, and guards against stale async responses', async () => {
+    let resolveFirst!: (value: ProvisioningScriptPayload) => void
+    let callCount = 0
+    const harness = createMemoryTransport({
+      routers: [routerA, routerB],
+      getProvisionScript: (id) => {
+        callCount += 1
+        if (callCount === 1) {
+          return new Promise((resolve) => {
+            resolveFirst = resolve
+          })
+        }
+        if (callCount === 2) {
+          return Promise.reject(new Error('Script unavailable'))
+        }
+        return Promise.resolve({
+          script: `/interface wireguard add name=wg-${id}`,
+          oneLiner: `/tool fetch url="https://api.majal.test/${id}.rsc"`,
+        })
+      },
+    })
+    const mod = createRouterFleetModule({ transport: harness.transport })
+
+    const staleOpen = mod.openProvisioning(routerA)
+    expect(mod.getSnapshot().provisioning.loading).toBe(true)
+    expect(mod.getSnapshot().provisioning.router?.id).toBe('router-1')
+
+    const failedOpen = mod.openProvisioning(routerB)
+    resolveFirst({ script: 'stale script', oneLiner: 'stale one-liner' })
+    await staleOpen
+    await failedOpen
+
+    expect(mod.getSnapshot().provisioning).toEqual({
+      router: { id: 'router-2', name: 'Mombasa Branch', location: 'Coast Hub' },
+      script: '',
+      oneLiner: '',
+      loading: false,
+      error: 'Script unavailable',
+      copiedTarget: null,
+    })
+
+    const retryResult = await mod.retryProvisioning()
+    expect(retryResult).toEqual({
+      ok: true,
+      script: '/interface wireguard add name=wg-router-2',
+      oneLiner: '/tool fetch url="https://api.majal.test/router-2.rsc"',
+    })
+    expect(mod.getSnapshot().provisioning.error).toBeNull()
+    expect(mod.getSnapshot().provisioning.script).toBe('/interface wireguard add name=wg-router-2')
+
+    let resolveBeforeClose!: (value: ProvisioningScriptPayload) => void
+    const closeRaceHarness = createMemoryTransport({
+      getProvisionScript: () =>
+        new Promise((resolve) => {
+          resolveBeforeClose = resolve
+        }),
+    })
+    const closeRaceMod = createRouterFleetModule({ transport: closeRaceHarness.transport })
+    const pendingBeforeClose = closeRaceMod.openProvisioning(routerA)
+    closeRaceMod.closeProvisioning()
+    resolveBeforeClose({ script: 'should-be-ignored', oneLiner: 'ignored' })
+    await pendingBeforeClose
+    expect(closeRaceMod.getSnapshot().provisioning.router).toBeNull()
+    expect(closeRaceMod.getSnapshot().provisioning.script).toBe('')
+  })
+
+  it('copies one-liner and script, resets copiedTarget after 2500ms, and cancels pending timers on re-copy, close, and dispose', async () => {
+    const harness = createMemoryTransport({ routers: [routerA] })
+    const fakeClipboard = createFakeClipboard()
+    const fakeClock = createFakeClock()
+    const mod = createRouterFleetModule({
+      transport: harness.transport,
+      clipboard: fakeClipboard.clipboard,
+      clock: fakeClock.clock,
+    })
+
+    await mod.openProvisioning(routerA)
+
+    const cmdResult = await mod.copyProvisioning('command')
+    expect(cmdResult).toEqual({ ok: true, target: 'command' })
+    expect(fakeClipboard.writes[0]).toBe('/tool fetch url="https://api.majal.test/router-1.rsc"')
+    expect(mod.getSnapshot().provisioning.copiedTarget).toBe('command')
+    expect(fakeClock.getPendingTimers()).toHaveLength(1)
+    expect(fakeClock.getPendingTimers()[0].ms).toBe(2500)
+
+    const scriptResult = await mod.copyProvisioning('script')
+    expect(scriptResult).toEqual({ ok: true, target: 'script' })
+    expect(fakeClipboard.writes[1]).toBe('/interface wireguard add name=wg-router-1')
+    expect(mod.getSnapshot().provisioning.copiedTarget).toBe('script')
+    expect(fakeClock.getCancelledIds()).toEqual([1])
+    expect(fakeClock.getPendingTimers()).toHaveLength(1)
+
+    fakeClock.runLatestTimer()
+    expect(mod.getSnapshot().provisioning.copiedTarget).toBeNull()
+
+    await mod.copyProvisioning('command')
+    expect(mod.getSnapshot().provisioning.copiedTarget).toBe('command')
+    expect(fakeClock.getPendingTimers()).toHaveLength(1)
+    mod.closeProvisioning()
+    expect(fakeClock.getCancelledIds()).toEqual([1, 3])
+    expect(fakeClock.getPendingTimers()).toHaveLength(0)
+
+    await mod.openProvisioning(routerA)
+    await mod.copyProvisioning('script')
+    expect(fakeClock.getPendingTimers()).toHaveLength(1)
+    mod.dispose()
+    expect(fakeClock.getCancelledIds()).toEqual([1, 3, 4])
+    expect(fakeClock.getPendingTimers()).toHaveLength(0)
+
+    const failingClipboard = createFakeClipboard(new Error('Permission denied'))
+    const failingMod = createRouterFleetModule({
+      transport: harness.transport,
+      clipboard: failingClipboard.clipboard,
+      clock: fakeClock.clock,
+    })
+    await failingMod.openProvisioning(routerA)
+    const failCopy = await failingMod.copyProvisioning('script')
+    expect(failCopy).toEqual({
+      ok: false,
+      target: 'script',
+      error: 'Permission denied',
+    })
+    expect(failingMod.getSnapshot().provisioning.copiedTarget).toBeNull()
   })
 })

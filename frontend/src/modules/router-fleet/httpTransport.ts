@@ -1,7 +1,14 @@
 import { adminAPI } from '../../services/api'
-import type { ApiResponse, CreateRouterData, Router, TestConnectionResponse } from '../../types'
+import type {
+  ApiResponse,
+  CreateRouterData,
+  ProvisionScriptResponse,
+  Router,
+  TestConnectionResponse,
+} from '../../types'
 import type {
   DeleteRouterOutcome,
+  ProvisioningScriptPayload,
   RouterFleetTransport,
   TunnelDiagnosticResult,
   UpdateRouterData,
@@ -15,6 +22,7 @@ export type RouterFleetAdminApi = {
     id: string
   ) => Promise<ApiResponse<unknown> & { message?: unknown }>
   testRouterConnection: (id: string) => Promise<TestConnectionResponse>
+  getProvisionScript: (id: string) => Promise<ProvisionScriptResponse>
 }
 
 function getAxiosResponse(error: unknown): { status?: number; data?: unknown } | null {
@@ -200,6 +208,25 @@ export function createHttpRouterFleetTransport(
           status: 'unreachable',
           message: extractError(error, 'Network error').message,
         }
+      }
+    },
+
+    async getProvisionScript(id: string): Promise<ProvisioningScriptPayload> {
+      try {
+        const response = await api.getProvisionScript(id)
+        if (response && response.success === false) {
+          throw new Error(
+            readEnvelopeErrorMessage(response) || 'Failed to load provisioning script'
+          )
+        }
+        const script = response?.data?.script || response?.script || ''
+        if (script.trim() === '') {
+          throw new Error('Empty script returned from server')
+        }
+        const oneLiner = response?.data?.oneLiner || response?.oneLiner || ''
+        return { script, oneLiner }
+      } catch (error) {
+        throw extractError(error, 'Failed to load provisioning script')
       }
     },
   }
