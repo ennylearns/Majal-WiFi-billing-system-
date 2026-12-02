@@ -12,35 +12,24 @@ import {
 } from 'lucide-react'
 import type {
   ProvisioningCopyTarget,
-  ProvisioningRouterTarget,
+  ProvisioningState,
 } from '../modules/router-fleet'
 
 interface ProvisioningScriptModalProps {
-  isOpen: boolean
-  router: ProvisioningRouterTarget | null
-  script: string
-  oneLiner: string
-  loading: boolean
-  error: string | null
-  copiedTarget: ProvisioningCopyTarget | null
+  provisioning: ProvisioningState
   onClose: () => void
   onRetry: () => void
   onCopy: (target: ProvisioningCopyTarget) => void
 }
 
 const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
-  isOpen,
-  router,
-  script,
-  oneLiner,
-  loading,
-  error,
-  copiedTarget,
+  provisioning,
   onClose,
   onRetry,
   onCopy,
 }) => {
-  if (!isOpen || !router) return null
+  const { router, script, oneLiner, loading, error, copiedTarget } = provisioning
+  if (!router) return null
 
   const copiedCommand = copiedTarget === 'command'
   const copiedScript = copiedTarget === 'script'

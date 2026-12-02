@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import ProvisioningScriptModal from './ProvisioningScriptModal'
+import type { ProvisioningState } from '../modules/router-fleet'
 
 describe('ProvisioningScriptModal', () => {
   const mockRouter = {
@@ -15,32 +16,19 @@ describe('ProvisioningScriptModal', () => {
   const sampleOneLiner =
     '/tool fetch url="https://api.majal.test/provision/abc123.rsc" dst-path=majal.rsc; /import majal.rsc'
 
-  it('does not render when closed or router is null', () => {
-    const { container, rerender } = render(
-      <ProvisioningScriptModal
-        isOpen={false}
-        router={mockRouter}
-        script={sampleScript}
-        oneLiner=""
-        loading={false}
-        error={null}
-        copiedTarget={null}
-        onClose={vi.fn()}
-        onRetry={vi.fn()}
-        onCopy={vi.fn()}
-      />
-    )
-    expect(container.firstChild).toBeNull()
+  const baseProvisioning: ProvisioningState = {
+    router: mockRouter,
+    script: '',
+    oneLiner: '',
+    loading: false,
+    error: null,
+    copiedTarget: null,
+  }
 
-    rerender(
+  it('does not render when router is null', () => {
+    const { container } = render(
       <ProvisioningScriptModal
-        isOpen={true}
-        router={null}
-        script=""
-        oneLiner=""
-        loading={false}
-        error={null}
-        copiedTarget={null}
+        provisioning={{ ...baseProvisioning, router: null }}
         onClose={vi.fn()}
         onRetry={vi.fn()}
         onCopy={vi.fn()}
@@ -53,13 +41,7 @@ describe('ProvisioningScriptModal', () => {
     const onRetry = vi.fn()
     const { rerender } = render(
       <ProvisioningScriptModal
-        isOpen={true}
-        router={mockRouter}
-        script=""
-        oneLiner=""
-        loading={true}
-        error={null}
-        copiedTarget={null}
+        provisioning={{ ...baseProvisioning, loading: true }}
         onClose={vi.fn()}
         onRetry={onRetry}
         onCopy={vi.fn()}
@@ -71,13 +53,7 @@ describe('ProvisioningScriptModal', () => {
 
     rerender(
       <ProvisioningScriptModal
-        isOpen={true}
-        router={mockRouter}
-        script=""
-        oneLiner=""
-        loading={false}
-        error="Network timeout"
-        copiedTarget={null}
+        provisioning={{ ...baseProvisioning, error: 'Network timeout' }}
         onClose={vi.fn()}
         onRetry={onRetry}
         onCopy={vi.fn()}
@@ -96,13 +72,11 @@ describe('ProvisioningScriptModal', () => {
     const onClose = vi.fn()
     const { rerender } = render(
       <ProvisioningScriptModal
-        isOpen={true}
-        router={mockRouter}
-        script={sampleScript}
-        oneLiner={sampleOneLiner}
-        loading={false}
-        error={null}
-        copiedTarget={null}
+        provisioning={{
+          ...baseProvisioning,
+          script: sampleScript,
+          oneLiner: sampleOneLiner,
+        }}
         onClose={onClose}
         onRetry={vi.fn()}
         onCopy={onCopy}
@@ -125,13 +99,12 @@ describe('ProvisioningScriptModal', () => {
 
     rerender(
       <ProvisioningScriptModal
-        isOpen={true}
-        router={mockRouter}
-        script={sampleScript}
-        oneLiner=""
-        loading={false}
-        error={null}
-        copiedTarget="script"
+        provisioning={{
+          ...baseProvisioning,
+          script: sampleScript,
+          oneLiner: '',
+          copiedTarget: 'script',
+        }}
         onClose={onClose}
         onRetry={vi.fn()}
         onCopy={onCopy}

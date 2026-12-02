@@ -113,6 +113,14 @@ function nonEmptyText(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined
 }
 
+const DIAGNOSTIC_ERROR_FALLBACKS = {
+  tunnel_offline: 'WireGuard tunnel offline (pending setup script execution)',
+  auth_failed: 'Authentication failed',
+  unreachable: 'Router unreachable',
+} as const
+
+type DiagnosticErrorStatus = keyof typeof DIAGNOSTIC_ERROR_FALLBACKS
+
 function normalizeDiagnosticResponse(response: TestConnectionResponse): TunnelDiagnosticResult {
   if (response.status === 'online' || (response.success && !response.status)) {
     return {
@@ -120,39 +128,17 @@ function normalizeDiagnosticResponse(response: TestConnectionResponse): TunnelDi
       message: nonEmptyText(response.message) ?? 'Router online',
     }
   }
-  if (response.status === 'tunnel_offline') {
+  const errorMessage = nonEmptyText(response.error) ?? nonEmptyText(response.message)
+  if (response.status && response.status in DIAGNOSTIC_ERROR_FALLBACKS) {
+    const status = response.status as DiagnosticErrorStatus
     return {
-      status: 'tunnel_offline',
-      message:
-        nonEmptyText(response.error) ??
-        nonEmptyText(response.message) ??
-        'WireGuard tunnel offline (pending setup script execution)',
-    }
-  }
-  if (response.status === 'auth_failed') {
-    return {
-      status: 'auth_failed',
-      message:
-        nonEmptyText(response.error) ??
-        nonEmptyText(response.message) ??
-        'Authentication failed',
-    }
-  }
-  if (response.status === 'unreachable') {
-    return {
-      status: 'unreachable',
-      message:
-        nonEmptyText(response.error) ??
-        nonEmptyText(response.message) ??
-        'Router unreachable',
+      status,
+      message: errorMessage ?? DIAGNOSTIC_ERROR_FALLBACKS[status],
     }
   }
   return {
     status: 'unreachable',
-    message:
-      nonEmptyText(response.error) ??
-      nonEmptyText(response.message) ??
-      'Connection failed',
+    message: errorMessage ?? 'Connection failed',
   }
 }
 

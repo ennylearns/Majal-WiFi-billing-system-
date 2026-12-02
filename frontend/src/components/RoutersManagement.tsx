@@ -25,20 +25,20 @@ import ProvisioningScriptModal from './ProvisioningScriptModal'
 import { useRouterFleet } from '../hooks/useRouterFleet'
 import type {
   ProvisioningCopyTarget,
+  RouterFleetRow,
   RouterFormValues,
   TunnelDiagnosticState,
-  UnifiedRouterStatus,
 } from '../modules/router-fleet'
 
-const StatusBadge: React.FC<{
-  router: Router
-  status: UnifiedRouterStatus
-  diagnostic: TunnelDiagnosticState
-}> = ({ router, status, diagnostic }) => {
-  const diagnosticMessage =
-    diagnostic.status !== 'idle' && diagnostic.status !== 'testing'
-      ? diagnostic.message
-      : undefined
+function getDiagnosticMessage(diagnostic: TunnelDiagnosticState): string | undefined {
+  return diagnostic.status !== 'idle' && diagnostic.status !== 'testing'
+    ? diagnostic.message
+    : undefined
+}
+
+const StatusBadge: React.FC<{ row: RouterFleetRow }> = ({ row }) => {
+  const { router, unifiedStatus: status, diagnostic } = row
+  const diagnosticMessage = getDiagnosticMessage(diagnostic)
 
   if (status === 'pending') {
     return (
@@ -300,7 +300,9 @@ const RoutersManagement: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {rows.map(({ router, unifiedStatus, diagnostic }) => {
+                {rows.map((row) => {
+                  const { router, diagnostic } = row
+                  const diagnosticMessage = getDiagnosticMessage(diagnostic)
                   return (
                     <tr
                       key={router.id}
@@ -331,13 +333,9 @@ const RoutersManagement: React.FC = () => {
 
                       <td className="px-6 py-4">
                         <div className="flex flex-col items-start gap-1">
-                          <StatusBadge
-                            router={router}
-                            status={unifiedStatus}
-                            diagnostic={diagnostic}
-                          />
-                          {diagnostic.status !== 'idle' && diagnostic.status !== 'testing' && (
-                            <span className="text-xs text-gray-500">{diagnostic.message}</span>
+                          <StatusBadge row={row} />
+                          {diagnosticMessage && (
+                            <span className="text-xs text-gray-500">{diagnosticMessage}</span>
                           )}
                         </div>
                       </td>
@@ -568,13 +566,7 @@ const RoutersManagement: React.FC = () => {
       )}
 
       <ProvisioningScriptModal
-        isOpen={provisioning.router !== null}
-        router={provisioning.router}
-        script={provisioning.script}
-        oneLiner={provisioning.oneLiner}
-        loading={provisioning.loading}
-        error={provisioning.error}
-        copiedTarget={provisioning.copiedTarget}
+        provisioning={provisioning}
         onClose={closeProvisioning}
         onRetry={() => void handleRetryProvisioning()}
         onCopy={(target) => void handleCopyProvisioning(target)}

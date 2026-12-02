@@ -1,5 +1,4 @@
 import type { CreateRouterData, Router } from '../../types'
-import { createBrowserClipboard, createBrowserClock } from './browserAdapters'
 import type {
   CopyProvisioningResult,
   DeleteRouterResult,
@@ -24,8 +23,8 @@ import type {
 
 export interface RouterFleetModuleDeps {
   transport: RouterFleetTransport
-  clipboard?: RouterFleetClipboard
-  clock?: RouterFleetClock
+  clipboard: RouterFleetClipboard
+  clock: RouterFleetClock
 }
 
 const COPIED_RESET_DELAY_MS = 2500
@@ -195,8 +194,7 @@ function toProvisioningTarget(router: ProvisioningRouterTarget): ProvisioningRou
 }
 
 export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFleetModule {
-  const clipboard = deps.clipboard ?? createBrowserClipboard()
-  const clock = deps.clock ?? createBrowserClock()
+  const { clipboard, clock } = deps
   let snapshot: RouterFleetSnapshot = INITIAL_SNAPSHOT
   const listeners = new Set<() => void>()
   let disposed = false
@@ -514,32 +512,24 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
           [routerId]: { status: 'testing' },
         },
       })
+      let result: TunnelDiagnosticResult
       try {
-        const result = await deps.transport.testRouterConnection(routerId)
-        if (!disposed && epoch === fleetEpoch && routerTestVersions.get(routerId) === version) {
-          commit({
-            diagnostics: {
-              ...snapshot.diagnostics,
-              [routerId]: result,
-            },
-          })
-        }
-        return result
+        result = await deps.transport.testRouterConnection(routerId)
       } catch (error) {
-        const result: TunnelDiagnosticResult = {
+        result = {
           status: 'unreachable',
           message: getErrorMessage(error, 'Network error'),
         }
-        if (!disposed && epoch === fleetEpoch && routerTestVersions.get(routerId) === version) {
-          commit({
-            diagnostics: {
-              ...snapshot.diagnostics,
-              [routerId]: result,
-            },
-          })
-        }
-        return result
       }
+      if (!disposed && epoch === fleetEpoch && routerTestVersions.get(routerId) === version) {
+        commit({
+          diagnostics: {
+            ...snapshot.diagnostics,
+            [routerId]: result,
+          },
+        })
+      }
+      return result
     },
 
     openProvisioning(router: ProvisioningRouterTarget) {

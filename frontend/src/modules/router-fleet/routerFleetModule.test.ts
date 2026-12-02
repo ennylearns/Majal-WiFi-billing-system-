@@ -179,10 +179,21 @@ function createFakeClock() {
   }
 }
 
+function createTestModule(
+  transport: RouterFleetTransport,
+  overrides?: { clipboard?: RouterFleetClipboard; clock?: RouterFleetClock }
+) {
+  return createRouterFleetModule({
+    transport,
+    clipboard: overrides?.clipboard ?? createFakeClipboard().clipboard,
+    clock: overrides?.clock ?? createFakeClock().clock,
+  })
+}
+
 describe('routerFleetModule', () => {
   it('loads the router fleet, handles manual refresh, and surfaces load errors cleanly', async () => {
     const harness = createMemoryTransport({ routers: [routerA] })
-    const mod = createRouterFleetModule({ transport: harness.transport })
+    const mod = createTestModule(harness.transport)
 
     expect(mod.getSnapshot().loading).toBe(true)
     expect(mod.getSnapshot().refreshing).toBe(false)
@@ -208,7 +219,7 @@ describe('routerFleetModule', () => {
         throw new Error('Network timeout')
       },
     })
-    const failingMod = createRouterFleetModule({ transport: failingTransport.transport })
+    const failingMod = createTestModule(failingTransport.transport)
     await expect(failingMod.loadRouters()).resolves.toEqual({ ok: false, error: 'Network timeout' })
     expect(failingMod.getSnapshot().loading).toBe(false)
     await expect(failingMod.refreshRouters()).resolves.toEqual({
@@ -220,7 +231,7 @@ describe('routerFleetModule', () => {
 
   it('creates routers with collapsed or expanded advanced network settings and normalizes payloads', async () => {
     const harness = createMemoryTransport({ routers: [routerA] })
-    const mod = createRouterFleetModule({ transport: harness.transport })
+    const mod = createTestModule(harness.transport)
     await mod.loadRouters()
 
     mod.openCreateModal()
@@ -275,7 +286,7 @@ describe('routerFleetModule', () => {
 
   it('edits routers with collapsed advanced settings by default, preserves host/port/username, and omits blank password', async () => {
     const harness = createMemoryTransport({ routers: [routerA] })
-    const mod = createRouterFleetModule({ transport: harness.transport })
+    const mod = createTestModule(harness.transport)
     await mod.loadRouters()
 
     mod.openEditModal(routerA)
@@ -340,7 +351,7 @@ describe('routerFleetModule', () => {
         throw new Error('Update failed on server')
       },
     })
-    const mod = createRouterFleetModule({ transport: harness.transport })
+    const mod = createTestModule(harness.transport)
     await mod.loadRouters()
 
     mod.openCreateModal()
@@ -398,7 +409,7 @@ describe('routerFleetModule', () => {
         throw new Error(`Cannot delete ${id}`)
       },
     })
-    const mod = createRouterFleetModule({ transport: harness.transport })
+    const mod = createTestModule(harness.transport)
     await mod.loadRouters()
 
     const deactivatedResult = await mod.deleteRouter('router-1')
@@ -432,7 +443,7 @@ describe('routerFleetModule', () => {
           resolveLoad = resolve
         }),
     })
-    const mod = createRouterFleetModule({ transport: harness.transport })
+    const mod = createTestModule(harness.transport)
     let notifications = 0
     const unsubscribe = mod.subscribe(() => {
       notifications += 1
@@ -500,7 +511,7 @@ describe('routerFleetModule', () => {
         throw new Error('Socket hang up')
       },
     })
-    const mod = createRouterFleetModule({ transport: harness.transport })
+    const mod = createTestModule(harness.transport)
     await mod.loadRouters()
 
     expect(mod.getSnapshot().rows.map((r) => r.unifiedStatus)).toEqual([
@@ -606,7 +617,7 @@ describe('routerFleetModule', () => {
       },
     })
 
-    const mod = createRouterFleetModule({ transport: harness.transport })
+    const mod = createTestModule(harness.transport)
     await mod.loadRouters()
 
     await mod.testRouterConnection('router-1')
@@ -661,7 +672,7 @@ describe('routerFleetModule', () => {
 
   it('auto-opens provisioning after creating a router and does not open provisioning on edit', async () => {
     const harness = createMemoryTransport({ routers: [routerA] })
-    const mod = createRouterFleetModule({ transport: harness.transport })
+    const mod = createTestModule(harness.transport)
     await mod.loadRouters()
 
     mod.openCreateModal()
@@ -711,7 +722,7 @@ describe('routerFleetModule', () => {
         })
       },
     })
-    const mod = createRouterFleetModule({ transport: harness.transport })
+    const mod = createTestModule(harness.transport)
 
     const staleOpen = mod.openProvisioning(routerA)
     expect(mod.getSnapshot().provisioning.loading).toBe(true)
@@ -747,7 +758,7 @@ describe('routerFleetModule', () => {
           resolveBeforeClose = resolve
         }),
     })
-    const closeRaceMod = createRouterFleetModule({ transport: closeRaceHarness.transport })
+    const closeRaceMod = createTestModule(closeRaceHarness.transport)
     const pendingBeforeClose = closeRaceMod.openProvisioning(routerA)
     closeRaceMod.closeProvisioning()
     resolveBeforeClose({ script: 'should-be-ignored', oneLiner: 'ignored' })
