@@ -1,7 +1,8 @@
 import { adminAPI } from '../../services/api'
-import type { ApiResponse, CreateRouterData, Router } from '../../types'
+import type { ApiResponse, CreateRouterData, ProvisionScriptResponse, Router } from '../../types'
 import type {
   DeleteRouterOutcome,
+  ProvisioningScriptPayload,
   RouterFleetTransport,
   UpdateRouterData,
 } from './types'
@@ -13,6 +14,7 @@ export type RouterFleetAdminApi = {
   deleteRouter: (
     id: string
   ) => Promise<ApiResponse<unknown> & { message?: unknown }>
+  getProvisionScript: (id: string) => Promise<ProvisionScriptResponse>
 }
 
 function getAxiosResponse(error: unknown): { status?: number; data?: unknown } | null {
@@ -139,6 +141,25 @@ export function createHttpRouterFleetTransport(
         return resolveDeleteOutcome(response)
       } catch (error) {
         throw extractError(error, 'Failed to delete router')
+      }
+    },
+
+    async getProvisionScript(id: string): Promise<ProvisioningScriptPayload> {
+      try {
+        const response = await api.getProvisionScript(id)
+        if (response && response.success === false) {
+          throw new Error(
+            readEnvelopeErrorMessage(response) || 'Failed to load provisioning script'
+          )
+        }
+        const script = response?.data?.script || response?.script || ''
+        if (script.trim() === '') {
+          throw new Error('Empty script returned from server')
+        }
+        const oneLiner = response?.data?.oneLiner || response?.oneLiner || ''
+        return { script, oneLiner }
+      } catch (error) {
+        throw extractError(error, 'Failed to load provisioning script')
       }
     },
   }

@@ -1,7 +1,15 @@
 import type { CreateRouterData, Router } from '../../types'
+import { createBrowserClipboard, createBrowserClock } from './browserAdapters'
 import type {
+  CopyProvisioningResult,
   DeleteRouterResult,
+  LoadProvisioningResult,
   LoadRoutersResult,
+  ProvisioningCopyTarget,
+  ProvisioningRouterTarget,
+  ProvisioningState,
+  RouterFleetClipboard,
+  RouterFleetClock,
   RouterFleetModule,
   RouterFleetSnapshot,
   RouterFleetTransport,
@@ -12,7 +20,11 @@ import type {
 
 export interface RouterFleetModuleDeps {
   transport: RouterFleetTransport
+  clipboard?: RouterFleetClipboard
+  clock?: RouterFleetClock
 }
+
+const COPIED_RESET_DELAY_MS = 2500
 
 const EMPTY_FORM: RouterFormValues = {
   name: '',
@@ -21,6 +33,15 @@ const EMPTY_FORM: RouterFormValues = {
   port: '8728',
   username: 'admin',
   password: '',
+}
+
+const INITIAL_PROVISIONING: ProvisioningState = {
+  router: null,
+  script: '',
+  oneLiner: '',
+  loading: false,
+  error: null,
+  copiedTarget: null,
 }
 
 const INITIAL_SNAPSHOT: RouterFleetSnapshot = {
@@ -33,6 +54,7 @@ const INITIAL_SNAPSHOT: RouterFleetSnapshot = {
   formValues: EMPTY_FORM,
   showAdvancedSettings: false,
   submitting: false,
+  provisioning: INITIAL_PROVISIONING,
 }
 
 function getErrorMessage(error: unknown, fallback: string): string {
@@ -110,10 +132,27 @@ function buildEditPayload(
   return { ok: true, payload }
 }
 
+function toProvisioningTarget(router: ProvisioningRouterTarget): ProvisioningRouterTarget {
+  return router.location !== undefined
+    ? { id: router.id, name: router.name, location: router.location }
+    : { id: router.id, name: router.name }
+}
+
 export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFleetModule {
+  const clipboard = deps.clipboard ?? createBrowserClipboard()
+  const clock = deps.clock ?? createBrowserClock()
   let snapshot: RouterFleetSnapshot = INITIAL_SNAPSHOT
   const listeners = new Set<() => void>()
   let disposed = false
+  let copyResetCancel: (() => void) | null = null
+  let provisioningRequestId = 0
+
+  function cancelCopyResetTimer() {
+    if (copyResetCancel) {
+      copyResetCancel()
+      copyResetCancel = null
+    }
+  }
 
   function commit(patch: Partial<RouterFleetSnapshot>) {
     if (disposed) {
@@ -122,6 +161,59 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
     snapshot = { ...snapshot, ...patch }
     for (const listener of listeners) {
       listener()
+    }
+  }
+
+  async function loadProvisioningForTarget(
+    router: ProvisioningRouterTarget
+  ): Promise<LoadProvisioningResult> {
+    if (disposed) {
+      return { ok: false, error: 'Module disposed' }
+    }
+    cancelCopyResetTimer()
+    provisioningRequestId += 1
+    const requestId = provisioningRequestId
+    const target = toProvisioningTarget(router)
+    commit({
+      provisioning: {
+        router: target,
+        script: '',
+        oneLiner: '',
+        loading: true,
+        error: null,
+        copiedTarget: null,
+      },
+    })
+    try {
+      const payload = await deps.transport.getProvisionScript(target.id)
+      if (disposed || requestId !== provisioningRequestId) {
+        return { ok: false, error: 'Provisioning request cancelled' }
+      }
+      commit({
+        provisioning: {
+          ...snapshot.provisioning,
+          script: payload.script,
+          oneLiner: payload.oneLiner,
+          loading: false,
+          error: null,
+        },
+      })
+      return { ok: true, script: payload.script, oneLiner: payload.oneLiner }
+    } catch (error) {
+      if (disposed || requestId !== provisioningRequestId) {
+        return { ok: false, error: 'Provisioning request cancelled' }
+      }
+      const message = getErrorMessage(error, 'Failed to load provisioning script')
+      commit({
+        provisioning: {
+          ...snapshot.provisioning,
+          script: '',
+          oneLiner: '',
+          loading: false,
+          error: message,
+        },
+      })
+      return { ok: false, error: message }
     }
   }
 
@@ -170,6 +262,8 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
 
     dispose() {
       disposed = true
+      provisioningRequestId += 1
+      cancelCopyResetTimer()
       listeners.clear()
     },
 
@@ -293,6 +387,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
           showAdvancedSettings: false,
           submitting: false,
         })
+        void loadProvisioningForTarget(created)
         await syncFleetAfterMutation([...snapshot.routers, created])
         return { ok: true, mode: 'create', router: created }
       } catch (error) {
@@ -322,6 +417,68 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
         return {
           ok: false,
           error: getErrorMessage(error, 'Failed to delete router'),
+        }
+      }
+    },
+
+    openProvisioning(router: ProvisioningRouterTarget) {
+      return loadProvisioningForTarget(router)
+    },
+
+    closeProvisioning() {
+      if (disposed) {
+        return
+      }
+      provisioningRequestId += 1
+      cancelCopyResetTimer()
+      commit({ provisioning: INITIAL_PROVISIONING })
+    },
+
+    retryProvisioning() {
+      if (disposed || !snapshot.provisioning.router) {
+        return Promise.resolve({ ok: false, error: 'No router selected for provisioning' })
+      }
+      return loadProvisioningForTarget(snapshot.provisioning.router)
+    },
+
+    async copyProvisioning(target: ProvisioningCopyTarget): Promise<CopyProvisioningResult> {
+      if (disposed || !snapshot.provisioning.router) {
+        return { ok: false, target, error: 'No router selected for provisioning' }
+      }
+      const text =
+        target === 'command' ? snapshot.provisioning.oneLiner : snapshot.provisioning.script
+      if (!text) {
+        return { ok: false, target, error: 'Nothing to copy' }
+      }
+      try {
+        await clipboard.writeText(text)
+        if (disposed || !snapshot.provisioning.router) {
+          return { ok: false, target, error: 'Provisioning closed' }
+        }
+        cancelCopyResetTimer()
+        commit({
+          provisioning: {
+            ...snapshot.provisioning,
+            copiedTarget: target,
+          },
+        })
+        copyResetCancel = clock.setTimeout(() => {
+          copyResetCancel = null
+          if (!disposed && snapshot.provisioning.copiedTarget === target) {
+            commit({
+              provisioning: {
+                ...snapshot.provisioning,
+                copiedTarget: null,
+              },
+            })
+          }
+        }, COPIED_RESET_DELAY_MS)
+        return { ok: true, target }
+      } catch (error) {
+        return {
+          ok: false,
+          target,
+          error: getErrorMessage(error, 'Failed to copy to clipboard'),
         }
       }
     },

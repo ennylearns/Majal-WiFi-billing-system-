@@ -384,4 +384,60 @@ describe('RoutersManagement Component', () => {
     })
     expect(adminAPI.getRouters).toHaveBeenCalledTimes(2)
   })
+
+  it('wires provisioning retry, copy command/script, and close through useRouterFleet', async () => {
+    vi.mocked(adminAPI.getRouters).mockResolvedValueOnce({
+      success: true,
+      data: mockRouters,
+    })
+    vi.mocked(adminAPI.getProvisionScript)
+      .mockRejectedValueOnce(new Error('Temporary outage'))
+      .mockResolvedValueOnce({
+        success: true,
+        data: {
+          script: '/interface wireguard add name=wg-majal',
+          oneLiner: '/tool fetch url="https://api.majal.test/setup.rsc"',
+        },
+      })
+
+    render(<RoutersManagement />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Nairobi Main')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getAllByRole('button', { name: /setup script/i })[0])
+
+    await waitFor(() => {
+      expect(screen.getByText('Temporary outage')).toBeInTheDocument()
+      expect(toast.error).toHaveBeenCalledWith('Failed to load provisioning script')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('/tool fetch url="https://api.majal.test/setup.rsc"')
+      ).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /copy command/i }))
+    await waitFor(() => {
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+        '/tool fetch url="https://api.majal.test/setup.rsc"'
+      )
+      expect(toast.success).toHaveBeenCalledWith('Quick setup command copied to clipboard')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /copy script/i }))
+    await waitFor(() => {
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+        '/interface wireguard add name=wg-majal'
+      )
+      expect(toast.success).toHaveBeenCalledWith('Provisioning script copied to clipboard')
+    })
+
+    fireEvent.click(screen.getAllByRole('button', { name: /close/i })[0])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
 })

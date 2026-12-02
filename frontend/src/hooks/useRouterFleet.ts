@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
+  createBrowserClipboard,
+  createBrowserClock,
   createHttpRouterFleetTransport,
   createRouterFleetModule,
 } from '../modules/router-fleet'
 import type {
+  RouterFleetClipboard,
+  RouterFleetClock,
   RouterFleetModule,
   RouterFleetTransport,
 } from '../modules/router-fleet'
@@ -11,6 +15,8 @@ import type {
 export interface UseRouterFleetOptions {
   module?: RouterFleetModule
   transport?: RouterFleetTransport
+  clipboard?: RouterFleetClipboard
+  clock?: RouterFleetClock
   onLoadError?: (error: string) => void
 }
 
@@ -21,6 +27,8 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
   const createDefaultModule = () =>
     createRouterFleetModule({
       transport: options?.transport ?? createHttpRouterFleetTransport(),
+      clipboard: options?.clipboard ?? createBrowserClipboard(),
+      clock: options?.clock ?? createBrowserClock(),
     })
 
   const [internalModule, setInternalModule] = useState<RouterFleetModule | null>(() =>
@@ -61,5 +69,9 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
     toggleAdvancedSettings: module.toggleAdvancedSettings,
     submitForm: module.submitForm,
     deleteRouter: module.deleteRouter,
+    openProvisioning: module.openProvisioning,
+    closeProvisioning: module.closeProvisioning,
+    retryProvisioning: module.retryProvisioning,
+    copyProvisioning: module.copyProvisioning,
   }
 }

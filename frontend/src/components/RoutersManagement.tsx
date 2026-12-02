@@ -25,7 +25,7 @@ import toast from 'react-hot-toast'
 import type { Router, RouterDiagnosticStatus } from '../types'
 import ProvisioningScriptModal from './ProvisioningScriptModal'
 import { useRouterFleet } from '../hooks/useRouterFleet'
-import type { RouterFormValues } from '../modules/router-fleet'
+import type { ProvisioningCopyTarget, RouterFormValues } from '../modules/router-fleet'
 
 type TestResult = {
   status: 'idle' | 'testing' | RouterDiagnosticStatus
@@ -94,6 +94,7 @@ const RoutersManagement: React.FC = () => {
     formValues,
     showAdvancedSettings,
     submitting,
+    provisioning,
     refreshRouters,
     openCreateModal,
     openEditModal,
@@ -102,10 +103,13 @@ const RoutersManagement: React.FC = () => {
     toggleAdvancedSettings,
     submitForm,
     deleteRouter,
+    openProvisioning,
+    closeProvisioning,
+    retryProvisioning,
+    copyProvisioning,
   } = useRouterFleet({ onLoadError: handleLoadError })
 
   const [showPassword, setShowPassword] = useState(false)
-  const [selectedScriptRouter, setSelectedScriptRouter] = useState<Router | null>(null)
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({})
   const [diagnosticPatches, setDiagnosticPatches] = useState<Record<string, Partial<Router>>>({})
 
@@ -145,7 +149,33 @@ const RoutersManagement: React.FC = () => {
       return
     }
     toast.success('Router created')
-    setSelectedScriptRouter(result.router)
+  }
+
+  const handleOpenProvisioning = async (router: Router) => {
+    const result = await openProvisioning(router)
+    if (!result.ok) {
+      toast.error('Failed to load provisioning script')
+    }
+  }
+
+  const handleRetryProvisioning = async () => {
+    const result = await retryProvisioning()
+    if (!result.ok) {
+      toast.error('Failed to load provisioning script')
+    }
+  }
+
+  const handleCopyProvisioning = async (target: ProvisioningCopyTarget) => {
+    const result = await copyProvisioning(target)
+    if (!result.ok) {
+      toast.error('Failed to copy to clipboard')
+      return
+    }
+    toast.success(
+      target === 'command'
+        ? 'Quick setup command copied to clipboard'
+        : 'Provisioning script copied to clipboard'
+    )
   }
 
   const handleDelete = async (router: Router) => {
@@ -389,7 +419,7 @@ const RoutersManagement: React.FC = () => {
                       <td className="px-6 py-4">
                         <div className="flex items-center justify-end gap-1">
                           <button
-                            onClick={() => setSelectedScriptRouter(router)}
+                            onClick={() => void handleOpenProvisioning(router)}
                             className="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
                             title="Setup Script"
                             aria-label={`Setup Script for ${router.name}`}
@@ -596,9 +626,16 @@ const RoutersManagement: React.FC = () => {
       )}
 
       <ProvisioningScriptModal
-        isOpen={!!selectedScriptRouter}
-        onClose={() => setSelectedScriptRouter(null)}
-        router={selectedScriptRouter}
+        isOpen={provisioning.router !== null}
+        router={provisioning.router}
+        script={provisioning.script}
+        oneLiner={provisioning.oneLiner}
+        loading={provisioning.loading}
+        error={provisioning.error}
+        copiedTarget={provisioning.copiedTarget}
+        onClose={closeProvisioning}
+        onRetry={() => void handleRetryProvisioning()}
+        onCopy={(target) => void handleCopyProvisioning(target)}
       />
     </div>
   )

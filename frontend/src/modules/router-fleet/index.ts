@@ -2,10 +2,19 @@ export { createRouterFleetModule } from './routerFleetModule'
 export type { RouterFleetModuleDeps } from './routerFleetModule'
 export { createHttpRouterFleetTransport } from './httpTransport'
 export type { RouterFleetAdminApi } from './httpTransport'
+export { createBrowserClipboard, createBrowserClock } from './browserAdapters'
 export type {
+  CopyProvisioningResult,
   DeleteRouterOutcome,
   DeleteRouterResult,
+  LoadProvisioningResult,
   LoadRoutersResult,
+  ProvisioningCopyTarget,
+  ProvisioningRouterTarget,
+  ProvisioningScriptPayload,
+  ProvisioningState,
+  RouterFleetClipboard,
+  RouterFleetClock,
   RouterFleetModule,
   RouterFleetSnapshot,
   RouterFleetTransport,

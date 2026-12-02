@@ -24,6 +24,11 @@ function createMockApi(
     createRouter: vi.fn().mockResolvedValue({ success: true, data: sampleRouters[0] }),
     updateRouter: vi.fn().mockResolvedValue({ success: true, data: sampleRouters[0] }),
     deleteRouter: vi.fn().mockResolvedValue({ success: true, message: 'Router deleted successfully' }),
+    getProvisionScript: vi.fn().mockResolvedValue({
+      success: true,
+      script: '/interface wireguard add name=wg-majal',
+      oneLiner: '/tool fetch url="https://api.majal.test/p.rsc"',
+    }),
     ...overrides,
   }
 }
@@ -120,5 +125,58 @@ describe('httpTransport', () => {
     await expect(transport.deleteRouter('router-3')).resolves.toBe('deactivated')
     await expect(transport.deleteRouter('missing')).rejects.toThrow('Router not found')
     await expect(transport.deleteRouter('err')).rejects.toThrow('Delete failed')
+  })
+
+  it('normalizes provision script envelopes and rejects cleanly on failure or empty script', async () => {
+    const api = createMockApi({
+      getProvisionScript: vi
+        .fn()
+        .mockResolvedValueOnce({
+          success: true,
+          script: '/interface wireguard add name=wg-majal',
+          oneLiner: '/tool fetch url="https://api.majal.test/top.rsc"',
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          data: {
+            script: '/ip address add address=10.250.0.2/24 interface=wg-majal',
+            oneLiner: '/tool fetch url="https://api.majal.test/nested.rsc"',
+          },
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          script: '/system identity set name=majal',
+        })
+        .mockResolvedValueOnce({
+          success: false,
+          error: 'Provisioning disabled',
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          script: '   ',
+        })
+        .mockRejectedValueOnce({
+          response: { data: { error: 'Router not found' } },
+        }),
+    })
+    const transport = createHttpRouterFleetTransport(api)
+
+    await expect(transport.getProvisionScript('router-1')).resolves.toEqual({
+      script: '/interface wireguard add name=wg-majal',
+      oneLiner: '/tool fetch url="https://api.majal.test/top.rsc"',
+    })
+    await expect(transport.getProvisionScript('router-2')).resolves.toEqual({
+      script: '/ip address add address=10.250.0.2/24 interface=wg-majal',
+      oneLiner: '/tool fetch url="https://api.majal.test/nested.rsc"',
+    })
+    await expect(transport.getProvisionScript('router-3')).resolves.toEqual({
+      script: '/system identity set name=majal',
+      oneLiner: '',
+    })
+    await expect(transport.getProvisionScript('router-4')).rejects.toThrow('Provisioning disabled')
+    await expect(transport.getProvisionScript('router-5')).rejects.toThrow(
+      'Empty script returned from server'
+    )
+    await expect(transport.getProvisionScript('router-6')).rejects.toThrow('Router not found')
   })
 })
