@@ -186,7 +186,7 @@ describe('RoutersManagement Component', () => {
     })
   })
 
-  it('displays granular diagnostics badges for Test Connection', async () => {
+  it('reconciles unified status and shows diagnostic message on Test Connection', async () => {
     vi.mocked(adminAPI.getRouters).mockResolvedValueOnce({
       success: true,
       data: mockRouters,
@@ -208,8 +208,10 @@ describe('RoutersManagement Component', () => {
     fireEvent.click(testButtons[0])
 
     await waitFor(() => {
-      expect(screen.getByText(/^online$/i)).toBeInTheDocument()
+      expect(screen.getByText('Router connected successfully')).toBeInTheDocument()
     })
+    const row1 = screen.getByText('Nairobi Main').closest('tr')!
+    expect(within(row1).getAllByText(/^online$/i)).toHaveLength(1)
 
     vi.mocked(adminAPI.testRouterConnection).mockResolvedValueOnce({
       success: false,
@@ -219,15 +221,28 @@ describe('RoutersManagement Component', () => {
     fireEvent.click(testButtons[1])
 
     await waitFor(() => {
-      expect(screen.getByText(/tunnel offline \(pending setup\)/i)).toBeInTheDocument()
+      expect(screen.getByText('WireGuard tunnel offline')).toBeInTheDocument()
     })
+    const row2 = screen.getByText('Mombasa Branch').closest('tr')!
+    expect(within(row2).getByText('Pending Setup')).toBeInTheDocument()
   })
 
-  it('displays Auth Error and Unreachable badges for test connection failures', async () => {
-    vi.mocked(adminAPI.getRouters).mockResolvedValueOnce({
-      success: true,
-      data: mockRouters,
-    })
+  it('overrides Online with Auth Error or Unreachable without displaying conflicting badges, and clears on refresh', async () => {
+    vi.mocked(adminAPI.getRouters)
+      .mockResolvedValueOnce({
+        success: true,
+        data: [
+          { ...mockRouters[0], provisioningStatus: 'online' as const },
+          { ...mockRouters[1], isActive: true, provisioningStatus: 'online' as const },
+        ],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        data: [
+          { ...mockRouters[0], provisioningStatus: 'online' as const },
+          { ...mockRouters[1], isActive: true, provisioningStatus: 'online' as const },
+        ],
+      })
 
     render(<RoutersManagement />)
 
@@ -235,29 +250,45 @@ describe('RoutersManagement Component', () => {
       expect(screen.getByText('Nairobi Main')).toBeInTheDocument()
     })
 
-    const testButtons = screen.getAllByRole('button', { name: /test/i })
+    const row1 = screen.getByText('Nairobi Main').closest('tr')!
+    const row2 = screen.getByText('Mombasa Branch').closest('tr')!
+    expect(within(row1).getByText('Online')).toBeInTheDocument()
+    expect(within(row2).getByText('Online')).toBeInTheDocument()
 
     vi.mocked(adminAPI.testRouterConnection).mockResolvedValueOnce({
       success: false,
       status: 'auth_failed',
       error: 'Invalid credentials',
     })
-    fireEvent.click(testButtons[0])
+    fireEvent.click(within(row1).getByRole('button', { name: /test/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/auth error/i)).toBeInTheDocument()
+      expect(within(row1).getByText('Auth Error')).toBeInTheDocument()
     })
+    expect(within(row1).getByText('Invalid credentials')).toBeInTheDocument()
+    expect(within(row1).queryByText('Online')).not.toBeInTheDocument()
 
     vi.mocked(adminAPI.testRouterConnection).mockResolvedValueOnce({
       success: false,
       status: 'unreachable',
       error: 'Host unreachable',
     })
-    fireEvent.click(testButtons[1])
+    fireEvent.click(within(row2).getByRole('button', { name: /test/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/unreachable/i)).toBeInTheDocument()
+      expect(within(row2).getByText('Unreachable')).toBeInTheDocument()
     })
+    expect(within(row2).getByText('Host unreachable')).toBeInTheDocument()
+    expect(within(row2).queryByText('Online')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
+
+    await waitFor(() => {
+      expect(within(row1).getByText('Online')).toBeInTheDocument()
+      expect(within(row2).getByText('Online')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('Invalid credentials')).not.toBeInTheDocument()
+    expect(screen.queryByText('Host unreachable')).not.toBeInTheDocument()
   })
 
   it('renders Pending Setup, Offline, Online, and Inactive status badges based on provisioningStatus', async () => {

@@ -1,8 +1,9 @@
 import { adminAPI } from '../../services/api'
-import type { ApiResponse, CreateRouterData, Router } from '../../types'
+import type { ApiResponse, CreateRouterData, Router, TestConnectionResponse } from '../../types'
 import type {
   DeleteRouterOutcome,
   RouterFleetTransport,
+  TunnelDiagnosticResult,
   UpdateRouterData,
 } from './types'
 
@@ -13,6 +14,7 @@ export type RouterFleetAdminApi = {
   deleteRouter: (
     id: string
   ) => Promise<ApiResponse<unknown> & { message?: unknown }>
+  testRouterConnection: (id: string) => Promise<TestConnectionResponse>
 }
 
 function getAxiosResponse(error: unknown): { status?: number; data?: unknown } | null {
@@ -99,6 +101,53 @@ function resolveDeleteOutcome(response: ApiResponse<unknown> & { message?: unkno
   return 'deleted'
 }
 
+function nonEmptyText(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined
+}
+
+function normalizeDiagnosticResponse(response: TestConnectionResponse): TunnelDiagnosticResult {
+  if (response.status === 'online' || (response.success && !response.status)) {
+    return {
+      status: 'online',
+      message: nonEmptyText(response.message) ?? 'Router online',
+    }
+  }
+  if (response.status === 'tunnel_offline') {
+    return {
+      status: 'tunnel_offline',
+      message:
+        nonEmptyText(response.error) ??
+        nonEmptyText(response.message) ??
+        'WireGuard tunnel offline (pending setup script execution)',
+    }
+  }
+  if (response.status === 'auth_failed') {
+    return {
+      status: 'auth_failed',
+      message:
+        nonEmptyText(response.error) ??
+        nonEmptyText(response.message) ??
+        'Authentication failed',
+    }
+  }
+  if (response.status === 'unreachable') {
+    return {
+      status: 'unreachable',
+      message:
+        nonEmptyText(response.error) ??
+        nonEmptyText(response.message) ??
+        'Router unreachable',
+    }
+  }
+  return {
+    status: 'unreachable',
+    message:
+      nonEmptyText(response.error) ??
+      nonEmptyText(response.message) ??
+      'Connection failed',
+  }
+}
+
 export function createHttpRouterFleetTransport(
   api: RouterFleetAdminApi = adminAPI
 ): RouterFleetTransport {
@@ -139,6 +188,18 @@ export function createHttpRouterFleetTransport(
         return resolveDeleteOutcome(response)
       } catch (error) {
         throw extractError(error, 'Failed to delete router')
+      }
+    },
+
+    async testRouterConnection(id: string): Promise<TunnelDiagnosticResult> {
+      try {
+        const response = await api.testRouterConnection(id)
+        return normalizeDiagnosticResponse(response)
+      } catch (error) {
+        return {
+          status: 'unreachable',
+          message: extractError(error, 'Network error').message,
+        }
       }
     },
   }

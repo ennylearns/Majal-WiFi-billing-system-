@@ -1,8 +1,32 @@
-import type { CreateRouterData, Router } from '../../types'
+import type { CreateRouterData, Router, RouterDiagnosticStatus } from '../../types'
 
 export type RouterModalMode = 'create' | 'edit'
 
 export type DeleteRouterOutcome = 'deleted' | 'deactivated'
+
+export type UnifiedRouterStatus =
+  | 'online'
+  | 'pending'
+  | 'offline'
+  | 'inactive'
+  | 'auth_failed'
+  | 'unreachable'
+
+export type TunnelDiagnosticResult = {
+  status: RouterDiagnosticStatus
+  message: string
+}
+
+export type TunnelDiagnosticState =
+  | { status: 'idle' }
+  | { status: 'testing' }
+  | TunnelDiagnosticResult
+
+export type RouterFleetRow = {
+  router: Router
+  unifiedStatus: UnifiedRouterStatus
+  diagnostic: TunnelDiagnosticState
+}
 
 export type RouterFormValues = {
   name: string
@@ -20,6 +44,7 @@ export interface RouterFleetTransport {
   createRouter(data: CreateRouterData): Promise<Router>
   updateRouter(id: string, data: UpdateRouterData): Promise<Router>
   deleteRouter(id: string): Promise<DeleteRouterOutcome>
+  testRouterConnection(id: string): Promise<TunnelDiagnosticResult>
 }
 
 export type LoadRoutersResult =
@@ -37,6 +62,8 @@ export type DeleteRouterResult =
 
 export type RouterFleetSnapshot = {
   routers: Router[]
+  rows: RouterFleetRow[]
+  diagnostics: Record<string, TunnelDiagnosticState>
   loading: boolean
   refreshing: boolean
   modalOpen: boolean
@@ -60,4 +87,5 @@ export interface RouterFleetModule {
   toggleAdvancedSettings(): void
   submitForm(): Promise<SubmitRouterResult>
   deleteRouter(routerId: string): Promise<DeleteRouterResult>
+  testRouterConnection(routerId: string): Promise<TunnelDiagnosticResult>
 }

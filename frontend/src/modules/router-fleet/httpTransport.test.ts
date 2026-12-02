@@ -24,6 +24,11 @@ function createMockApi(
     createRouter: vi.fn().mockResolvedValue({ success: true, data: sampleRouters[0] }),
     updateRouter: vi.fn().mockResolvedValue({ success: true, data: sampleRouters[0] }),
     deleteRouter: vi.fn().mockResolvedValue({ success: true, message: 'Router deleted successfully' }),
+    testRouterConnection: vi.fn().mockResolvedValue({
+      success: true,
+      status: 'online',
+      message: 'Router connected successfully',
+    }),
     ...overrides,
   }
 }
@@ -120,5 +125,76 @@ describe('httpTransport', () => {
     await expect(transport.deleteRouter('router-3')).resolves.toBe('deactivated')
     await expect(transport.deleteRouter('missing')).rejects.toThrow('Router not found')
     await expect(transport.deleteRouter('err')).rejects.toThrow('Delete failed')
+  })
+
+  it('normalizes testRouterConnection responses and unexpected errors into TunnelDiagnosticResult', async () => {
+    const api = createMockApi({
+      testRouterConnection: vi
+        .fn()
+        .mockResolvedValueOnce({
+          success: true,
+          status: 'online',
+          message: 'Router connected successfully',
+        })
+        .mockResolvedValueOnce({
+          success: true,
+        })
+        .mockResolvedValueOnce({
+          success: false,
+          status: 'tunnel_offline',
+          error: 'WireGuard tunnel offline (no recent handshake from router)',
+        })
+        .mockResolvedValueOnce({
+          success: false,
+          status: 'auth_failed',
+          error: 'Invalid credentials',
+        })
+        .mockResolvedValueOnce({
+          success: false,
+          status: 'unreachable',
+          error: 'Timed out',
+        })
+        .mockResolvedValueOnce({
+          success: false,
+        })
+        .mockRejectedValueOnce({
+          response: { data: { error: 'Failed to test router connection' } },
+        })
+        .mockRejectedValueOnce(new Error('Network Error')),
+    })
+    const transport = createHttpRouterFleetTransport(api)
+
+    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+      status: 'online',
+      message: 'Router connected successfully',
+    })
+    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+      status: 'online',
+      message: 'Router online',
+    })
+    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+      status: 'tunnel_offline',
+      message: 'WireGuard tunnel offline (no recent handshake from router)',
+    })
+    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+      status: 'auth_failed',
+      message: 'Invalid credentials',
+    })
+    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+      status: 'unreachable',
+      message: 'Timed out',
+    })
+    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+      status: 'unreachable',
+      message: 'Connection failed',
+    })
+    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+      status: 'unreachable',
+      message: 'Failed to test router connection',
+    })
+    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+      status: 'unreachable',
+      message: 'Network Error',
+    })
   })
 })

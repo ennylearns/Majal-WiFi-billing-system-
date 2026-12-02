@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { createRouterFleetModule } from './routerFleetModule'
-import type { DeleteRouterOutcome, RouterFleetTransport, UpdateRouterData } from './types'
+import type {
+  DeleteRouterOutcome,
+  RouterFleetTransport,
+  TunnelDiagnosticResult,
+  UpdateRouterData,
+} from './types'
 import type { CreateRouterData, Router } from '../../types'
 
 const routerA: Router = {
@@ -35,11 +40,13 @@ function createMemoryTransport(overrides?: {
   createRouter?: (data: CreateRouterData) => Promise<Router>
   updateRouter?: (id: string, data: UpdateRouterData) => Promise<Router>
   deleteRouter?: (id: string) => Promise<DeleteRouterOutcome>
+  testRouterConnection?: (id: string) => Promise<TunnelDiagnosticResult>
 }) {
   let storedRouters = [...(overrides?.routers ?? [routerA, routerB])]
   const createCalls: CreateRouterData[] = []
   const updateCalls: Array<{ id: string; data: UpdateRouterData }> = []
   const deleteCalls: string[] = []
+  const testCalls: string[] = []
   let getCalls = 0
 
   const transport: RouterFleetTransport = {
@@ -88,6 +95,13 @@ function createMemoryTransport(overrides?: {
       storedRouters = storedRouters.filter((r) => r.id !== id)
       return 'deleted'
     },
+    async testRouterConnection(id) {
+      testCalls.push(id)
+      if (overrides?.testRouterConnection) {
+        return overrides.testRouterConnection(id)
+      }
+      return { status: 'online', message: 'Router online' }
+    },
   }
 
   return {
@@ -95,6 +109,7 @@ function createMemoryTransport(overrides?: {
     createCalls,
     updateCalls,
     deleteCalls,
+    testCalls,
     getGetCalls: () => getCalls,
     setStoredRouters: (next: Router[]) => {
       storedRouters = next
@@ -379,5 +394,206 @@ describe('routerFleetModule', () => {
     await loadPromise
     expect(postDisposeNotifications).toBe(0)
     expect(mod.getSnapshot().routers).toEqual([])
+  })
+
+  it('tracks per-router in-flight diagnostics, reconciles unified status, and maps unexpected errors to unreachable', async () => {
+    const routerOfflineWithHandshake: Router = {
+      ...routerB,
+      id: 'router-3',
+      name: 'Kisumu Edge',
+      provisioningStatus: 'online',
+      lastHandshakeAt: '2026-01-01T12:00:00Z',
+    }
+    const routerInactiveFallback: Router = {
+      ...routerB,
+      id: 'router-4',
+      name: 'Eldoret Backup',
+      provisioningStatus: undefined,
+      isActive: false,
+    }
+
+    let resolveTestA!: (res: TunnelDiagnosticResult) => void
+    let resolveTestB!: (res: TunnelDiagnosticResult) => void
+    let callIndex = 0
+    const harness = createMemoryTransport({
+      routers: [routerA, routerB, routerOfflineWithHandshake, routerInactiveFallback],
+      testRouterConnection: async (id) => {
+        callIndex += 1
+        if (callIndex === 1) {
+          return new Promise((resolve) => {
+            resolveTestA = resolve
+          })
+        }
+        if (callIndex === 2) {
+          return new Promise((resolve) => {
+            resolveTestB = resolve
+          })
+        }
+        if (id === 'router-3') {
+          return { status: 'tunnel_offline', message: 'WireGuard tunnel offline' }
+        }
+        if (id === 'router-1') {
+          return { status: 'unreachable', message: 'Router unreachable' }
+        }
+        throw new Error('Socket hang up')
+      },
+    })
+    const mod = createRouterFleetModule({ transport: harness.transport })
+    await mod.loadRouters()
+
+    expect(mod.getSnapshot().rows.map((r) => r.unifiedStatus)).toEqual([
+      'online',
+      'pending',
+      'online',
+      'inactive',
+    ])
+
+    const promiseA = mod.testRouterConnection('router-1')
+    const promiseB = mod.testRouterConnection('router-2')
+
+    expect(mod.getSnapshot().rows[0].diagnostic).toEqual({ status: 'testing' })
+    expect(mod.getSnapshot().rows[1].diagnostic).toEqual({ status: 'testing' })
+
+    resolveTestA({ status: 'auth_failed', message: 'Invalid credentials' })
+    await expect(promiseA).resolves.toEqual({
+      status: 'auth_failed',
+      message: 'Invalid credentials',
+    })
+
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('auth_failed')
+    expect(mod.getSnapshot().rows[0].diagnostic).toEqual({
+      status: 'auth_failed',
+      message: 'Invalid credentials',
+    })
+    expect(mod.getSnapshot().rows[1].diagnostic).toEqual({ status: 'testing' })
+
+    resolveTestB({ status: 'online', message: 'Router connected successfully' })
+    await expect(promiseB).resolves.toEqual({
+      status: 'online',
+      message: 'Router connected successfully',
+    })
+    expect(mod.getSnapshot().rows[1].unifiedStatus).toBe('online')
+
+    await expect(mod.testRouterConnection('router-3')).resolves.toEqual({
+      status: 'tunnel_offline',
+      message: 'WireGuard tunnel offline',
+    })
+    expect(mod.getSnapshot().rows[2].unifiedStatus).toBe('offline')
+
+    await expect(mod.testRouterConnection('router-1')).resolves.toEqual({
+      status: 'unreachable',
+      message: 'Router unreachable',
+    })
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('unreachable')
+
+    await expect(mod.testRouterConnection('router-4')).resolves.toEqual({
+      status: 'unreachable',
+      message: 'Socket hang up',
+    })
+    expect(mod.getSnapshot().rows[3].unifiedStatus).toBe('unreachable')
+    expect(mod.getSnapshot().rows[3].diagnostic).toEqual({
+      status: 'unreachable',
+      message: 'Socket hang up',
+    })
+  })
+
+  it('resolves tunnel_offline without lastHandshakeAt to pending and clears stale diagnostics on edit, delete, and refresh', async () => {
+    const routerNoHandshake: Router = {
+      ...routerA,
+      id: 'router-1',
+      provisioningStatus: 'online',
+      lastHandshakeAt: null,
+    }
+    let failEdit = true
+    let failDelete = true
+    let resolveInFlightTest!: (res: TunnelDiagnosticResult) => void
+    let testCallCount = 0
+
+    const harness = createMemoryTransport({
+      routers: [routerNoHandshake, routerB],
+      testRouterConnection: async (id) => {
+        testCallCount += 1
+        if (testCallCount === 1) {
+          return { status: 'tunnel_offline', message: 'WireGuard tunnel offline' }
+        }
+        if (testCallCount === 2) {
+          return { status: 'auth_failed', message: 'Bad password' }
+        }
+        if (testCallCount === 3) {
+          return { status: 'auth_failed', message: 'Old auth failure' }
+        }
+        if (id === 'router-1') {
+          return new Promise((resolve) => {
+            resolveInFlightTest = resolve
+          })
+        }
+        return { status: 'online', message: 'Router online' }
+      },
+      updateRouter: async (id, data) => {
+        if (failEdit) {
+          throw new Error('Edit failed')
+        }
+        return { ...routerNoHandshake, ...data, id }
+      },
+      deleteRouter: async (id) => {
+        if (failDelete) {
+          throw new Error(`Delete blocked for ${id}`)
+        }
+        harness.setStoredRouters([routerNoHandshake])
+        return 'deactivated'
+      },
+    })
+
+    const mod = createRouterFleetModule({ transport: harness.transport })
+    await mod.loadRouters()
+
+    await mod.testRouterConnection('router-1')
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('pending')
+
+    await mod.testRouterConnection('router-2')
+    expect(mod.getSnapshot().rows[1].unifiedStatus).toBe('auth_failed')
+
+    mod.openEditModal(routerNoHandshake)
+    mod.setFormField('name', 'Nairobi Edited')
+    await expect(mod.submitForm()).resolves.toMatchObject({ ok: false })
+    expect(mod.getSnapshot().rows[0].diagnostic.status).toBe('tunnel_offline')
+
+    failEdit = false
+    await expect(mod.submitForm()).resolves.toMatchObject({ ok: true, mode: 'edit' })
+    expect(mod.getSnapshot().rows[0].diagnostic).toEqual({ status: 'idle' })
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('online')
+    expect(mod.getSnapshot().rows[1].diagnostic).toEqual({
+      status: 'auth_failed',
+      message: 'Bad password',
+    })
+
+    await expect(mod.deleteRouter('router-2')).resolves.toMatchObject({ ok: false })
+    expect(mod.getSnapshot().rows[1].diagnostic.status).toBe('auth_failed')
+
+    failDelete = false
+    await expect(mod.deleteRouter('router-2')).resolves.toEqual({
+      ok: true,
+      outcome: 'deactivated',
+      routerId: 'router-2',
+    })
+    expect(mod.getSnapshot().diagnostics['router-2']).toBeUndefined()
+
+    harness.setStoredRouters([routerNoHandshake, routerB])
+    await mod.refreshRouters()
+    await mod.testRouterConnection('router-1')
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('auth_failed')
+
+    const staleInFlight = mod.testRouterConnection('router-1')
+    expect(mod.getSnapshot().rows[0].diagnostic).toEqual({ status: 'testing' })
+
+    await mod.refreshRouters()
+    expect(mod.getSnapshot().diagnostics).toEqual({})
+    expect(mod.getSnapshot().rows[0].diagnostic).toEqual({ status: 'idle' })
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('online')
+
+    resolveInFlightTest({ status: 'unreachable', message: 'Stale error' })
+    await staleInFlight
+    expect(mod.getSnapshot().diagnostics).toEqual({})
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('online')
   })
 })

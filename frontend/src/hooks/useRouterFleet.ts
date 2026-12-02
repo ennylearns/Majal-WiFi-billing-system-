@@ -61,5 +61,6 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
     toggleAdvancedSettings: module.toggleAdvancedSettings,
     submitForm: module.submitForm,
     deleteRouter: module.deleteRouter,
+    testRouterConnection: module.testRouterConnection,
   }
 }

@@ -3,10 +3,14 @@ import type {
   DeleteRouterResult,
   LoadRoutersResult,
   RouterFleetModule,
+  RouterFleetRow,
   RouterFleetSnapshot,
   RouterFleetTransport,
   RouterFormValues,
   SubmitRouterResult,
+  TunnelDiagnosticResult,
+  TunnelDiagnosticState,
+  UnifiedRouterStatus,
   UpdateRouterData,
 } from './types'
 
@@ -23,8 +27,12 @@ const EMPTY_FORM: RouterFormValues = {
   password: '',
 }
 
+const IDLE_DIAGNOSTIC: TunnelDiagnosticState = { status: 'idle' }
+
 const INITIAL_SNAPSHOT: RouterFleetSnapshot = {
   routers: [],
+  rows: [],
+  diagnostics: {},
   loading: true,
   refreshing: false,
   modalOpen: false,
@@ -33,6 +41,42 @@ const INITIAL_SNAPSHOT: RouterFleetSnapshot = {
   formValues: EMPTY_FORM,
   showAdvancedSettings: false,
   submitting: false,
+}
+
+function deriveUnifiedRouterStatus(
+  router: Router,
+  diagnostic: TunnelDiagnosticState
+): UnifiedRouterStatus {
+  const baseStatus: UnifiedRouterStatus =
+    router.provisioningStatus ?? (router.isActive ? 'online' : 'inactive')
+
+  if (diagnostic.status === 'auth_failed') {
+    return 'auth_failed'
+  }
+  if (diagnostic.status === 'unreachable') {
+    return 'unreachable'
+  }
+  if (diagnostic.status === 'tunnel_offline') {
+    return router.lastHandshakeAt ? 'offline' : 'pending'
+  }
+  if (diagnostic.status === 'online') {
+    return 'online'
+  }
+  return baseStatus
+}
+
+function buildRows(
+  routers: Router[],
+  diagnostics: Record<string, TunnelDiagnosticState>
+): RouterFleetRow[] {
+  return routers.map((router) => {
+    const diagnostic = diagnostics[router.id] ?? IDLE_DIAGNOSTIC
+    return {
+      router,
+      unifiedStatus: deriveUnifiedRouterStatus(router, diagnostic),
+      diagnostic,
+    }
+  })
 }
 
 function getErrorMessage(error: unknown, fallback: string): string {
@@ -110,16 +154,43 @@ function buildEditPayload(
   return { ok: true, payload }
 }
 
+function omitDiagnostic(
+  diagnostics: Record<string, TunnelDiagnosticState>,
+  routerId: string
+): Record<string, TunnelDiagnosticState> {
+  if (!(routerId in diagnostics)) {
+    return diagnostics
+  }
+  const next = { ...diagnostics }
+  delete next[routerId]
+  return next
+}
+
 export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFleetModule {
   let snapshot: RouterFleetSnapshot = INITIAL_SNAPSHOT
   const listeners = new Set<() => void>()
   let disposed = false
+  let fleetEpoch = 0
+  const routerTestVersions = new Map<string, number>()
+
+  function bumpRouterTestVersion(routerId: string): number {
+    const next = (routerTestVersions.get(routerId) ?? 0) + 1
+    routerTestVersions.set(routerId, next)
+    return next
+  }
 
   function commit(patch: Partial<RouterFleetSnapshot>) {
     if (disposed) {
       return
     }
-    snapshot = { ...snapshot, ...patch }
+    const nextRouters = patch.routers ?? snapshot.routers
+    const nextDiagnostics = patch.diagnostics ?? snapshot.diagnostics
+    const shouldRebuildRows = patch.routers !== undefined || patch.diagnostics !== undefined
+    snapshot = {
+      ...snapshot,
+      ...patch,
+      ...(shouldRebuildRows ? { rows: buildRows(nextRouters, nextDiagnostics) } : {}),
+    }
     for (const listener of listeners) {
       listener()
     }
@@ -131,10 +202,14 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
     }
     try {
       const routers = await deps.transport.getRouters()
+      if (mode === 'refresh') {
+        fleetEpoch += 1
+      }
       commit({
         routers,
         loading: false,
         refreshing: false,
+        ...(mode === 'refresh' ? { diagnostics: {} } : {}),
       })
       return { ok: true, routers }
     } catch (error) {
@@ -262,11 +337,13 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
         commit({ submitting: true })
         try {
           const updated = await deps.transport.updateRouter(targetId, builtEdit.payload)
+          bumpRouterTestVersion(targetId)
           commit({
             modalOpen: false,
             editingRouterId: null,
             showAdvancedSettings: false,
             submitting: false,
+            diagnostics: omitDiagnostic(snapshot.diagnostics, targetId),
           })
           await syncFleetAfterMutation(
             snapshot.routers.map((item) => (item.id === targetId ? updated : item))
@@ -308,6 +385,10 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       }
       try {
         const outcome = await deps.transport.deleteRouter(routerId)
+        bumpRouterTestVersion(routerId)
+        commit({
+          diagnostics: omitDiagnostic(snapshot.diagnostics, routerId),
+        })
         const fallbackRouters =
           outcome === 'deleted'
             ? snapshot.routers.filter((item) => item.id !== routerId)
@@ -323,6 +404,46 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
           ok: false,
           error: getErrorMessage(error, 'Failed to delete router'),
         }
+      }
+    },
+
+    async testRouterConnection(routerId: string): Promise<TunnelDiagnosticResult> {
+      if (disposed) {
+        return { status: 'unreachable', message: 'Module disposed' }
+      }
+      const epoch = fleetEpoch
+      const version = bumpRouterTestVersion(routerId)
+      commit({
+        diagnostics: {
+          ...snapshot.diagnostics,
+          [routerId]: { status: 'testing' },
+        },
+      })
+      try {
+        const result = await deps.transport.testRouterConnection(routerId)
+        if (!disposed && epoch === fleetEpoch && routerTestVersions.get(routerId) === version) {
+          commit({
+            diagnostics: {
+              ...snapshot.diagnostics,
+              [routerId]: result,
+            },
+          })
+        }
+        return result
+      } catch (error) {
+        const result: TunnelDiagnosticResult = {
+          status: 'unreachable',
+          message: getErrorMessage(error, 'Network error'),
+        }
+        if (!disposed && epoch === fleetEpoch && routerTestVersions.get(routerId) === version) {
+          commit({
+            diagnostics: {
+              ...snapshot.diagnostics,
+              [routerId]: result,
+            },
+          })
+        }
+        return result
       }
     },
   }

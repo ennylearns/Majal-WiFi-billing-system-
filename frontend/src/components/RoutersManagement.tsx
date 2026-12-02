@@ -7,7 +7,6 @@ import {
   Router as RouterIcon,
   MapPin,
   Server,
-  CheckCircle2,
   XCircle,
   Loader2,
   Eye,
@@ -20,26 +19,31 @@ import {
   ChevronDown,
   ChevronUp,
 } from 'lucide-react'
-import { adminAPI } from '../services/api'
 import toast from 'react-hot-toast'
-import type { Router, RouterDiagnosticStatus } from '../types'
+import type { Router } from '../types'
 import ProvisioningScriptModal from './ProvisioningScriptModal'
 import { useRouterFleet } from '../hooks/useRouterFleet'
-import type { RouterFormValues } from '../modules/router-fleet'
+import type {
+  RouterFormValues,
+  TunnelDiagnosticState,
+  UnifiedRouterStatus,
+} from '../modules/router-fleet'
 
-type TestResult = {
-  status: 'idle' | 'testing' | RouterDiagnosticStatus
-  message?: string
-}
-
-const StatusBadge: React.FC<{ router: Router }> = ({ router }) => {
-  const status = router.provisioningStatus ?? (router.isActive ? 'online' : 'inactive')
+const StatusBadge: React.FC<{
+  router: Router
+  status: UnifiedRouterStatus
+  diagnostic: TunnelDiagnosticState
+}> = ({ router, status, diagnostic }) => {
+  const diagnosticMessage =
+    diagnostic.status !== 'idle' && diagnostic.status !== 'testing'
+      ? diagnostic.message
+      : undefined
 
   if (status === 'pending') {
     return (
       <span
         className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-amber-50 text-amber-700 border-amber-200"
-        title="Provisioning script not yet executed on MikroTik"
+        title={diagnosticMessage || 'Provisioning script not yet executed on MikroTik'}
       >
         <AlertTriangle className="w-3 h-3" />
         Pending Setup
@@ -52,13 +56,38 @@ const StatusBadge: React.FC<{ router: Router }> = ({ router }) => {
       <span
         className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-gray-100 text-gray-600 border-gray-300"
         title={
-          router.lastHandshakeAt
+          diagnosticMessage ||
+          (router.lastHandshakeAt
             ? `Last seen ${new Date(router.lastHandshakeAt).toLocaleString()}`
-            : 'WireGuard tunnel offline'
+            : 'WireGuard tunnel offline')
         }
       >
         <WifiOff className="w-3 h-3" />
         Offline
+      </span>
+    )
+  }
+
+  if (status === 'auth_failed') {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-red-50 text-red-700 border-red-200"
+        title={diagnosticMessage || 'Authentication failed'}
+      >
+        <XCircle className="w-3.5 h-3.5" />
+        Auth Error
+      </span>
+    )
+  }
+
+  if (status === 'unreachable') {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-gray-100 text-gray-600 border-gray-300"
+        title={diagnosticMessage || 'Router unreachable'}
+      >
+        <WifiOff className="w-3.5 h-3.5" />
+        Unreachable
       </span>
     )
   }
@@ -73,7 +102,10 @@ const StatusBadge: React.FC<{ router: Router }> = ({ router }) => {
   }
 
   return (
-    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200">
+    <span
+      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200"
+      title={diagnosticMessage || 'Router online'}
+    >
       <Wifi className="w-3 h-3" />
       Online
     </span>
@@ -86,7 +118,7 @@ const RoutersManagement: React.FC = () => {
   }, [])
 
   const {
-    routers,
+    rows,
     loading,
     refreshing,
     modalOpen,
@@ -102,16 +134,11 @@ const RoutersManagement: React.FC = () => {
     toggleAdvancedSettings,
     submitForm,
     deleteRouter,
+    testRouterConnection,
   } = useRouterFleet({ onLoadError: handleLoadError })
 
   const [showPassword, setShowPassword] = useState(false)
   const [selectedScriptRouter, setSelectedScriptRouter] = useState<Router | null>(null)
-  const [testResults, setTestResults] = useState<Record<string, TestResult>>({})
-  const [diagnosticPatches, setDiagnosticPatches] = useState<Record<string, Partial<Router>>>({})
-
-  const displayedRouters = routers.map((router) =>
-    diagnosticPatches[router.id] ? { ...router, ...diagnosticPatches[router.id] } : router
-  )
 
   const handleOpenCreate = () => {
     setShowPassword(false)
@@ -162,58 +189,6 @@ const RoutersManagement: React.FC = () => {
     toast.success('Router deleted')
   }
 
-  const handleTest = async (router: Router) => {
-    setTestResults((r) => ({ ...r, [router.id]: { status: 'testing' } }))
-    try {
-      const res = await adminAPI.testRouterConnection(router.id)
-      if (res.status === 'online' || (res.success && !res.status)) {
-        setTestResults((r) => ({
-          ...r,
-          [router.id]: { status: 'online', message: res.message || 'Router online' },
-        }))
-        setDiagnosticPatches((prev) => ({
-          ...prev,
-          [router.id]: { tunnelConnected: true, provisioningStatus: 'online' },
-        }))
-      } else if (res.status === 'tunnel_offline') {
-        setTestResults((r) => ({
-          ...r,
-          [router.id]: {
-            status: 'tunnel_offline',
-            message: res.error || 'WireGuard tunnel offline (pending setup script execution)',
-          },
-        }))
-        setDiagnosticPatches((prev) => ({
-          ...prev,
-          [router.id]: {
-            tunnelConnected: false,
-            provisioningStatus: router.lastHandshakeAt ? 'offline' : 'pending',
-          },
-        }))
-      } else if (res.status === 'auth_failed') {
-        setTestResults((r) => ({
-          ...r,
-          [router.id]: { status: 'auth_failed', message: res.error || 'Authentication failed' },
-        }))
-      } else if (res.status === 'unreachable') {
-        setTestResults((r) => ({
-          ...r,
-          [router.id]: { status: 'unreachable', message: res.error || 'Router unreachable' },
-        }))
-      } else {
-        setTestResults((r) => ({
-          ...r,
-          [router.id]: { status: 'unreachable', message: res.error || 'Connection failed' },
-        }))
-      }
-    } catch {
-      setTestResults((r) => ({
-        ...r,
-        [router.id]: { status: 'unreachable', message: 'Network error' },
-      }))
-    }
-  }
-
   const isEditMode = modalMode === 'edit'
 
   return (
@@ -251,7 +226,7 @@ const RoutersManagement: React.FC = () => {
             <Loader2 className="w-8 h-8 animate-spin text-indigo-400" />
             <span className="text-sm">Loading routers…</span>
           </div>
-        ) : displayedRouters.length === 0 ? (
+        ) : rows.length === 0 ? (
           <div className="py-20 flex flex-col items-center justify-center gap-4 text-gray-400">
             <div className="w-16 h-16 bg-gradient-to-br from-indigo-100 to-purple-100 rounded-2xl flex items-center justify-center">
               <RouterIcon className="w-8 h-8 text-indigo-400" />
@@ -294,8 +269,7 @@ const RoutersManagement: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {displayedRouters.map((router) => {
-                  const tr = testResults[router.id] ?? { status: 'idle' }
+                {rows.map(({ router, unifiedStatus, diagnostic }) => {
                   return (
                     <tr
                       key={router.id}
@@ -325,65 +299,32 @@ const RoutersManagement: React.FC = () => {
                       </td>
 
                       <td className="px-6 py-4">
-                        <StatusBadge router={router} />
+                        <div className="flex flex-col items-start gap-1">
+                          <StatusBadge
+                            router={router}
+                            status={unifiedStatus}
+                            diagnostic={diagnostic}
+                          />
+                          {diagnostic.status !== 'idle' && diagnostic.status !== 'testing' && (
+                            <span className="text-xs text-gray-500">{diagnostic.message}</span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => handleTest(router)}
-                            disabled={tr.status === 'testing'}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-200 text-gray-600 hover:border-indigo-300 hover:text-indigo-700 hover:bg-indigo-50 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                            aria-label={`Test connection for ${router.name}`}
-                          >
-                            {tr.status === 'testing' ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Wifi className="w-3.5 h-3.5" />
-                            )}
-                            {tr.status === 'testing' ? 'Testing…' : 'Test'}
-                          </button>
-
-                          {tr.status === 'online' && (
-                            <span
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200 shadow-sm"
-                              title={tr.message || 'Router online'}
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              Online
-                            </span>
+                        <button
+                          onClick={() => void testRouterConnection(router.id)}
+                          disabled={diagnostic.status === 'testing'}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-200 text-gray-600 hover:border-indigo-300 hover:text-indigo-700 hover:bg-indigo-50 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                          aria-label={`Test connection for ${router.name}`}
+                        >
+                          {diagnostic.status === 'testing' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Wifi className="w-3.5 h-3.5" />
                           )}
-
-                          {tr.status === 'tunnel_offline' && (
-                            <span
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-amber-50 text-amber-700 border-amber-200 shadow-sm"
-                              title={tr.message || 'WireGuard tunnel offline - paste setup script in Winbox'}
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5" />
-                              Tunnel Offline (Pending Setup)
-                            </span>
-                          )}
-
-                          {tr.status === 'auth_failed' && (
-                            <span
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-red-50 text-red-700 border-red-200 shadow-sm"
-                              title={tr.message || 'Authentication error'}
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              Auth Error
-                            </span>
-                          )}
-
-                          {tr.status === 'unreachable' && (
-                            <span
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-gray-100 text-gray-600 border-gray-300 shadow-sm"
-                              title={tr.message || 'Router unreachable'}
-                            >
-                              <WifiOff className="w-3.5 h-3.5" />
-                              Unreachable
-                            </span>
-                          )}
-                        </div>
+                          {diagnostic.status === 'testing' ? 'Testing…' : 'Test'}
+                        </button>
                       </td>
 
                       <td className="px-6 py-4">
