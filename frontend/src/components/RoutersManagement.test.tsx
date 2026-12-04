@@ -138,15 +138,16 @@ describe('RoutersManagement Component', () => {
 
     render(<RoutersManagement />)
 
-    expect(screen.getByText('Pending Setup')).toBeInTheDocument()
-    expect(screen.getByText('Online')).toBeInTheDocument()
-    expect(screen.getByText('Offline')).toBeInTheDocument()
-    expect(screen.getByText('Inactive')).toBeInTheDocument()
-    expect(screen.getByText('Auth Error')).toBeInTheDocument()
-    expect(screen.getByText('Unreachable')).toBeInTheDocument()
-    expect(screen.getByText('Router connected successfully')).toBeInTheDocument()
-    expect(screen.getByText('Invalid credentials')).toBeInTheDocument()
-    expect(screen.getByText('Host unreachable')).toBeInTheDocument()
+    const table = screen.getByRole('table')
+    expect(within(table).getByText('Pending Setup')).toBeInTheDocument()
+    expect(within(table).getByText('Online')).toBeInTheDocument()
+    expect(within(table).getByText('Offline')).toBeInTheDocument()
+    expect(within(table).getByText('Inactive')).toBeInTheDocument()
+    expect(within(table).getByText('Auth Error')).toBeInTheDocument()
+    expect(within(table).getByText('Unreachable')).toBeInTheDocument()
+    expect(within(table).getByText('Router connected successfully')).toBeInTheDocument()
+    expect(within(table).getByText('Invalid credentials')).toBeInTheDocument()
+    expect(within(table).getByText('Host unreachable')).toBeInTheDocument()
 
     const authRow = screen.getByText('Auth Router').closest('tr')!
     expect(within(authRow).queryByText('Online')).not.toBeInTheDocument()

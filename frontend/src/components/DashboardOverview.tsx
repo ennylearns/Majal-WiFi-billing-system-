@@ -1,9 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Users,
-  Wallet,
-  Banknote,
   RefreshCw,
   Database,
   ShieldCheck,
@@ -38,7 +35,7 @@ const BADGE_CLASSES: Record<BadgeVariant, string> = {
 function StatusBadge({ variant, label }: { variant: BadgeVariant; label: string }) {
   return (
     <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] ${BADGE_CLASSES[variant]}`}
+      className={`inline-flex items-center px-2 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] ${BADGE_CLASSES[variant]}`}
     >
       {label}
     </span>
@@ -110,7 +107,7 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     setHealthLoading(true)
     adminAPI
       .getHealth()
-      .then(res => {
+      .then((res) => {
         setHealth(res)
       })
       .catch(() => {
@@ -128,7 +125,7 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     setPaymentsError(false)
     adminAPI
       .getPayments({ limit: 5, page: 1 })
-      .then(res => {
+      .then((res) => {
         if (res.success && res.data?.payments) setPayments(res.data.payments)
         else if (res.success && (res.data as any)?.data) {
           setPayments((res.data as any).data as Payment[])
@@ -154,17 +151,15 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   if (!stats) {
     if (statsError) {
       return (
-        <div className="bg-admin-surface rounded-[10px] border border-admin-border p-8 flex flex-col items-center justify-center text-center gap-3">
-          <p className="text-sm font-medium text-admin-text">
-            Unable to load dashboard metrics
-          </p>
+        <div className="border-y border-admin-border py-10 flex flex-col items-center justify-center text-center gap-3">
+          <p className="text-sm font-medium text-admin-text">Unable to load dashboard metrics</p>
           <p className="text-xs text-admin-text-muted">
             Check that the backend API is reachable and try again.
           </p>
           <button
             type="button"
             onClick={handleRefreshAll}
-            className="mt-1 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-admin-control border border-admin-border-strong text-[13px] font-medium text-admin-text hover:bg-admin-canvas transition-colors"
+            className="mt-1 inline-flex items-center gap-2 px-3 py-1.5 rounded-control bg-admin-control border border-admin-border-strong text-[13px] font-medium text-admin-text hover:bg-admin-canvas transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             <span>Retry</span>
@@ -173,18 +168,13 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       )
     }
     return (
-      <div className="flex flex-col gap-8">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[...Array(4)].map((_, i) => (
-            <div
-              key={i}
-              className="bg-admin-surface rounded-[10px] border border-admin-border p-5 animate-pulse"
-            >
-              <div className="h-3 bg-admin-control rounded w-1/2 mb-4" />
-              <div className="h-7 bg-admin-control rounded w-2/3" />
-            </div>
-          ))}
-        </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-admin-border divide-y lg:divide-y-0 lg:divide-x divide-admin-border">
+        {[...Array(4)].map((_, i) => (
+          <div key={i} className="p-5 animate-pulse">
+            <div className="h-3 bg-admin-control rounded w-1/2 mb-4" />
+            <div className="h-7 bg-admin-control rounded w-2/3" />
+          </div>
+        ))}
       </div>
     )
   }
@@ -234,7 +224,7 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const isBusy = refreshing || healthLoading
 
   return (
-    <div className="flex flex-col gap-8">
+    <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-[28px] font-semibold tracking-[-0.025em] leading-tight text-admin-text">
@@ -249,7 +239,7 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           type="button"
           onClick={handleRefreshAll}
           disabled={isBusy}
-          className="inline-flex items-center gap-2 self-start sm:self-auto px-3 py-1.5 rounded-lg bg-admin-control border border-admin-border-strong text-[13px] font-medium text-admin-text hover:bg-admin-surface transition-colors duration-150 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-2 rounded-control bg-admin-control border border-admin-border text-[13px] font-medium text-admin-text hover:border-admin-border-strong transition-colors disabled:opacity-50"
           aria-label="Refresh data"
         >
           <RefreshCw className={`w-3.5 h-3.5 text-admin-text-secondary ${isBusy ? 'animate-spin' : ''}`} />
@@ -257,10 +247,10 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         </button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-admin-surface rounded-[10px] border border-admin-border p-5 flex flex-col min-h-[124px]">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-mono uppercase tracking-[0.06em] font-medium text-admin-text-secondary">
+      <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-admin-border divide-y lg:divide-y-0 lg:divide-x divide-admin-border">
+        <div className="py-4 px-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
               Active Sessions
             </span>
             <span
@@ -269,77 +259,53 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               }`}
             />
           </div>
-          <div className="mt-4">
-            <div className="text-[28px] font-semibold tabular-nums text-admin-text leading-none tracking-[-0.02em]">
-              {stats.activeSessions.toLocaleString()}
-            </div>
-            <div className="flex items-center gap-1.5 mt-2.5 text-xs text-admin-text-muted">
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  stats.activeSessions > 0 ? 'bg-admin-accent' : 'bg-admin-text-muted'
-                }`}
-              />
-              <span>
-                {stats.activeSessions > 0 ? 'Live across access points' : 'No active sessions'}
-              </span>
-            </div>
+          <div className="text-2xl font-semibold tabular-nums text-admin-text mt-1.5">
+            {stats.activeSessions.toLocaleString()}
+          </div>
+          <div className="text-xs text-admin-text-muted mt-1">
+            {stats.activeSessions > 0 ? 'Live across access points' : 'No active sessions'}
           </div>
         </div>
 
-        <div className="bg-admin-surface rounded-[10px] border border-admin-border p-5 flex flex-col min-h-[124px]">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-mono uppercase tracking-[0.06em] font-medium text-admin-text-secondary">
-              Today&apos;s Revenue
-            </span>
-            <Banknote className="w-4 h-4 text-admin-text-muted" />
+        <div className="py-4 px-4">
+          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+            Today&apos;s Revenue
           </div>
-          <div className="mt-4">
-            <div className="text-[28px] font-semibold tabular-nums text-admin-text leading-none tracking-[-0.02em]">
-              {formatCurrency(stats.todayRevenue)}
-            </div>
-            <div className="mt-2.5 text-xs text-admin-text-muted">Today</div>
+          <div className="text-2xl font-semibold tabular-nums text-admin-text mt-1.5">
+            {formatCurrency(stats.todayRevenue)}
+          </div>
+          <div className="text-xs text-admin-text-muted mt-1">Today</div>
+        </div>
+
+        <div className="py-4 px-4">
+          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+            Total Revenue
+          </div>
+          <div className="text-2xl font-semibold tabular-nums text-admin-text mt-1.5">
+            {formatCurrency(stats.totalRevenue)}
           </div>
         </div>
 
-        <div className="bg-admin-surface rounded-[10px] border border-admin-border p-5 flex flex-col min-h-[124px]">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-mono uppercase tracking-[0.06em] font-medium text-admin-text-secondary">
-              Total Revenue
-            </span>
-            <Wallet className="w-4 h-4 text-admin-text-muted" />
+        <div className="py-4 px-4">
+          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+            Total Users
           </div>
-          <div className="mt-4">
-            <div className="text-[28px] font-semibold tabular-nums text-admin-text leading-none tracking-[-0.02em]">
-              {formatCurrency(stats.totalRevenue)}
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-admin-surface rounded-[10px] border border-admin-border p-5 flex flex-col min-h-[124px]">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-mono uppercase tracking-[0.06em] font-medium text-admin-text-secondary">
-              Total Users
-            </span>
-            <Users className="w-4 h-4 text-admin-text-muted" />
-          </div>
-          <div className="mt-4">
-            <div className="text-[28px] font-semibold tabular-nums text-admin-text leading-none tracking-[-0.02em]">
-              {stats.totalUsers.toLocaleString()}
-            </div>
+          <div className="text-2xl font-semibold tabular-nums text-admin-text mt-1.5">
+            {stats.totalUsers.toLocaleString()}
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 flex flex-col gap-3">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+        <section className="lg:col-span-7 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-lg font-semibold tracking-[-0.015em] text-admin-text">
+            <h2 className="text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary">
               Infrastructure Status
             </h2>
             <button
               type="button"
               onClick={handleRefreshAll}
-              className={`inline-flex items-center gap-1.5 text-xs font-medium hover:underline ${
+              className={`inline-flex items-center gap-1.5 text-xs font-mono hover:underline ${
                 allOperational
                   ? 'text-admin-accent'
                   : health
@@ -364,30 +330,26 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </button>
           </div>
 
-          <div className="bg-admin-surface rounded-[10px] border border-admin-border divide-y divide-admin-border">
+          <div className="border-y border-admin-border divide-y divide-admin-border">
             {healthLoading && !health ? (
-              <div className="p-6 text-[13px] text-admin-text-muted text-center">
+              <div className="py-6 text-[13px] text-admin-text-muted text-center">
                 Loading infrastructure status…
               </div>
             ) : (
-              infraRows.map(svc => {
+              infraRows.map((svc) => {
                 const Icon = svc.icon
                 return (
                   <div
                     key={svc.label}
-                    className="px-5 py-4 flex items-center justify-between gap-4"
+                    className="py-3.5 px-2 flex items-center justify-between gap-4"
                   >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="w-9 h-9 rounded-lg bg-admin-canvas border border-admin-border flex items-center justify-center text-admin-text-secondary shrink-0">
-                        <Icon className="w-4 h-4" />
-                      </div>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Icon className="w-4 h-4 text-admin-text-muted shrink-0" />
                       <div className="min-w-0">
-                        <div className="text-[14px] font-medium text-admin-text truncate">
+                        <div className="text-[13px] font-medium text-admin-text truncate">
                           {svc.label}
                         </div>
-                        <div className="text-xs text-admin-text-muted truncate mt-0.5">
-                          {svc.detail}
-                        </div>
+                        <div className="text-xs text-admin-text-muted truncate">{svc.detail}</div>
                       </div>
                     </div>
                     <StatusBadge variant={svc.variant} label={svc.status} />
@@ -396,71 +358,58 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               })
             )}
           </div>
-        </div>
+        </section>
 
-        <div className="lg:col-span-5 flex flex-col gap-3">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-semibold tracking-[-0.015em] text-admin-text">
-              Quick Actions
-            </h2>
-          </div>
+        <section className="lg:col-span-5 space-y-3">
+          <h2 className="text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary">
+            Quick Actions
+          </h2>
 
-          <div className="bg-admin-surface rounded-[10px] border border-admin-border divide-y divide-admin-border">
-            {QUICK_ACTIONS.map(action => {
+          <div className="border-y border-admin-border divide-y divide-admin-border">
+            {QUICK_ACTIONS.map((action) => {
               const Icon = action.icon
               return (
                 <button
                   key={action.href}
                   type="button"
                   onClick={() => navigate(action.href)}
-                  className="group w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-admin-control transition-colors duration-150 first:rounded-t-[10px] last:rounded-b-[10px]"
+                  className="group w-full py-3.5 px-2 flex items-center justify-between gap-3 text-left hover:bg-admin-control/50 transition-colors"
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-9 h-9 rounded-lg bg-admin-canvas border border-admin-border flex items-center justify-center text-admin-text-secondary group-hover:text-admin-text group-hover:border-admin-border-strong transition-colors duration-150 shrink-0">
-                      <Icon className="w-4 h-4" />
-                    </div>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Icon className="w-4 h-4 text-admin-text-muted group-hover:text-admin-text transition-colors shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-[14px] font-medium text-admin-text">
-                        {action.label}
-                      </div>
-                      <div className="text-xs text-admin-text-muted truncate mt-0.5">
-                        {action.desc}
-                      </div>
+                      <div className="text-[13px] font-medium text-admin-text">{action.label}</div>
+                      <div className="text-xs text-admin-text-muted truncate">{action.desc}</div>
                     </div>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-admin-text-muted group-hover:text-admin-text group-hover:translate-x-0.5 transition-all duration-150 shrink-0" />
+                  <ChevronRight className="w-4 h-4 text-admin-text-muted group-hover:text-admin-text group-hover:translate-x-0.5 transition-all shrink-0" />
                 </button>
               )
             })}
           </div>
-        </div>
+        </section>
       </div>
 
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-          <div>
-            <h2 className="font-display text-lg font-semibold tracking-[-0.015em] text-admin-text">
-              Recent Transactions
-            </h2>
-            <p className="text-xs text-admin-text-muted mt-0.5">
-              Real-time captive portal checkout events &amp; automated session provisioning.
-            </p>
-          </div>
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary">
+            Recent Transactions
+          </h2>
           <button
             type="button"
             onClick={() => navigate('/admin/payments')}
-            className="inline-flex items-center gap-1 self-start sm:self-auto text-xs font-medium text-admin-text-secondary hover:text-admin-text transition-colors"
+            className="inline-flex items-center gap-1 text-xs font-mono text-admin-text-secondary hover:text-admin-text transition-colors"
           >
             <span>View All</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="bg-admin-surface rounded-[10px] border border-admin-border overflow-hidden">
+        <div className="border-y border-admin-border">
           <div className="w-full overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-admin-canvas/60 border-b border-admin-border">
+                <tr className="bg-admin-canvas border-b border-admin-border h-10">
                   {(
                     [
                       'Identifier / Phone',
@@ -473,7 +422,7 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   ).map((col, ci) => (
                     <th
                       key={col}
-                      className={`h-10 px-5 text-[11px] font-mono uppercase tracking-[0.06em] font-medium text-admin-text-secondary whitespace-nowrap ${
+                      className={`px-4 text-[11px] font-mono uppercase tracking-[0.05em] font-medium text-admin-text-secondary whitespace-nowrap ${
                         ci === 3 || ci === 5 ? 'text-right' : 'text-left'
                       }`}
                     >
@@ -485,20 +434,20 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <tbody className="divide-y divide-admin-border">
                 {paymentsLoading && (
                   <tr>
-                    <td colSpan={6} className="h-14 px-5 text-[13px] text-admin-text-muted text-center">
+                    <td colSpan={6} className="h-14 px-4 text-[13px] text-admin-text-muted text-center">
                       Loading…
                     </td>
                   </tr>
                 )}
                 {!paymentsLoading && paymentsError && (
                   <tr>
-                    <td colSpan={6} className="h-16 px-5 text-[13px] text-admin-danger text-center">
+                    <td colSpan={6} className="h-16 px-4 text-[13px] text-admin-danger text-center">
                       <div className="inline-flex items-center gap-3">
                         <span>Failed to load recent transactions.</span>
                         <button
                           type="button"
                           onClick={fetchPayments}
-                          className="px-2.5 py-1 rounded-md bg-admin-control border border-admin-border-strong text-xs text-admin-text hover:bg-admin-canvas"
+                          className="px-2.5 py-1 rounded-control bg-admin-control border border-admin-border-strong text-xs text-admin-text hover:bg-admin-canvas"
                         >
                           Retry
                         </button>
@@ -508,14 +457,14 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 )}
                 {!paymentsLoading && !paymentsError && payments.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="h-14 px-5 text-[13px] text-admin-text-muted text-center">
+                    <td colSpan={6} className="h-14 px-4 text-[13px] text-admin-text-muted text-center">
                       No recent transactions.
                     </td>
                   </tr>
                 )}
                 {!paymentsLoading &&
                   !paymentsError &&
-                  payments.map(p => {
+                  payments.map((p) => {
                     const identifier = p.user?.phone || p.user?.email || '—'
                     const plan = p.plan?.name || '—'
                     const ref = p.paymentReference || p.checkoutRequestId || '—'
@@ -527,24 +476,24 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                     return (
                       <tr
                         key={p.id}
-                        className="hover:bg-admin-control/60 transition-colors duration-150"
+                        className="h-12 hover:bg-admin-control/50 transition-colors"
                       >
-                        <td className="h-12 px-5 text-[13px] text-admin-text whitespace-nowrap tabular-nums">
+                        <td className="px-4 text-[13px] text-admin-text whitespace-nowrap tabular-nums">
                           {identifier}
                         </td>
-                        <td className="h-12 px-5 text-[13px] text-admin-text whitespace-nowrap">
+                        <td className="px-4 text-[13px] text-admin-text-secondary whitespace-nowrap">
                           {plan}
                         </td>
-                        <td className="h-12 px-5 text-xs font-mono text-admin-text-muted whitespace-nowrap">
+                        <td className="px-4 text-xs font-mono text-admin-text-muted whitespace-nowrap">
                           {ref}
                         </td>
-                        <td className="h-12 px-5 text-[13px] font-medium text-admin-text whitespace-nowrap text-right tabular-nums">
+                        <td className="px-4 text-xs font-mono font-medium text-admin-text whitespace-nowrap text-right tabular-nums">
                           {amount}
                         </td>
-                        <td className="h-12 px-5 text-xs text-admin-text-muted whitespace-nowrap tabular-nums">
+                        <td className="px-4 text-xs font-mono text-admin-text-muted whitespace-nowrap tabular-nums">
                           {ts}
                         </td>
-                        <td className="h-12 px-5 whitespace-nowrap text-right">
+                        <td className="px-4 whitespace-nowrap text-right">
                           <StatusBadge variant={variant} label={label} />
                         </td>
                       </tr>
@@ -554,8 +503,8 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </table>
           </div>
 
-          <div className="px-5 py-3 border-t border-admin-border flex items-center justify-between text-xs text-admin-text-muted">
-            <span>
+          <div className="px-4 py-3 border-t border-admin-border flex items-center justify-between text-xs text-admin-text-muted">
+            <span className="font-mono tabular-nums">
               Showing {payments.length} recent transaction{payments.length !== 1 ? 's' : ''}
             </span>
             <button
@@ -568,7 +517,7 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </button>
           </div>
         </div>
-      </div>
+      </section>
     </div>
   )
 }

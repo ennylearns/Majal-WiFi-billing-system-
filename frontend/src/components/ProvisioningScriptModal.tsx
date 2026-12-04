@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState, useEffect } from 'react'
 import {
   X,
   Copy,
@@ -7,8 +7,9 @@ import {
   Loader2,
   AlertCircle,
   RefreshCw,
-  ShieldCheck,
   Zap,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react'
 import type {
   ProvisioningCopyTarget,
@@ -29,6 +30,12 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
   onCopy,
 }) => {
   const { router, script, oneLiner, loading, error, copiedTarget } = provisioning
+  const [fallbackExpanded, setFallbackExpanded] = useState(!oneLiner)
+
+  useEffect(() => {
+    setFallbackExpanded(!oneLiner)
+  }, [router?.id, oneLiner])
+
   if (!router) return null
 
   const copiedCommand = copiedTarget === 'command'
@@ -38,74 +45,72 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-200"
+      className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
     >
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-gray-100 flex flex-col max-h-[90vh]">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 bg-gradient-to-r from-gray-50 via-indigo-50/20 to-purple-50/20">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center shadow-md text-white flex-shrink-0">
-              <Terminal className="w-5 h-5" />
+      <div className="bg-admin-surface rounded-[10px] w-full max-w-2xl overflow-hidden border border-admin-border flex flex-col max-h-[90vh]">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-admin-border bg-admin-canvas">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-control bg-admin-control border border-admin-border-strong flex items-center justify-center text-admin-text shrink-0">
+              <Terminal className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+            <div className="min-w-0">
+              <h2 className="font-display text-base font-semibold text-admin-text truncate">
                 Router Provisioning Script
               </h2>
-              <p className="text-xs text-gray-500">
-                Setup config for <span className="font-semibold text-gray-700">{router.name}</span>
-                {router.location && (
-                  <span className="ml-1 text-gray-400">({router.location})</span>
-                )}
+              <p className="text-xs text-admin-text-muted truncate">
+                Setup config for <span className="text-admin-text-secondary font-medium">{router.name}</span>
+                {router.location && <span className="ml-1">({router.location})</span>}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-xl transition-colors"
+            className="p-1.5 text-admin-text-muted hover:text-admin-text hover:bg-admin-control rounded-control transition-colors"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-6 py-5 overflow-y-auto space-y-5">
-          <div className="bg-gradient-to-br from-indigo-50/70 via-purple-50/40 to-white p-4 rounded-xl border border-indigo-100/80">
-            <h3 className="text-xs font-bold text-indigo-950 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-indigo-600" />
-              Winbox Setup Instructions
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div className="flex items-start gap-2.5 bg-white/80 backdrop-blur-sm p-3 rounded-lg border border-indigo-50 shadow-sm">
-                <span className="w-5 h-5 rounded-full bg-indigo-600 text-white font-bold flex items-center justify-center flex-shrink-0 text-[11px]">
+        <div className="px-5 py-5 overflow-y-auto space-y-5">
+          <div className="border-y border-admin-border py-3.5">
+            <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-3">
+              Winbox Setup Steps
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+              <div className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-badge bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-mono font-semibold flex items-center justify-center shrink-0 text-[11px]">
                   1
                 </span>
                 <div>
-                  <span className="font-semibold text-gray-800 block">Step 1: Connect</span>
-                  <span className="text-gray-600 leading-snug">
-                    Open <strong className="font-medium text-gray-900">Winbox</strong> and connect to your MikroTik router.
+                  <span className="font-medium text-admin-text block">Connect</span>
+                  <span className="text-admin-text-muted leading-snug">
+                    Open Winbox and connect to your MikroTik router.
                   </span>
                 </div>
               </div>
 
-              <div className="flex items-start gap-2.5 bg-white/80 backdrop-blur-sm p-3 rounded-lg border border-indigo-50 shadow-sm">
-                <span className="w-5 h-5 rounded-full bg-indigo-600 text-white font-bold flex items-center justify-center flex-shrink-0 text-[11px]">
+              <div className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-badge bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-mono font-semibold flex items-center justify-center shrink-0 text-[11px]">
                   2
                 </span>
                 <div>
-                  <span className="font-semibold text-gray-800 block">Step 2: Terminal</span>
-                  <span className="text-gray-600 leading-snug">
-                    In the left navigation menu, open <strong className="font-medium text-gray-900">New Terminal</strong>.
+                  <span className="font-medium text-admin-text block">New Terminal</span>
+                  <span className="text-admin-text-muted leading-snug">
+                    Open New Terminal from the left navigation menu.
                   </span>
                 </div>
               </div>
 
-              <div className="flex items-start gap-2.5 bg-white/80 backdrop-blur-sm p-3 rounded-lg border border-indigo-50 shadow-sm">
-                <span className="w-5 h-5 rounded-full bg-indigo-600 text-white font-bold flex items-center justify-center flex-shrink-0 text-[11px]">
+              <div className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-badge bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-mono font-semibold flex items-center justify-center shrink-0 text-[11px]">
                   3
                 </span>
                 <div>
-                  <span className="font-semibold text-gray-800 block">Step 3: Paste & Run</span>
-                  <span className="text-gray-600 leading-snug">
-                    Paste the script below into the terminal and press <strong className="font-medium text-gray-900">Enter</strong>.
+                  <span className="font-medium text-admin-text block">Paste & Run</span>
+                  <span className="text-admin-text-muted leading-snug">
+                    Paste the command or script below and press Enter.
                   </span>
                 </div>
               </div>
@@ -113,18 +118,23 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
           </div>
 
           {loading ? (
-            <div className="py-16 flex flex-col items-center justify-center gap-3 text-gray-500 bg-gray-50/50 rounded-xl border border-gray-100">
-              <Loader2 className="w-8 h-8 animate-spin text-indigo-500" />
-              <span className="text-sm font-medium">Loading provisioning script…</span>
+            <div className="py-14 flex flex-col items-center justify-center gap-3 text-admin-text-muted bg-admin-canvas rounded-control border border-admin-border">
+              <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
+              <span className="text-xs font-mono uppercase tracking-[0.05em]">
+                Loading provisioning script…
+              </span>
             </div>
           ) : error ? (
-            <div className="py-12 px-6 flex flex-col items-center justify-center gap-3 text-center bg-red-50/50 rounded-xl border border-red-100">
-              <AlertCircle className="w-8 h-8 text-red-500" />
-              <p className="text-sm font-medium text-red-800">Failed to load provisioning script</p>
-              <p className="text-xs text-red-600 max-w-md">{error}</p>
+            <div className="py-10 px-6 flex flex-col items-center justify-center gap-3 text-center bg-admin-danger-bg rounded-control border border-admin-danger/30">
+              <AlertCircle className="w-6 h-6 text-admin-danger" />
+              <p className="text-sm font-medium text-admin-text">
+                Failed to load provisioning script
+              </p>
+              <p className="text-xs text-admin-danger max-w-md">{error}</p>
               <button
+                type="button"
                 onClick={onRetry}
-                className="mt-2 inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700 transition-colors shadow-sm"
+                className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-admin-control border border-admin-border-strong text-admin-text text-xs font-medium rounded-control hover:border-admin-text/40 transition-colors"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Retry
@@ -133,91 +143,109 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
           ) : (
             <div className="space-y-5">
               {oneLiner && (
-                <div className="space-y-2 p-4 rounded-xl bg-gradient-to-br from-indigo-50/80 via-white to-emerald-50/50 border border-indigo-200/80 shadow-sm">
+                <div className="space-y-2.5 p-4 rounded-control bg-admin-canvas border border-admin-accent/40">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Zap className="w-4 h-4 text-indigo-600 flex-shrink-0" />
-                      <span className="text-xs font-bold text-indigo-950">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Zap className="w-3.5 h-3.5 text-admin-accent shrink-0" />
+                      <span className="text-xs font-medium text-admin-text">
                         Quick Setup (1-Line Command)
                       </span>
-                      <span className="text-[10px] px-2 py-0.5 bg-indigo-100 text-indigo-800 font-semibold rounded-full">
+                      <span className="text-[10px] font-mono uppercase tracking-[0.04em] px-2 py-0.5 rounded-badge bg-admin-accent-bg border border-admin-accent/30 text-admin-text">
                         Recommended
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => onCopy('command')}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-sm flex-shrink-0 ${
-                        copiedCommand
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-indigo-600 text-white hover:bg-indigo-700'
-                      }`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity shrink-0"
                     >
                       {copiedCommand ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                       {copiedCommand ? 'Copied!' : 'Copy Command'}
                     </button>
                   </div>
 
-                  <div className="relative group bg-gray-950 rounded-xl border border-indigo-900/60 overflow-hidden shadow-inner">
-                    <pre className="p-3.5 text-xs font-mono text-cyan-300 overflow-x-auto leading-relaxed selection:bg-indigo-500 selection:text-white">
+                  <div className="bg-black/50 rounded-control border border-admin-border overflow-hidden">
+                    <pre className="p-3.5 text-xs font-mono text-admin-text overflow-x-auto leading-relaxed">
                       <code>{oneLiner}</code>
                     </pre>
                   </div>
-                  <p className="text-[11px] text-indigo-900/75">
+                  <p className="text-[11px] text-admin-text-muted">
                     This link expires in 30 minutes and requires internet access on the MikroTik router.
                   </p>
                 </div>
               )}
 
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-gray-700">Generated RouterOS v7 Script</span>
-                    <span className="text-[10px] px-2 py-0.5 bg-emerald-100 text-emerald-800 font-medium rounded-full">
-                      Idempotent
-                    </span>
-                    {oneLiner && (
-                      <span className="text-[10px] px-2 py-0.5 bg-gray-100 text-gray-600 font-medium rounded-full">
+                <div className="flex items-center justify-between gap-2">
+                  {oneLiner ? (
+                    <button
+                      type="button"
+                      onClick={() => setFallbackExpanded((prev) => !prev)}
+                      aria-expanded={fallbackExpanded}
+                      className="flex items-center gap-2 flex-wrap text-left hover:opacity-90 transition-opacity"
+                    >
+                      {fallbackExpanded ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-admin-text-muted" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-admin-text-muted" />
+                      )}
+                      <span className="text-xs font-medium text-admin-text">
+                        Generated RouterOS v7 Script
+                      </span>
+                      <span className="text-[10px] font-mono uppercase tracking-[0.04em] px-2 py-0.5 rounded-badge bg-admin-accent-bg border border-admin-accent/30 text-admin-text">
+                        Idempotent
+                      </span>
+                      <span className="text-[10px] font-mono uppercase tracking-[0.04em] px-2 py-0.5 rounded-badge bg-admin-control border border-admin-border-strong text-admin-text-secondary">
                         Fallback
                       </span>
-                    )}
-                  </div>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-medium text-admin-text">
+                        Generated RouterOS v7 Script
+                      </span>
+                      <span className="text-[10px] font-mono uppercase tracking-[0.04em] px-2 py-0.5 rounded-badge bg-admin-accent-bg border border-admin-accent/30 text-admin-text">
+                        Idempotent
+                      </span>
+                    </div>
+                  )}
                   <button
+                    type="button"
                     onClick={() => onCopy('script')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-sm ${
-                      copiedScript
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-indigo-600 text-white hover:bg-indigo-700'
-                    }`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors"
                   >
-                    {copiedScript ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedScript ? <Check className="w-3.5 h-3.5 text-admin-accent" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedScript ? 'Copied!' : 'Copy Script'}
                   </button>
                 </div>
 
-                <div className="relative group bg-gray-950 rounded-xl border border-gray-800 overflow-hidden shadow-inner">
-                  <pre className="p-4 text-xs font-mono text-emerald-400 overflow-x-auto overflow-y-auto max-h-72 leading-relaxed selection:bg-indigo-500 selection:text-white">
-                    <code>{script}</code>
-                  </pre>
-                </div>
-                <p className="text-[11px] text-gray-500 italic">
-                  * Note: The script configures WireGuard tunnel, restricted API user, walled garden domains, and captive portal redirect.
-                </p>
+                {fallbackExpanded && (
+                  <>
+                    <div className="bg-admin-canvas rounded-control border border-admin-border overflow-hidden">
+                      <pre className="p-4 text-xs font-mono text-admin-text-secondary overflow-x-auto overflow-y-auto max-h-72 leading-relaxed">
+                        <code>{script}</code>
+                      </pre>
+                    </div>
+                    <p className="text-[11px] text-admin-text-muted">
+                      Configures WireGuard tunnel, restricted API user, walled garden domains, and captive portal redirect.
+                    </p>
+                  </>
+                )}
               </div>
             </div>
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-gray-100 bg-gray-50/60 flex items-center justify-between">
-          <div className="text-xs text-gray-500">
-            Click copy, then paste directly into Winbox Terminal.
+        <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex items-center justify-between gap-3">
+          <div className="text-xs text-admin-text-muted hidden sm:block">
+            Paste directly into Winbox Terminal.
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 ml-auto">
             <button
               type="button"
               onClick={onClose}
               aria-label="Close modal"
-              className="px-4 py-2 border border-gray-200 rounded-xl text-xs font-medium text-gray-700 hover:bg-gray-100 transition-colors"
+              className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
             >
               Close
             </button>
@@ -225,11 +253,7 @@ const ProvisioningScriptModal: React.FC<ProvisioningScriptModalProps> = ({
               type="button"
               disabled={!script || loading}
               onClick={() => onCopy('script')}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl text-white transition-all shadow-md disabled:opacity-50 disabled:cursor-not-allowed ${
-                copiedScript
-                  ? 'bg-emerald-600 hover:bg-emerald-700'
-                  : 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700'
-              }`}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
             >
               {copiedScript ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               {copiedScript ? 'Copied to Clipboard' : 'Copy to Clipboard'}

@@ -54,6 +54,8 @@ describe('UsersManagement Component', () => {
         pagination: { page: 1, limit: 10, total: 2, pages: 1 },
       },
     })
+    vi.mocked(adminAPI.getUserSessions).mockResolvedValue({ success: true, data: [] })
+    vi.mocked(adminAPI.getUserMacBindings).mockResolvedValue({ success: true, data: [] })
   })
 
   it('removes Export Users and Filters buttons', async () => {
@@ -64,14 +66,14 @@ describe('UsersManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getAllByText('John Doe')[0]).toBeInTheDocument()
+      expect(screen.getByText('John Doe')).toBeInTheDocument()
     })
 
     expect(screen.queryByText(/Export Users/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/^Filters$/i)).not.toBeInTheDocument()
   })
 
-  it('opens action menu on clicking MoreVertical button', async () => {
+  it('expands row inline to show sessions, MAC bindings, and account actions', async () => {
     render(
       <MemoryRouter>
         <UsersManagement />
@@ -79,16 +81,17 @@ describe('UsersManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getAllByText('John Doe')[0]).toBeInTheDocument()
+      expect(screen.getByText('John Doe')).toBeInTheDocument()
     })
 
-    const actionButtons = screen.getAllByRole('button', { name: /actions|more options/i })
-    fireEvent.click(actionButtons[0])
+    fireEvent.click(screen.getByText('John Doe'))
 
-    expect(screen.getAllByText(/View Session History/i)[0]).toBeInTheDocument()
-    expect(screen.getAllByText(/Terminate Active Sessions/i)[0]).toBeInTheDocument()
-    expect(screen.getAllByText(/Toggle Active\/Inactive|Deactivate User|Activate User/i)[0]).toBeInTheDocument()
-    expect(screen.getAllByText(/View MAC Bindings/i)[0]).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /deactivate account/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /terminate active sessions/i })).toBeInTheDocument()
+      expect(screen.getByText(/recent sessions \(0\)/i)).toBeInTheDocument()
+      expect(screen.getByText(/bound mac addresses \(0\)/i)).toBeInTheDocument()
+    })
   })
 
   it('terminates active sessions on clicking Terminate Active Sessions', async () => {
@@ -104,13 +107,12 @@ describe('UsersManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getAllByText('John Doe')[0]).toBeInTheDocument()
+      expect(screen.getByText('John Doe')).toBeInTheDocument()
     })
 
-    const actionButtons = screen.getAllByRole('button', { name: /actions|more options/i })
-    fireEvent.click(actionButtons[0])
+    fireEvent.click(screen.getByText('John Doe'))
 
-    const terminateBtn = screen.getAllByText(/Terminate Active Sessions/i)[0]
+    const terminateBtn = await screen.findByRole('button', { name: /terminate active sessions/i })
     fireEvent.click(terminateBtn)
 
     await waitFor(() => {
@@ -137,13 +139,12 @@ describe('UsersManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getAllByText('John Doe')[0]).toBeInTheDocument()
+      expect(screen.getByText('John Doe')).toBeInTheDocument()
     })
 
-    const actionButtons = screen.getAllByRole('button', { name: /actions|more options/i })
-    fireEvent.click(actionButtons[0])
+    fireEvent.click(screen.getByText('John Doe'))
 
-    const toggleBtn = screen.getAllByText(/Toggle Active\/Inactive|Deactivate User/i)[0]
+    const toggleBtn = await screen.findByRole('button', { name: /deactivate account/i })
     fireEvent.click(toggleBtn)
 
     await waitFor(() => {
@@ -151,7 +152,7 @@ describe('UsersManagement Component', () => {
     })
   })
 
-  it('fetches and displays session history in a modal/panel', async () => {
+  it('fetches and displays session history inline when expanding a row', async () => {
     vi.mocked(adminAPI.getUserSessions).mockResolvedValueOnce({
       success: true,
       data: [
@@ -185,23 +186,18 @@ describe('UsersManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getAllByText('John Doe')[0]).toBeInTheDocument()
+      expect(screen.getByText('John Doe')).toBeInTheDocument()
     })
 
-    const actionButtons = screen.getAllByRole('button', { name: /actions|more options/i })
-    fireEvent.click(actionButtons[0])
-
-    const viewSessionsBtn = screen.getAllByText(/View Session History/i)[0]
-    fireEvent.click(viewSessionsBtn)
+    fireEvent.click(screen.getByText('John Doe'))
 
     await waitFor(() => {
       expect(adminAPI.getUserSessions).toHaveBeenCalledWith('user-1')
       expect(screen.getByText('Daily 24h Plan')).toBeInTheDocument()
-      expect(screen.getByText(/Duration: 24h/i)).toBeInTheDocument()
     })
   })
 
-  it('fetches and displays MAC bindings in a modal/panel', async () => {
+  it('fetches and displays MAC bindings inline when expanding a row', async () => {
     vi.mocked(adminAPI.getUserMacBindings).mockResolvedValueOnce({
       success: true,
       data: [
@@ -219,14 +215,10 @@ describe('UsersManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getAllByText('John Doe')[0]).toBeInTheDocument()
+      expect(screen.getByText('John Doe')).toBeInTheDocument()
     })
 
-    const actionButtons = screen.getAllByRole('button', { name: /actions|more options/i })
-    fireEvent.click(actionButtons[0])
-
-    const viewMacBtn = screen.getAllByText(/View MAC Bindings/i)[0]
-    fireEvent.click(viewMacBtn)
+    fireEvent.click(screen.getByText('John Doe'))
 
     await waitFor(() => {
       expect(adminAPI.getUserMacBindings).toHaveBeenCalledWith('user-1')

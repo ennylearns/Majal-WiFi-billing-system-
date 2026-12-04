@@ -79,7 +79,7 @@ describe('PlansManagement Component and PlanModal', () => {
     })
   })
 
-  it('Plan modal fetches the router list via adminAPI.getRouters() on mount and disables submit button while loading', async () => {
+  it('fetches routers on mount and disables drawer submit button while loading', async () => {
     let resolveRouters: (value: any) => void
     const routersPromise = new Promise((resolve) => {
       resolveRouters = resolve
@@ -92,12 +92,11 @@ describe('PlansManagement Component and PlanModal', () => {
       expect(screen.getByText('Daily Pass')).toBeInTheDocument()
     })
 
-    const addPlanBtn = screen.getByRole('button', { name: /add plan/i })
-    fireEvent.click(addPlanBtn)
+    fireEvent.click(screen.getByRole('button', { name: /new plan/i }))
 
     expect(adminAPI.getRouters).toHaveBeenCalledTimes(1)
 
-    const submitBtn = screen.getByRole('button', { name: /save plan/i })
+    const submitBtn = screen.getByRole('button', { name: /create plan/i })
     expect(submitBtn).toBeDisabled()
 
     resolveRouters!({
@@ -117,22 +116,17 @@ describe('PlansManagement Component and PlanModal', () => {
       expect(screen.getByText('Daily Pass')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /add plan/i }))
+    fireEvent.click(screen.getByRole('button', { name: /new plan/i }))
 
-    await waitFor(() => {
-      expect(screen.getByLabelText(/^router$/i)).toBeInTheDocument()
-    })
-
-    const select = screen.getByLabelText(/^router$/i) as HTMLSelectElement
+    const select = (await screen.findByLabelText(/^router$/i)) as HTMLSelectElement
     expect(select).toBeRequired()
 
     expect(screen.getByText('Nairobi Main — HQ Server Room')).toBeInTheDocument()
     expect(screen.getByText('Mombasa Branch — Branch 2')).toBeInTheDocument()
-
     expect(screen.queryByText(/advanced settings/i)).not.toBeInTheDocument()
   })
 
-  it('sends routerId in create payload and requires router to be selected', async () => {
+  it('sends routerId in create payload', async () => {
     vi.mocked(adminAPI.createPlan).mockResolvedValueOnce({
       success: true,
       data: { ...mockPlans[0], id: 'plan-new' },
@@ -144,16 +138,14 @@ describe('PlansManagement Component and PlanModal', () => {
       expect(screen.getByText('Daily Pass')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /add plan/i }))
+    fireEvent.click(screen.getByRole('button', { name: /new plan/i }))
 
-    await waitFor(() => {
-      expect(screen.getByLabelText(/^router$/i)).toBeInTheDocument()
-    })
+    const select = (await screen.findByLabelText(/^router$/i)) as HTMLSelectElement
 
-    fireEvent.change(screen.getByPlaceholderText(/e\.g\., Premium 24 Hours/i), {
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\., 24-Hour Unlimited/i), {
       target: { value: 'New Test Plan' },
     })
-    fireEvent.change(screen.getByPlaceholderText('100'), {
+    fireEvent.change(screen.getByPlaceholderText('500'), {
       target: { value: '250' },
     })
     fireEvent.change(screen.getByPlaceholderText('24'), {
@@ -166,13 +158,10 @@ describe('PlansManagement Component and PlanModal', () => {
       target: { value: '50Mbps' },
     })
 
-    const select = screen.getByLabelText(/^router$/i) as HTMLSelectElement
-    expect(select.value).toBe('')
-
     fireEvent.change(select, { target: { value: 'router-2' } })
     expect(select.value).toBe('router-2')
 
-    fireEvent.click(screen.getByRole('button', { name: /save plan/i }))
+    fireEvent.click(screen.getByRole('button', { name: /create plan/i }))
 
     await waitFor(() => {
       expect(adminAPI.createPlan).toHaveBeenCalledWith({
@@ -187,7 +176,7 @@ describe('PlansManagement Component and PlanModal', () => {
     })
   })
 
-  it('pre-selects plan current router when opened in edit modal and sends updated routerId on update', async () => {
+  it('pre-selects plan current router when opened in edit drawer and sends updated routerId on update', async () => {
     vi.mocked(adminAPI.updatePlan).mockResolvedValueOnce({
       success: true,
       data: mockPlans[0],
@@ -199,14 +188,9 @@ describe('PlansManagement Component and PlanModal', () => {
       expect(screen.getByText('Daily Pass')).toBeInTheDocument()
     })
 
-    const editBtn = screen.getByTitle('Edit plan')
-    fireEvent.click(editBtn)
+    fireEvent.click(screen.getByRole('button', { name: /edit daily pass/i }))
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /edit internet plan/i })).toBeInTheDocument()
-    })
-
-    const select = screen.getByLabelText(/^router$/i) as HTMLSelectElement
+    const select = (await screen.findByLabelText(/^router$/i)) as HTMLSelectElement
     expect(select.value).toBe('router-1')
 
     fireEvent.change(select, { target: { value: 'router-2' } })

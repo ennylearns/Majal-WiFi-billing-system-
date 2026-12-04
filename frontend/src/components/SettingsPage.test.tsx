@@ -4,59 +4,44 @@ import { describe, it, expect } from 'vitest'
 import SettingsPage from './SettingsPage'
 
 describe('SettingsPage Component', () => {
-  it('renders General tab fields as read-only without Save buttons', () => {
+  it('renders General section fields as read-only without Save buttons', () => {
     render(
       <MemoryRouter>
         <SettingsPage />
       </MemoryRouter>
     )
 
-    const businessNameInput = screen.getByLabelText(/business \/ system name/i)
-    expect(businessNameInput).toHaveAttribute('readOnly')
-
-    const companyNameInput = screen.getByLabelText(/company name/i)
-    expect(companyNameInput).toHaveAttribute('readOnly')
-
-    const supportEmailInput = screen.getByLabelText(/support email/i)
-    expect(supportEmailInput).toHaveAttribute('readOnly')
-
+    expect(screen.getByText(/business \/ system name/i)).toBeInTheDocument()
+    expect(screen.getByText(/company name/i)).toBeInTheDocument()
+    expect(screen.getByText(/support email/i)).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument()
   })
 
-  it('renders Bachs tab as read-only with masked keys and no Save button', () => {
+  it('renders Bachs section as read-only with masked keys and no Save button', () => {
     render(
       <MemoryRouter>
         <SettingsPage />
       </MemoryRouter>
     )
 
-    const bachsTab = screen.getByRole('button', { name: /bachs/i })
-    fireEvent.click(bachsTab)
+    fireEvent.click(screen.getByRole('button', { name: /bachs/i }))
 
-    const apiKeyInput = screen.getByLabelText(/BACHS_API_KEY/i)
-    expect(apiKeyInput).toHaveAttribute('readOnly')
-    expect(apiKeyInput).toHaveValue('••••••••••••••••••••••••••••••••')
-
-    const webhookSecretInput = screen.getByLabelText(/BACHS_WEBHOOK_SECRET/i)
-    expect(webhookSecretInput).toHaveAttribute('readOnly')
-    expect(webhookSecretInput).toHaveValue('••••••••••••••••••••••••••••••••')
-
-    const webhookInput = screen.getByLabelText(/webhook url/i)
-    expect(webhookInput).toHaveAttribute('readOnly')
-    expect(webhookInput).toHaveValue('/api/public/payment/webhook')
-
+    expect(screen.getByText('BACHS_API_KEY')).toBeInTheDocument()
+    expect(screen.getByText('BACHS_WEBHOOK_SECRET')).toBeInTheDocument()
+    expect(screen.getAllByText('••••••••••••••••••••••••••••••••')).toHaveLength(2)
+    expect(screen.getAllByText('/api/public/payment/webhook').length).toBeGreaterThanOrEqual(1)
     expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument()
   })
 
-  it('renders Router tab as a navigational card linking to /admin/routers with no form or Test Connection button', () => {
+  it('renders Router section linking to /admin/routers with no form or Test Connection button', () => {
     render(
       <MemoryRouter>
         <SettingsPage />
       </MemoryRouter>
     )
 
-    const routerTab = screen.getByRole('button', { name: /router/i })
-    fireEvent.click(routerTab)
+    fireEvent.click(screen.getByRole('button', { name: /routers/i }))
 
     const navLink = screen.getByRole('link', { name: /routers/i })
     expect(navLink).toHaveAttribute('href', '/admin/routers')
@@ -65,13 +50,11 @@ describe('SettingsPage Component', () => {
     expect(screen.queryByLabelText(/api port/i)).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument()
-
     expect(screen.queryByRole('button', { name: /test connection/i })).not.toBeInTheDocument()
-
     expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument()
   })
 
-  it('does not render Security or Database tab entries or panels', () => {
+  it('does not render Security or Database section entries or panels', () => {
     render(
       <MemoryRouter>
         <SettingsPage />
