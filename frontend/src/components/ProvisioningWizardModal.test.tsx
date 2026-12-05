@@ -456,4 +456,63 @@ describe('ProvisioningWizardModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /go to router/i }))
     expect(onGoToRouter).toHaveBeenCalledTimes(1)
   })
+
+  it('reflects reconfigure mode cleanly in header, stepper, and Step 3/4 navigation', () => {
+    const { rerender } = render(
+      <ProvisioningWizardModal
+        {...baseProps}
+        wizard={{
+          ...baseWizard,
+          mode: 'reconfigure',
+          step: 'configure',
+          router: mockRouter,
+          checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Router provisioned' },
+          configure: {
+            ...baseWizard.configure,
+            interfaces: [
+              { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+              { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge-majal-hotspot' },
+              { name: 'wlan1', type: 'wlan', running: true, isWan: false, currentBridge: 'bridge-majal-hotspot' },
+            ],
+            selectedPorts: ['ether2', 'wlan1'],
+            antiShare: true,
+          },
+        }}
+      />
+    )
+
+    expect(screen.getByRole('heading', { name: /reconfigure router/i })).toBeInTheDocument()
+    const nav = screen.getByRole('navigation', { name: /provisioning steps/i })
+    const configureStep = within(nav).getByText('Configure').closest('[aria-current]')
+    expect(configureStep).toHaveAttribute('aria-current', 'step')
+    expect(screen.queryByRole('button', { name: /back/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /ether2/i })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /wlan1/i })).toBeChecked()
+    expect(screen.getByRole('switch', { name: /anti-share/i })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('button', { name: /finish setup/i })).toBeEnabled()
+
+    rerender(
+      <ProvisioningWizardModal
+        {...baseProps}
+        wizard={{
+          ...baseWizard,
+          mode: 'reconfigure',
+          step: 'done',
+          router: mockRouter,
+          readiness: {
+            status: 'done',
+            error: null,
+            result: {
+              status: 'online',
+              ready: true,
+              message: 'All 5 checks passed',
+            },
+          },
+        }}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: /add another/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /go to router/i })).toBeInTheDocument()
+  })
 })

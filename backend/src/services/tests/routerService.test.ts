@@ -41,14 +41,15 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     assert.ok(defaultRouterService instanceof RouterService);
   });
 
-  test('listRouters returns routers sorted by createdAt descending with provisioning status', async () => {
+  test('listRouters returns routers sorted by createdAt descending with all 5 provisioning lifecycle states', async () => {
     const recentHandshake = new Date(Date.now() - 30_000);
     const staleHandshake = new Date(Date.now() - 10 * 60_000);
     const mockRouters = [
-      { id: 'r1', name: 'Online Router', isActive: true, wgPublicKey: 'pk-online', createdAt: new Date() },
-      { id: 'r2', name: 'Pending Router', isActive: true, wgPublicKey: 'pk-pending', createdAt: new Date() },
-      { id: 'r3', name: 'Offline Router', isActive: true, wgPublicKey: 'pk-offline', createdAt: new Date() },
-      { id: 'r4', name: 'Inactive Router', isActive: false, wgPublicKey: 'pk-inactive', createdAt: new Date() },
+      { id: 'r1', name: 'Online Router', isActive: true, wgPublicKey: 'pk-online', configuredAt: new Date(), createdAt: new Date() },
+      { id: 'r2', name: 'Unconfigured Router', isActive: true, wgPublicKey: 'pk-unconfigured', configuredAt: null, createdAt: new Date() },
+      { id: 'r3', name: 'Pending Router', isActive: true, wgPublicKey: 'pk-pending', configuredAt: null, createdAt: new Date() },
+      { id: 'r4', name: 'Offline Router', isActive: true, wgPublicKey: 'pk-offline', configuredAt: new Date(), createdAt: new Date() },
+      { id: 'r5', name: 'Inactive Router', isActive: false, wgPublicKey: 'pk-inactive', configuredAt: new Date(), createdAt: new Date() },
     ];
     let queryArgs: any;
     mockPrisma.router.findMany = async (args: any) => {
@@ -57,6 +58,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     };
 
     fakeWireguard.setHandshake('pk-online', recentHandshake);
+    fakeWireguard.setHandshake('pk-unconfigured', recentHandshake);
     fakeWireguard.setHandshake('pk-pending', null);
     fakeWireguard.setHandshake('pk-offline', staleHandshake);
 
@@ -64,11 +66,14 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     assert.deepEqual(queryArgs, { orderBy: { createdAt: 'desc' } });
     assert.equal(result[0].provisioningStatus, 'online');
     assert.equal(result[0].tunnelConnected, true);
-    assert.equal(result[1].provisioningStatus, 'pending');
-    assert.equal(result[1].tunnelConnected, false);
-    assert.equal(result[2].provisioningStatus, 'offline');
-    assert.equal(result[2].lastHandshakeAt, staleHandshake.toISOString());
-    assert.equal(result[3].provisioningStatus, 'inactive');
+    assert.equal(result[1].provisioningStatus, 'unconfigured');
+    assert.equal(result[1].tunnelConnected, true);
+    assert.equal(result[1].lastHandshakeAt, recentHandshake.toISOString());
+    assert.equal(result[2].provisioningStatus, 'pending');
+    assert.equal(result[2].tunnelConnected, false);
+    assert.equal(result[3].provisioningStatus, 'offline');
+    assert.equal(result[3].lastHandshakeAt, staleHandshake.toISOString());
+    assert.equal(result[4].provisioningStatus, 'inactive');
   });
 
   test('listRouters degrades gracefully when WireGuard handshake lookup fails', async () => {

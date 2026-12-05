@@ -36,7 +36,12 @@ export type TestConnectionStatus =
   | 'auth_failed'
   | 'unreachable';
 
-export type RouterProvisioningStatus = 'online' | 'pending' | 'offline' | 'inactive';
+export type RouterProvisioningStatus =
+  | 'online'
+  | 'unconfigured'
+  | 'pending'
+  | 'offline'
+  | 'inactive';
 
 export type RouterWithStatus = Router & {
   tunnelConnected: boolean;
@@ -212,7 +217,7 @@ export class RouterService {
           ...router,
           tunnelConnected: false,
           lastHandshakeAt: null,
-          provisioningStatus: 'online' as const,
+          provisioningStatus: router.configuredAt ? ('online' as const) : ('unconfigured' as const),
         };
       }
 
@@ -222,7 +227,7 @@ export class RouterService {
           ...router,
           tunnelConnected: true,
           lastHandshakeAt: status.lastHandshakeTime ? status.lastHandshakeTime.toISOString() : null,
-          provisioningStatus: 'online' as const,
+          provisioningStatus: router.configuredAt ? ('online' as const) : ('unconfigured' as const),
         };
       }
 

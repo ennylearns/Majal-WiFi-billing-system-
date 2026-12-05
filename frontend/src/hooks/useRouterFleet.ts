@@ -72,6 +72,8 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
     checkRouterReadiness: module.checkRouterReadiness,
     testRouterConnection: module.testRouterConnection,
     openProvisioning: module.openProvisioning,
+    resumeSetup: module.resumeSetup,
+    reconfigureRouter: module.reconfigureRouter,
     closeProvisioning: module.closeProvisioning,
     retryProvisioning: module.retryProvisioning,
     copyProvisioning: module.copyProvisioning,
