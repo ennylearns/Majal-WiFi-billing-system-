@@ -4,6 +4,7 @@ import type {
   Router,
   RouterDiagnosticStatus,
   RouterInterface,
+  RouterReadinessChecks,
 } from '../../types'
 
 export type RouterModalMode = 'create' | 'edit'
@@ -13,6 +14,7 @@ export type DeleteRouterOutcome = 'deleted' | 'deactivated'
 export type UnifiedRouterStatus =
   | 'online'
   | 'pending'
+  | 'unconfigured'
   | 'offline'
   | 'inactive'
   | 'auth_failed'
@@ -21,6 +23,10 @@ export type UnifiedRouterStatus =
 export type TunnelDiagnosticResult = {
   status: RouterDiagnosticStatus
   message: string
+  ready?: boolean
+  boardModel?: string | null
+  routerOsVersion?: string | null
+  checks?: RouterReadinessChecks
 }
 
 export type TunnelDiagnosticState =
@@ -55,7 +61,7 @@ export interface RouterFleetTransport {
   createRouter(data: CreateRouterData): Promise<Router>
   updateRouter(id: string, data: UpdateRouterData): Promise<Router>
   deleteRouter(id: string): Promise<DeleteRouterOutcome>
-  testRouterConnection(id: string): Promise<TunnelDiagnosticResult>
+  checkRouterReadiness(id: string): Promise<TunnelDiagnosticResult>
   getProvisionScript(id: string): Promise<ProvisioningScriptPayload>
   getRouterInterfaces(id: string): Promise<RouterInterface[]>
   configureHotspot(id: string, payload: ConfigureHotspotPayload): Promise<Router>
@@ -108,6 +114,12 @@ export type WizardConfigureState = {
   submitError: string | null
 }
 
+export type WizardReadinessState = {
+  status: 'idle' | 'checking' | 'done'
+  result: TunnelDiagnosticResult | null
+  error: string | null
+}
+
 export type ProvisioningWizardState = {
   open: boolean
   step: ProvisioningWizardStep
@@ -120,6 +132,7 @@ export type ProvisioningWizardState = {
   copiedTarget: ProvisioningCopyTarget | null
   checkIn: WizardCheckInState
   configure: WizardConfigureState
+  readiness: WizardReadinessState
 }
 
 export type LoadInterfacesResult =
@@ -142,6 +155,7 @@ export type RouterFleetSnapshot = {
   routers: Router[]
   rows: RouterFleetRow[]
   diagnostics: Record<string, TunnelDiagnosticState>
+  highlightedRouterId: string | null
   loading: boolean
   refreshing: boolean
   modalOpen: boolean
@@ -166,6 +180,7 @@ export interface RouterFleetModule {
   toggleAdvancedSettings(): void
   submitForm(): Promise<SubmitRouterResult>
   deleteRouter(routerId: string): Promise<DeleteRouterResult>
+  checkRouterReadiness(routerId: string): Promise<TunnelDiagnosticResult>
   testRouterConnection(routerId: string): Promise<TunnelDiagnosticResult>
   openProvisioning(router: ProvisioningRouterTarget): Promise<LoadProvisioningResult>
   closeProvisioning(): void
@@ -176,4 +191,7 @@ export interface RouterFleetModule {
   toggleHotspotPort(portName: string): void
   setWizardAntiShare(enabled: boolean): void
   submitHotspotConfiguration(): Promise<ConfigureHotspotResult>
+  runWizardReadiness(): Promise<TunnelDiagnosticResult>
+  addAnotherRouter(): void
+  goToRouter(): Promise<LoadRoutersResult>
 }

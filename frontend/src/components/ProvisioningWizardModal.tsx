@@ -17,6 +17,7 @@ import {
   Zap,
 } from 'lucide-react'
 import RouterFormFields from './RouterFormFields'
+import RouterReadinessChecklist from './RouterReadinessChecklist'
 import type {
   ProvisioningCopyTarget,
   ProvisioningWizardState,
@@ -41,6 +42,9 @@ interface ProvisioningWizardModalProps {
   onTogglePort: (portName: string) => void
   onToggleAntiShare: (enabled: boolean) => void
   onFinishSetup: () => void
+  onRerunReadiness: () => void
+  onAddAnother: () => void
+  onGoToRouter: () => void
 }
 
 const WIZARD_STEPS: Array<{ key: ProvisioningWizardStep; number: number; label: string }> = [
@@ -112,6 +116,9 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
   onTogglePort,
   onToggleAntiShare,
   onFinishSetup,
+  onRerunReadiness,
+  onAddAnother,
+  onGoToRouter,
 }) => {
   const {
     open,
@@ -125,6 +132,7 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
     copiedTarget,
     checkIn,
     configure,
+    readiness,
   } = wizard
   const [fallbackExpanded, setFallbackExpanded] = useState(!oneLiner)
 
@@ -692,24 +700,124 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
 
         {step === 'done' && (
           <>
-            <div className="px-5 py-8 flex-1 space-y-3">
-              <h3 className="font-display text-sm font-semibold text-admin-text">
-                Router Ready
-              </h3>
-              <p className="text-xs text-admin-text-secondary leading-relaxed">
-                Live Router Readiness verification and Captive Portal QR code sharing for{' '}
-                <span className="font-medium text-admin-text">{router?.name}</span> will appear in
-                this step.
-              </p>
+            <div className="px-5 py-5 overflow-y-auto flex-1 space-y-5">
+              {readiness.status === 'checking' ? (
+                <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-control bg-admin-canvas border border-admin-border">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Loader2 className="w-4 h-4 animate-spin text-admin-accent shrink-0" />
+                    <div className="min-w-0">
+                      <span className="text-xs font-semibold text-admin-text block">
+                        Running Router Readiness checks…
+                      </span>
+                      <span className="text-[11px] text-admin-text-muted block truncate">
+                        Verifying tunnel, RouterOS API, Hotspot, redirect, and login.html on{' '}
+                        {router?.name}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : readiness.result?.ready ? (
+                <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-control bg-admin-accent-bg/60 border border-admin-accent/40">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <CheckCircle2 className="w-4 h-4 text-admin-accent shrink-0" />
+                    <div className="min-w-0">
+                      <h3 className="font-display text-sm font-semibold text-admin-text">
+                        Router Ready
+                      </h3>
+                      <p className="text-[11px] text-admin-text-secondary truncate">
+                        {readiness.result.message}
+                        {readiness.result.boardModel && (
+                          <span className="ml-1.5 font-mono">
+                            ({[readiness.result.boardModel, readiness.result.routerOsVersion].filter(Boolean).join(' · ')})
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-mono uppercase tracking-[0.05em] px-2 py-0.5 rounded-badge bg-admin-accent text-admin-accent-on shrink-0">
+                    5 / 5 Ready
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-control bg-admin-warning-bg border border-admin-warning/30">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <AlertTriangle className="w-4 h-4 text-admin-warning shrink-0" />
+                    <div className="min-w-0">
+                      <h3 className="font-display text-sm font-semibold text-admin-text">
+                        Router Readiness Incomplete
+                      </h3>
+                      <p className="text-[11px] text-admin-text-secondary truncate">
+                        {readiness.result?.message ||
+                          readiness.error ||
+                          'One or more readiness checks require attention'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-mono uppercase tracking-[0.05em] px-2 py-0.5 rounded-badge bg-admin-control border border-admin-border-strong text-admin-warning shrink-0">
+                    Attention
+                  </span>
+                </div>
+              )}
+
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary">
+                    Router Readiness Checks
+                  </span>
+                  <button
+                    type="button"
+                    disabled={readiness.status === 'checking'}
+                    onClick={onRerunReadiness}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${readiness.status === 'checking' ? 'animate-spin' : ''}`}
+                    />
+                    Run again
+                  </button>
+                </div>
+
+                {readiness.result?.checks ? (
+                  <RouterReadinessChecklist checks={readiness.result.checks} />
+                ) : readiness.status === 'checking' ? (
+                  <div className="py-10 flex flex-col items-center justify-center gap-3 text-admin-text-muted bg-admin-canvas rounded-control border border-admin-border">
+                    <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
+                    <span className="text-xs font-mono uppercase tracking-[0.05em]">
+                      Inspecting live router state…
+                    </span>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs text-admin-danger">
+                    {readiness.result?.message || readiness.error || 'Readiness check did not return details'}
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex items-center justify-end gap-2">
+
+            <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={onClose}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
+                onClick={onAddAnother}
+                className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
               >
-                Done
+                Add another
               </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={onGoToRouter}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
+                >
+                  Go to router
+                </button>
+              </div>
             </div>
           </>
         )}

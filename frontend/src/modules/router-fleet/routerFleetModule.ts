@@ -23,6 +23,7 @@ import type {
   UpdateRouterData,
   WizardCheckInState,
   WizardConfigureState,
+  WizardReadinessState,
 } from './types'
 
 export interface RouterFleetModuleDeps {
@@ -61,6 +62,12 @@ const INITIAL_CONFIGURE: WizardConfigureState = {
   submitError: null,
 }
 
+const INITIAL_READINESS: WizardReadinessState = {
+  status: 'idle',
+  result: null,
+  error: null,
+}
+
 const INITIAL_WIZARD: ProvisioningWizardState = {
   open: false,
   step: 'identify',
@@ -73,12 +80,14 @@ const INITIAL_WIZARD: ProvisioningWizardState = {
   copiedTarget: null,
   checkIn: INITIAL_CHECKIN,
   configure: INITIAL_CONFIGURE,
+  readiness: INITIAL_READINESS,
 }
 
 const INITIAL_SNAPSHOT: RouterFleetSnapshot = {
   routers: [],
   rows: [],
   diagnostics: {},
+  highlightedRouterId: null,
   loading: true,
   refreshing: false,
   modalOpen: false,
@@ -105,6 +114,9 @@ function deriveUnifiedRouterStatus(
   }
   if (diagnostic.status === 'tunnel_offline') {
     return router.lastHandshakeAt ? 'offline' : 'pending'
+  }
+  if (diagnostic.status === 'unconfigured') {
+    return 'unconfigured'
   }
   if (diagnostic.status === 'online') {
     return 'online'
@@ -239,6 +251,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
   let checkInPollCancel: (() => void) | null = null
   let provisioningRequestId = 0
   let interfacesRequestId = 0
+  let readinessRequestId = 0
   let checkInPollSessionId = 0
 
   function bumpRouterTestVersion(routerId: string): number {
@@ -323,7 +336,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
 
     let result: TunnelDiagnosticResult
     try {
-      result = await deps.transport.testRouterConnection(routerId)
+      result = await deps.transport.checkRouterReadiness(routerId)
     } catch (error) {
       result = {
         status: 'unreachable',
@@ -341,7 +354,11 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       return
     }
 
-    if (result.status === 'online') {
+    const isCheckInConnected = result.checks
+      ? result.checks.tunnel.passed && result.checks.api.passed
+      : result.status === 'online' || result.status === 'unconfigured'
+
+    if (isCheckInConnected) {
       bumpRouterTestVersion(routerId)
       commit({
         diagnostics: {
@@ -352,7 +369,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
           ...snapshot.wizard,
           checkIn: {
             status: 'connected',
-            diagnosticStatus: 'online',
+            diagnosticStatus: result.status,
             message: result.message,
           },
         },
@@ -383,6 +400,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
     stopCheckInPolling()
     provisioningRequestId += 1
     interfacesRequestId += 1
+    readinessRequestId += 1
     const requestId = provisioningRequestId
     const pollSessionId = checkInPollSessionId
     const target = toProvisioningTarget(router)
@@ -403,6 +421,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
         copiedTarget: null,
         checkIn: INITIAL_CHECKIN,
         configure: INITIAL_CONFIGURE,
+        readiness: INITIAL_READINESS,
       },
     })
     try {
@@ -439,7 +458,10 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
     }
   }
 
-  async function fetchFleet(mode: 'load' | 'refresh'): Promise<LoadRoutersResult> {
+  async function fetchFleet(
+    mode: 'load' | 'refresh',
+    options?: { preserveHighlight?: boolean }
+  ): Promise<LoadRoutersResult> {
     if (mode === 'refresh') {
       commit({ refreshing: true })
     }
@@ -452,7 +474,12 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
         routers,
         loading: false,
         refreshing: false,
-        ...(mode === 'refresh' ? { diagnostics: {} } : {}),
+        ...(mode === 'refresh'
+          ? {
+              diagnostics: {},
+              ...(options?.preserveHighlight ? {} : { highlightedRouterId: null }),
+            }
+          : {}),
       })
       return { ok: true, routers }
     } catch (error) {
@@ -545,6 +572,118 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
     }
   }
 
+  async function runReadinessForTarget(routerId: string): Promise<TunnelDiagnosticResult> {
+    if (disposed) {
+      return { status: 'unreachable', message: 'Module disposed', ready: false }
+    }
+    readinessRequestId += 1
+    const requestId = readinessRequestId
+    const epoch = fleetEpoch
+    const version = bumpRouterTestVersion(routerId)
+    commit({
+      wizard: {
+        ...snapshot.wizard,
+        readiness: {
+          status: 'checking',
+          result: null,
+          error: null,
+        },
+      },
+    })
+
+    let result: TunnelDiagnosticResult
+    try {
+      result = await deps.transport.checkRouterReadiness(routerId)
+    } catch (error) {
+      result = {
+        status: 'unreachable',
+        message: getErrorMessage(error, 'Failed to check router readiness'),
+        ready: false,
+      }
+    }
+
+    if (
+      disposed ||
+      requestId !== readinessRequestId ||
+      !snapshot.wizard.open ||
+      snapshot.wizard.step !== 'done' ||
+      snapshot.wizard.router?.id !== routerId
+    ) {
+      return result
+    }
+
+    const nextDiagnostics =
+      epoch === fleetEpoch && routerTestVersions.get(routerId) === version
+        ? { ...snapshot.diagnostics, [routerId]: result }
+        : snapshot.diagnostics
+
+    commit({
+      diagnostics: nextDiagnostics,
+      wizard: {
+        ...snapshot.wizard,
+        readiness: {
+          status: 'done',
+          result,
+          error: result.status === 'unreachable' && !result.checks ? result.message : null,
+        },
+      },
+    })
+    return result
+  }
+
+  async function runFleetReadinessCheck(routerId: string): Promise<TunnelDiagnosticResult> {
+    if (disposed) {
+      return { status: 'unreachable', message: 'Module disposed', ready: false }
+    }
+    const epoch = fleetEpoch
+    const version = bumpRouterTestVersion(routerId)
+    commit({
+      diagnostics: {
+        ...snapshot.diagnostics,
+        [routerId]: { status: 'testing' },
+      },
+    })
+    let result: TunnelDiagnosticResult
+    try {
+      result = await deps.transport.checkRouterReadiness(routerId)
+    } catch (error) {
+      result = {
+        status: 'unreachable',
+        message: getErrorMessage(error, 'Network error'),
+      }
+    }
+    if (!disposed && epoch === fleetEpoch && routerTestVersions.get(routerId) === version) {
+      commit({
+        diagnostics: {
+          ...snapshot.diagnostics,
+          [routerId]: result,
+        },
+      })
+    }
+    return result
+  }
+
+  function resetWizardToIdentify() {
+    cancelCopyResetTimer()
+    stopCheckInPolling()
+    provisioningRequestId += 1
+    interfacesRequestId += 1
+    readinessRequestId += 1
+    commit({
+      modalOpen: false,
+      modalMode: 'create',
+      editingRouterId: null,
+      formValues: { ...EMPTY_FORM },
+      showAdvancedSettings: false,
+      submitting: false,
+      wizard: {
+        ...INITIAL_WIZARD,
+        open: true,
+        step: 'identify',
+      },
+    })
+  }
+
   return {
     getSnapshot() {
       return snapshot
@@ -561,6 +700,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       disposed = true
       provisioningRequestId += 1
       interfacesRequestId += 1
+      readinessRequestId += 1
       cancelCopyResetTimer()
       stopCheckInPolling()
       listeners.clear()
@@ -578,23 +718,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       if (disposed) {
         return
       }
-      cancelCopyResetTimer()
-      stopCheckInPolling()
-      provisioningRequestId += 1
-      interfacesRequestId += 1
-      commit({
-        modalOpen: false,
-        modalMode: 'create',
-        editingRouterId: null,
-        formValues: { ...EMPTY_FORM },
-        showAdvancedSettings: false,
-        submitting: false,
-        wizard: {
-          ...INITIAL_WIZARD,
-          open: true,
-          step: 'identify',
-        },
-      })
+      resetWizardToIdentify()
     },
 
     openEditModal(router: Router) {
@@ -772,36 +896,12 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       }
     },
 
-    async testRouterConnection(routerId: string): Promise<TunnelDiagnosticResult> {
-      if (disposed) {
-        return { status: 'unreachable', message: 'Module disposed' }
-      }
-      const epoch = fleetEpoch
-      const version = bumpRouterTestVersion(routerId)
-      commit({
-        diagnostics: {
-          ...snapshot.diagnostics,
-          [routerId]: { status: 'testing' },
-        },
-      })
-      let result: TunnelDiagnosticResult
-      try {
-        result = await deps.transport.testRouterConnection(routerId)
-      } catch (error) {
-        result = {
-          status: 'unreachable',
-          message: getErrorMessage(error, 'Network error'),
-        }
-      }
-      if (!disposed && epoch === fleetEpoch && routerTestVersions.get(routerId) === version) {
-        commit({
-          diagnostics: {
-            ...snapshot.diagnostics,
-            [routerId]: result,
-          },
-        })
-      }
-      return result
+    checkRouterReadiness(routerId: string): Promise<TunnelDiagnosticResult> {
+      return runFleetReadinessCheck(routerId)
+    },
+
+    testRouterConnection(routerId: string): Promise<TunnelDiagnosticResult> {
+      return runFleetReadinessCheck(routerId)
     },
 
     openProvisioning(router: ProvisioningRouterTarget) {
@@ -814,6 +914,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       }
       provisioningRequestId += 1
       interfacesRequestId += 1
+      readinessRequestId += 1
       cancelCopyResetTimer()
       stopCheckInPolling()
       commit({
@@ -903,12 +1004,17 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
         return true
       }
       if (snapshot.wizard.step === 'configure') {
+        const routerId = snapshot.wizard.router?.id
         commit({
           wizard: {
             ...snapshot.wizard,
             step: 'done',
+            readiness: INITIAL_READINESS,
           },
         })
+        if (routerId) {
+          void runReadinessForTarget(routerId)
+        }
         return true
       }
       return false
@@ -1042,8 +1148,10 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
               submitting: false,
               submitError: null,
             },
+            readiness: INITIAL_READINESS,
           },
         })
+        void runReadinessForTarget(routerId)
         await syncFleetAfterMutation(nextRouters)
         return { ok: true, router: updated }
       } catch (error) {
@@ -1063,6 +1171,45 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
         })
         return { ok: false, error: message }
       }
+    },
+
+    runWizardReadiness() {
+      const routerId = snapshot.wizard.router?.id
+      if (disposed || !snapshot.wizard.open || snapshot.wizard.step !== 'done' || !routerId) {
+        return Promise.resolve({
+          status: 'unreachable' as const,
+          message: 'No router selected for readiness check',
+          ready: false,
+        })
+      }
+      return runReadinessForTarget(routerId)
+    },
+
+    addAnotherRouter() {
+      if (disposed) {
+        return
+      }
+      resetWizardToIdentify()
+    },
+
+    async goToRouter() {
+      if (disposed) {
+        return { ok: false, error: 'Module disposed' }
+      }
+      const targetId = snapshot.wizard.router?.id ?? null
+      provisioningRequestId += 1
+      interfacesRequestId += 1
+      readinessRequestId += 1
+      cancelCopyResetTimer()
+      stopCheckInPolling()
+      commit({
+        formValues: { ...EMPTY_FORM },
+        showAdvancedSettings: false,
+        submitting: false,
+        highlightedRouterId: targetId,
+        wizard: INITIAL_WIZARD,
+      })
+      return fetchFleet('refresh', { preserveHighlight: true })
     },
   }
 }

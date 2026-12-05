@@ -472,6 +472,120 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     assert.equal(fileSet?.params?.[0], '=.id=*F1');
     assert.ok(fileSet?.params?.[1].includes('https://wifi.majal.test/?routerId=r-123'));
   });
+
+  test('inspectReadiness queries system resource, hotspot bridge/ports, walled garden/profile, and login.html', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set('/system/resource/print', [
+      { 'board-name': 'hAP ax^2', version: '7.16.2 (stable)' },
+    ]);
+    transport.responses.set('/interface/bridge/print', [
+      { '.id': '*BR1', name: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/interface/bridge/port/print', [
+      { '.id': '*BP1', interface: 'ether2', bridge: 'bridge-majal-hotspot' },
+      { '.id': '*BP2', interface: 'wlan1', bridge: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/ip/hotspot/print', [
+      {
+        '.id': '*HS1',
+        name: 'majal-hotspot',
+        interface: 'bridge-majal-hotspot',
+        profile: 'majal-hotspot',
+        disabled: 'false',
+      },
+    ]);
+    transport.responses.set('/ip/hotspot/profile/print', [
+      {
+        '.id': '*HP1',
+        name: 'majal-hotspot',
+        'html-directory': 'flash/hotspot',
+      },
+    ]);
+    transport.responses.set('/ip/hotspot/walled-garden/print', [
+      { '.id': '*WG1', 'dst-host': 'wifi.majal.test', action: 'allow' },
+      { '.id': '*WG2', 'dst-host': 'api.majal.test', action: 'allow' },
+      { '.id': '*WG3', 'dst-host': '*bachs.io*', action: 'allow' },
+    ]);
+    transport.responses.set('/file/print', [
+      {
+        '.id': '*F1',
+        name: 'flash/hotspot/login.html',
+        contents:
+          '<html><script>window.location.href="https://wifi.majal.test/?routerId=r-123&mac=$(mac)";</script></html>',
+      },
+    ]);
+
+    const client = new MikrotikHotspot(credentials, transport);
+    const inspection = await client.inspectReadiness({
+      routerId: 'r-123',
+      portalDomain: 'https://wifi.majal.test',
+      apiDomain: 'https://api.majal.test',
+      expectedPorts: ['ether2', 'wlan1'],
+    });
+
+    assert.equal(inspection.boardModel, 'hAP ax^2');
+    assert.equal(inspection.routerOsVersion, '7.16.2 (stable)');
+    assert.equal(inspection.hotspot.passed, true);
+    assert.match(inspection.hotspot.detail, /bridge-majal-hotspot/);
+    assert.equal(inspection.redirect.passed, true);
+    assert.match(inspection.redirect.detail, /flash\/hotspot/);
+    assert.equal(inspection.loginPage.passed, true);
+    assert.match(inspection.loginPage.detail, /wifi\.majal\.test/);
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+  });
+
+  test('inspectReadiness reports granular failures for missing hotspot ports, walled garden/html-directory, and mismatched login.html', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set('/system/resource/print', [
+      { 'board-name': 'RB750Gr3', version: '7.15.3 (stable)' },
+    ]);
+    transport.responses.set('/interface/bridge/print', [
+      { '.id': '*BR1', name: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/interface/bridge/port/print', [
+      { '.id': '*BP1', interface: 'ether2', bridge: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/ip/hotspot/print', [
+      {
+        '.id': '*HS1',
+        name: 'majal-hotspot',
+        interface: 'bridge-majal-hotspot',
+        profile: 'majal-hotspot',
+        disabled: 'false',
+      },
+    ]);
+    transport.responses.set('/ip/hotspot/profile/print', [
+      { '.id': '*HP1', name: 'majal-hotspot', 'html-directory': '' },
+    ]);
+    transport.responses.set('/ip/hotspot/walled-garden/print', [
+      { '.id': '*WG1', 'dst-host': 'wifi.majal.test', action: 'allow' },
+    ]);
+    transport.responses.set('/file/print', [
+      {
+        '.id': '*F1',
+        name: 'hotspot/login.html',
+        contents: 'https://other.example.com/?routerId=wrong-id',
+      },
+    ]);
+
+    const client = new MikrotikHotspot(credentials, transport);
+    const inspection = await client.inspectReadiness({
+      routerId: 'r-123',
+      portalDomain: 'wifi.majal.test',
+      apiDomain: 'api.majal.test',
+      expectedPorts: ['ether2', 'wlan1'],
+    });
+
+    assert.equal(inspection.boardModel, 'RB750Gr3');
+    assert.equal(inspection.routerOsVersion, '7.15.3 (stable)');
+    assert.equal(inspection.hotspot.passed, false);
+    assert.match(inspection.hotspot.detail, /wlan1/);
+    assert.equal(inspection.redirect.passed, false);
+    assert.match(inspection.redirect.detail, /html-directory|api\.majal\.test/);
+    assert.equal(inspection.loginPage.passed, false);
+    assert.match(inspection.loginPage.detail, /login\.html/);
+  });
 });
 
 describe('FakeHotspot - In-Memory Hotspot Behavior', () => {
@@ -558,6 +672,51 @@ describe('FakeHotspot - In-Memory Hotspot Behavior', () => {
     const hotspot = new FakeHotspot();
     assert.equal(hotspot.formatSpeedLimit('5M', '10M'), '5M/10M');
     assert.equal(hotspot.formatSessionTimeout(3), '10800s');
+  });
+
+  test('inspectReadiness reflects unconfigured state, configured state, and partial mutations in FakeHotspot', async () => {
+    const hotspot = new FakeHotspot();
+    const unconfigured = await hotspot.inspectReadiness({
+      routerId: 'r-1',
+      portalDomain: 'wifi.majal.test',
+      apiDomain: 'api.majal.test',
+    });
+
+    assert.ok(unconfigured.boardModel);
+    assert.ok(unconfigured.routerOsVersion);
+    assert.equal(unconfigured.hotspot.passed, false);
+    assert.equal(unconfigured.redirect.passed, false);
+    assert.equal(unconfigured.loginPage.passed, false);
+
+    await hotspot.configureHotspot({
+      routerId: 'r-1',
+      ports: ['ether2', 'wlan1'],
+      antiShare: true,
+      portalDomain: 'wifi.majal.test',
+      apiDomain: 'api.majal.test',
+    });
+
+    const configured = await hotspot.inspectReadiness({
+      routerId: 'r-1',
+      portalDomain: 'wifi.majal.test',
+      apiDomain: 'api.majal.test',
+      expectedPorts: ['ether2', 'wlan1'],
+    });
+
+    assert.equal(configured.hotspot.passed, true);
+    assert.equal(configured.redirect.passed, true);
+    assert.equal(configured.loginPage.passed, true);
+
+    hotspot.hotspotState!.loginHtml = 'https://wrong.example.com/?routerId=other';
+    const badLogin = await hotspot.inspectReadiness({
+      routerId: 'r-1',
+      portalDomain: 'wifi.majal.test',
+      apiDomain: 'api.majal.test',
+      expectedPorts: ['ether2', 'wlan1'],
+    });
+    assert.equal(badLogin.hotspot.passed, true);
+    assert.equal(badLogin.redirect.passed, true);
+    assert.equal(badLogin.loginPage.passed, false);
   });
 });
 

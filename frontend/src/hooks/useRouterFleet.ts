@@ -69,6 +69,7 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
     toggleAdvancedSettings: module.toggleAdvancedSettings,
     submitForm: module.submitForm,
     deleteRouter: module.deleteRouter,
+    checkRouterReadiness: module.checkRouterReadiness,
     testRouterConnection: module.testRouterConnection,
     openProvisioning: module.openProvisioning,
     closeProvisioning: module.closeProvisioning,
@@ -79,5 +80,8 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
     toggleHotspotPort: module.toggleHotspotPort,
     setWizardAntiShare: module.setWizardAntiShare,
     submitHotspotConfiguration: module.submitHotspotConfiguration,
+    runWizardReadiness: module.runWizardReadiness,
+    addAnotherRouter: module.addAnotherRouter,
+    goToRouter: module.goToRouter,
   }
 }
