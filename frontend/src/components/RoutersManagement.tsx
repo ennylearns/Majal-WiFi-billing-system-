@@ -1,23 +1,20 @@
 import React, { useCallback, useState } from 'react'
 import {
   Plus,
-  Edit,
+  Pencil,
   Trash2,
   X,
-  Router as RouterIcon,
-  MapPin,
-  Server,
-  XCircle,
-  Loader2,
-  Eye,
-  EyeOff,
   Wifi,
   WifiOff,
   RefreshCw,
   Terminal,
   AlertTriangle,
+  XCircle,
+  Loader2,
   ChevronDown,
   ChevronUp,
+  Eye,
+  EyeOff,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import type { Router } from '../types'
@@ -36,14 +33,14 @@ function getDiagnosticMessage(diagnostic: TunnelDiagnosticState): string | undef
     : undefined
 }
 
-const StatusBadge: React.FC<{ row: RouterFleetRow }> = ({ row }) => {
+const RouterStatusBadge: React.FC<{ row: RouterFleetRow }> = ({ row }) => {
   const { router, unifiedStatus: status, diagnostic } = row
   const diagnosticMessage = getDiagnosticMessage(diagnostic)
 
   if (status === 'pending') {
     return (
       <span
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-amber-50 text-amber-700 border-amber-200"
+        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] bg-admin-warning-bg text-admin-warning border-admin-warning/30"
         title={diagnosticMessage || 'Provisioning script not yet executed on MikroTik'}
       >
         <AlertTriangle className="w-3 h-3" />
@@ -55,7 +52,7 @@ const StatusBadge: React.FC<{ row: RouterFleetRow }> = ({ row }) => {
   if (status === 'offline') {
     return (
       <span
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-gray-100 text-gray-600 border-gray-300"
+        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] bg-admin-control text-admin-text-muted border-admin-border-strong"
         title={
           diagnosticMessage ||
           (router.lastHandshakeAt
@@ -72,10 +69,10 @@ const StatusBadge: React.FC<{ row: RouterFleetRow }> = ({ row }) => {
   if (status === 'auth_failed') {
     return (
       <span
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-red-50 text-red-700 border-red-200"
+        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] bg-admin-danger-bg text-admin-danger border-admin-danger/30"
         title={diagnosticMessage || 'Authentication failed'}
       >
-        <XCircle className="w-3.5 h-3.5" />
+        <XCircle className="w-3 h-3" />
         Auth Error
       </span>
     )
@@ -84,10 +81,10 @@ const StatusBadge: React.FC<{ row: RouterFleetRow }> = ({ row }) => {
   if (status === 'unreachable') {
     return (
       <span
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-gray-100 text-gray-600 border-gray-300"
+        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] bg-admin-control text-admin-text-muted border-admin-border-strong"
         title={diagnosticMessage || 'Router unreachable'}
       >
-        <WifiOff className="w-3.5 h-3.5" />
+        <WifiOff className="w-3 h-3" />
         Unreachable
       </span>
     )
@@ -95,7 +92,7 @@ const StatusBadge: React.FC<{ row: RouterFleetRow }> = ({ row }) => {
 
   if (status === 'inactive') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-red-50 text-red-700 border-red-200">
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] bg-admin-danger-bg text-admin-danger border-admin-danger/30">
         <WifiOff className="w-3 h-3" />
         Inactive
       </span>
@@ -104,7 +101,7 @@ const StatusBadge: React.FC<{ row: RouterFleetRow }> = ({ row }) => {
 
   return (
     <span
-      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200"
+      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] bg-admin-accent-bg text-admin-text border-admin-accent/30"
       title={diagnosticMessage || 'Router online'}
     >
       <Wifi className="w-3 h-3" />
@@ -172,11 +169,7 @@ const RoutersManagement: React.FC = () => {
       toast.error(result.error)
       return
     }
-    if (result.mode === 'edit') {
-      toast.success('Router updated')
-      return
-    }
-    toast.success('Router created')
+    toast.success(result.mode === 'edit' ? 'Router updated' : 'Router created')
   }
 
   const handleOpenProvisioning = async (router: Router) => {
@@ -213,139 +206,152 @@ const RoutersManagement: React.FC = () => {
       toast.error(result.error)
       return
     }
-    if (result.outcome === 'deactivated') {
-      toast.success('Router deactivated (active sessions exist)')
-      return
-    }
-    toast.success('Router deleted')
+    toast.success(
+      result.outcome === 'deactivated'
+        ? 'Router deactivated (active sessions exist)'
+        : 'Router deleted'
+    )
   }
 
   const isEditMode = modalMode === 'edit'
+  const onlineCount = rows.filter((r) => r.unifiedStatus === 'online').length
+  const pendingCount = rows.filter((r) => r.unifiedStatus === 'pending').length
+  const issueCount = rows.length - onlineCount - pendingCount
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold bg-gradient-to-r from-gray-900 via-indigo-900 to-purple-900 bg-clip-text text-transparent">
+          <h1 className="font-display text-[28px] font-semibold tracking-[-0.025em] text-admin-text leading-tight">
             Routers
           </h1>
-          <p className="text-gray-500 mt-1 text-sm">Manage your MikroTik router fleet</p>
+          <p className="text-[13px] text-admin-text-muted mt-1">
+            MikroTik router fleet, WireGuard tunnel status, and RouterOS provisioning scripts.
+          </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           <button
-            onClick={handleRefresh}
+            type="button"
+            onClick={() => void handleRefresh()}
             disabled={refreshing}
-            className="p-2.5 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-colors disabled:opacity-50"
-            title="Refresh"
             aria-label="Refresh"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-control bg-admin-control border border-admin-border text-[13px] font-medium text-admin-text hover:border-admin-border-strong disabled:opacity-50 transition-colors"
           >
-            <RefreshCw className={`w-5 h-5 ${refreshing ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            Refresh
           </button>
           <button
+            type="button"
             onClick={handleOpenCreate}
-            className="inline-flex items-center px-5 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 text-white text-sm font-semibold rounded-xl hover:from-indigo-700 hover:to-purple-700 transition-all shadow-lg hover:shadow-xl"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control bg-admin-accent text-admin-accent-on text-[13px] font-medium hover:opacity-90 transition-opacity"
           >
-            <Plus className="w-4 h-4 mr-2" />
+            <Plus className="w-4 h-4" />
             Add Router
           </button>
         </div>
       </div>
 
-      <div className="bg-white/70 backdrop-blur-sm rounded-2xl border border-white/50 shadow-xl overflow-hidden">
+      <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-admin-border divide-y lg:divide-y-0 lg:divide-x divide-admin-border">
+        <div className="py-4 px-4">
+          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+            Fleet Size
+          </div>
+          <div className="text-2xl font-semibold tabular-nums text-admin-text mt-1">
+            {rows.length}
+          </div>
+        </div>
+        <div className="py-4 px-4">
+          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+            Online
+          </div>
+          <div className="text-2xl font-semibold tabular-nums text-admin-text mt-1">
+            {onlineCount}
+          </div>
+        </div>
+        <div className="py-4 px-4">
+          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+            Pending Setup
+          </div>
+          <div className="text-2xl font-semibold tabular-nums text-admin-warning mt-1">
+            {pendingCount}
+          </div>
+        </div>
+        <div className="py-4 px-4">
+          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+            Offline / Issues
+          </div>
+          <div className="text-2xl font-semibold tabular-nums text-admin-danger mt-1">
+            {issueCount}
+          </div>
+        </div>
+      </div>
+
+      <div className="border-y border-admin-border">
         {loading ? (
-          <div className="py-20 flex flex-col items-center justify-center gap-3 text-gray-400">
-            <Loader2 className="w-8 h-8 animate-spin text-indigo-400" />
-            <span className="text-sm">Loading routers…</span>
+          <div className="p-12 flex flex-col items-center justify-center gap-3 text-admin-text-muted">
+            <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
+            <span className="text-xs font-mono uppercase tracking-[0.05em]">Loading routers…</span>
           </div>
         ) : rows.length === 0 ? (
-          <div className="py-20 flex flex-col items-center justify-center gap-4 text-gray-400">
-            <div className="w-16 h-16 bg-gradient-to-br from-indigo-100 to-purple-100 rounded-2xl flex items-center justify-center">
-              <RouterIcon className="w-8 h-8 text-indigo-400" />
-            </div>
-            <div className="text-center">
-              <p className="font-semibold text-gray-600">No routers yet</p>
-              <p className="text-sm mt-1">Add your first router to get started</p>
-            </div>
+          <div className="p-12 flex flex-col items-center justify-center gap-3 text-center">
+            <p className="text-[13px] font-medium text-admin-text">No routers yet</p>
+            <p className="text-xs text-admin-text-muted">
+              Add your first router to generate its WireGuard provisioning script.
+            </p>
             <button
+              type="button"
               onClick={handleOpenCreate}
-              className="inline-flex items-center px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-xl hover:bg-indigo-700 transition-colors"
+              className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium"
             >
-              <Plus className="w-4 h-4 mr-1.5" />
+              <Plus className="w-3.5 h-3.5" />
               Add Router
             </button>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[700px]">
+            <table className="w-full text-left border-collapse min-w-[700px]">
               <thead>
-                <tr className="border-b border-gray-100 bg-gradient-to-r from-gray-50 to-indigo-50/40">
-                  <th className="text-left text-xs font-semibold text-gray-500 uppercase tracking-wider px-6 py-4">
-                    Name
-                  </th>
-                  <th className="text-left text-xs font-semibold text-gray-500 uppercase tracking-wider px-6 py-4">
-                    Location
-                  </th>
-                  <th className="text-left text-xs font-semibold text-gray-500 uppercase tracking-wider px-6 py-4">
-                    Host / Port
-                  </th>
-                  <th className="text-left text-xs font-semibold text-gray-500 uppercase tracking-wider px-6 py-4">
-                    Status
-                  </th>
-                  <th className="text-left text-xs font-semibold text-gray-500 uppercase tracking-wider px-6 py-4">
-                    Connection
-                  </th>
-                  <th className="text-right text-xs font-semibold text-gray-500 uppercase tracking-wider px-6 py-4">
-                    Actions
-                  </th>
+                <tr className="bg-admin-canvas border-b border-admin-border text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary h-10">
+                  <th className="px-4 font-medium">Router</th>
+                  <th className="px-4 font-medium">Location</th>
+                  <th className="px-4 font-medium">Host / Port</th>
+                  <th className="px-4 font-medium">Status</th>
+                  <th className="px-4 font-medium">Diagnostics</th>
+                  <th className="px-4 font-medium text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-50">
+              <tbody className="divide-y divide-admin-border">
                 {rows.map((row) => {
                   const { router, diagnostic } = row
                   const diagnosticMessage = getDiagnosticMessage(diagnostic)
                   return (
-                    <tr
-                      key={router.id}
-                      className="hover:bg-indigo-50/30 transition-colors duration-150 group"
-                    >
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center shadow-sm flex-shrink-0">
-                            <RouterIcon className="w-4 h-4 text-white" />
-                          </div>
-                          <span className="font-semibold text-gray-900 text-sm">{router.name}</span>
-                        </div>
+                    <tr key={router.id} className="h-14 hover:bg-admin-control/50 transition-colors">
+                      <td className="px-4 py-2.5 text-[13px] font-medium text-admin-text whitespace-nowrap">
+                        {router.name}
                       </td>
-
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-1.5 text-gray-600 text-sm">
-                          <MapPin className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                          {router.location}
-                        </div>
+                      <td className="px-4 py-2.5 text-xs text-admin-text-secondary whitespace-nowrap">
+                        {router.location}
                       </td>
-
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-1.5 text-gray-600 text-sm font-mono">
-                          <Server className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                          {router.host}:{router.port}
-                        </div>
+                      <td className="px-4 py-2.5 font-mono text-xs text-admin-text-secondary whitespace-nowrap">
+                        {router.host}:{router.port}
                       </td>
-
-                      <td className="px-6 py-4">
+                      <td className="px-4 py-2.5">
                         <div className="flex flex-col items-start gap-1">
-                          <StatusBadge row={row} />
+                          <RouterStatusBadge row={row} />
                           {diagnosticMessage && (
-                            <span className="text-xs text-gray-500">{diagnosticMessage}</span>
+                            <span className="text-[11px] text-admin-text-muted">
+                              {diagnosticMessage}
+                            </span>
                           )}
                         </div>
                       </td>
-
-                      <td className="px-6 py-4">
+                      <td className="px-4 py-2.5 whitespace-nowrap">
                         <button
+                          type="button"
                           onClick={() => void testRouterConnection(router.id)}
                           disabled={diagnostic.status === 'testing'}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-200 text-gray-600 hover:border-indigo-300 hover:text-indigo-700 hover:bg-indigo-50 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                           aria-label={`Test connection for ${router.name}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong disabled:opacity-40 transition-colors"
                         >
                           {diagnostic.status === 'testing' ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -355,33 +361,34 @@ const RoutersManagement: React.FC = () => {
                           {diagnostic.status === 'testing' ? 'Testing…' : 'Test'}
                         </button>
                       </td>
-
-                      <td className="px-6 py-4">
-                        <div className="flex items-center justify-end gap-1">
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
                           <button
+                            type="button"
                             onClick={() => void handleOpenProvisioning(router)}
-                            className="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
                             title="Setup Script"
                             aria-label={`Setup Script for ${router.name}`}
+                            className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
                           >
                             <Terminal className="w-4 h-4" />
                           </button>
-
                           <button
+                            type="button"
                             onClick={() => handleOpenEdit(router)}
-                            className="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
                             title="Edit router"
                             aria-label="Edit router"
+                            className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
                           >
-                            <Edit className="w-4 h-4" />
+                            <Pencil className="w-3.5 h-3.5" />
                           </button>
                           <button
-                            onClick={() => handleDelete(router)}
-                            className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                            type="button"
+                            onClick={() => void handleDelete(router)}
                             title="Delete router"
                             aria-label="Delete router"
+                            className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-danger hover:bg-admin-danger-bg transition-colors"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </td>
@@ -395,34 +402,35 @@ const RoutersManagement: React.FC = () => {
       </div>
 
       {modalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4"
-        >
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center">
-                  <RouterIcon className="w-5 h-5 text-white" />
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex justify-end">
+          <div className="fixed inset-0 bg-black/60" onClick={closeModal} />
+          <div className="relative z-10 w-full max-w-[440px] bg-admin-surface border-l border-admin-border h-full flex flex-col">
+            <div className="px-5 py-4 border-b border-admin-border flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+                  MikroTik Gateway
                 </div>
-                <h2 className="text-lg font-bold text-gray-900">
+                <h2 className="font-display text-base font-semibold text-admin-text mt-0.5">
                   {isEditMode ? 'Edit Router' : 'Add Router'}
                 </h2>
               </div>
               <button
+                type="button"
                 onClick={closeModal}
                 aria-label="Close"
-                className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-xl transition-colors"
+                className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="px-6 py-5 space-y-4">
+            <form onSubmit={(e) => void handleSubmit(e)} className="p-5 overflow-y-auto flex-1 space-y-4">
               <div>
-                <label htmlFor="router-name-input" className="block text-sm font-medium text-gray-700 mb-1">
-                  Router Name <span className="text-red-400">*</span>
+                <label
+                  htmlFor="router-name-input"
+                  className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-1.5"
+                >
+                  Router Name <span className="text-admin-danger">*</span>
                 </label>
                 <input
                   id="router-name-input"
@@ -431,13 +439,16 @@ const RoutersManagement: React.FC = () => {
                   value={formValues.name}
                   onChange={field('name')}
                   placeholder="e.g. Main Office Router"
-                  className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
+                  className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-[13px] text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
                 />
               </div>
 
               <div>
-                <label htmlFor="router-location-input" className="block text-sm font-medium text-gray-700 mb-1">
-                  Location <span className="text-red-400">*</span>
+                <label
+                  htmlFor="router-location-input"
+                  className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-1.5"
+                >
+                  Location <span className="text-admin-danger">*</span>
                 </label>
                 <input
                   id="router-location-input"
@@ -446,7 +457,7 @@ const RoutersManagement: React.FC = () => {
                   value={formValues.location}
                   onChange={field('location')}
                   placeholder="e.g. Block A, Floor 2"
-                  className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
+                  className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-[13px] text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
                 />
               </div>
 
@@ -455,7 +466,7 @@ const RoutersManagement: React.FC = () => {
                   type="button"
                   onClick={toggleAdvancedSettings}
                   aria-expanded={showAdvancedSettings}
-                  className="flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition-colors pt-1"
+                  className="flex items-center gap-1.5 text-xs font-mono text-admin-text-secondary hover:text-admin-text transition-colors pt-1"
                 >
                   {showAdvancedSettings ? (
                     <ChevronUp className="w-3.5 h-3.5" />
@@ -466,10 +477,13 @@ const RoutersManagement: React.FC = () => {
                 </button>
 
                 {showAdvancedSettings && (
-                  <div className="mt-3 p-3 bg-gray-50 rounded-xl border border-gray-100 space-y-3">
+                  <div className="mt-3 p-3.5 rounded-control bg-admin-canvas border border-admin-border space-y-3">
                     <div className="grid grid-cols-3 gap-3">
                       <div className="col-span-2">
-                        <label htmlFor="router-host-input" className="block text-xs font-medium text-gray-700 mb-1">
+                        <label
+                          htmlFor="router-host-input"
+                          className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted mb-1"
+                        >
                           Host / IP
                         </label>
                         <input
@@ -478,11 +492,14 @@ const RoutersManagement: React.FC = () => {
                           value={formValues.host}
                           onChange={field('host')}
                           placeholder="Auto-assigned WireGuard IP"
-                          className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs font-mono focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                          className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
                         />
                       </div>
                       <div>
-                        <label htmlFor="router-port-input" className="block text-xs font-medium text-gray-700 mb-1">
+                        <label
+                          htmlFor="router-port-input"
+                          className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted mb-1"
+                        >
                           Port
                         </label>
                         <input
@@ -492,13 +509,16 @@ const RoutersManagement: React.FC = () => {
                           max={65535}
                           value={formValues.port}
                           onChange={field('port')}
-                          className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs font-mono focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                          className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text focus:outline-none focus:border-admin-accent"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label htmlFor="router-username-input" className="block text-xs font-medium text-gray-700 mb-1">
+                      <label
+                        htmlFor="router-username-input"
+                        className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted mb-1"
+                      >
                         Username
                       </label>
                       <input
@@ -508,15 +528,20 @@ const RoutersManagement: React.FC = () => {
                         value={formValues.username}
                         onChange={field('username')}
                         placeholder="Auto-generated"
-                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                        className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
                       />
                     </div>
 
                     <div>
-                      <label htmlFor="router-password-input" className="block text-xs font-medium text-gray-700 mb-1">
+                      <label
+                        htmlFor="router-password-input"
+                        className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted mb-1"
+                      >
                         Password
                         {isEditMode && (
-                          <span className="text-gray-400 font-normal ml-1">(leave blank to keep current)</span>
+                          <span className="normal-case font-sans text-admin-text-muted ml-1">
+                            (leave blank to keep current)
+                          </span>
                         )}
                       </label>
                       <div className="relative">
@@ -527,15 +552,19 @@ const RoutersManagement: React.FC = () => {
                           value={formValues.password}
                           onChange={field('password')}
                           placeholder={isEditMode ? '••••••••' : 'Auto-generated'}
-                          className="w-full px-3 py-2 pr-9 border border-gray-200 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                          className="w-full h-9 px-3 pr-9 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword((s) => !s)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-admin-text-muted hover:text-admin-text"
                           tabIndex={-1}
                         >
-                          {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          {showPassword ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
                         </button>
                       </div>
                     </div>
@@ -543,20 +572,20 @@ const RoutersManagement: React.FC = () => {
                 )}
               </div>
 
-              <div className="flex gap-3 pt-2">
+              <div className="pt-3 border-t border-admin-border flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={closeModal}
-                  className="flex-1 px-4 py-2.5 border border-gray-200 rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors"
+                  className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="flex-1 px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl text-sm font-semibold hover:from-indigo-700 hover:to-purple-700 transition-all disabled:opacity-60 flex items-center justify-center gap-2"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 disabled:opacity-40 transition-opacity"
                 >
-                  {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   {isEditMode ? 'Save Changes' : 'Add Router'}
                 </button>
               </div>

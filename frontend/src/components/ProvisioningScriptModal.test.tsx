@@ -85,6 +85,9 @@ describe('ProvisioningScriptModal', () => {
 
     expect(screen.getByText(/Quick Setup \(1-Line Command\)/i)).toBeInTheDocument()
     expect(screen.getByText(sampleOneLiner)).toBeInTheDocument()
+    expect(screen.queryByText(/interface wireguard add name=wg-majal/i)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /generated routeros v7 script/i }))
     expect(screen.getByText(/interface wireguard add name=wg-majal/i)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /copy command/i }))

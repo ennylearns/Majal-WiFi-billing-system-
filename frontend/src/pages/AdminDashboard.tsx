@@ -1,8 +1,21 @@
 import React, { useState, useEffect } from 'react'
 import { Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom'
+import {
+  LayoutGrid,
+  Users,
+  Tag,
+  Radio,
+  CreditCard,
+  Router as RouterIcon,
+  Settings,
+  LogOut,
+  Menu,
+  X,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
 import { adminAPI } from '../services/api'
-import { formatCurrency } from '../utils/formatters'
 import toast from 'react-hot-toast'
 import type { DashboardStats } from '../types'
 
@@ -14,43 +27,68 @@ import PaymentsManagement from '../components/PaymentsManagement'
 import SettingsPage from '../components/SettingsPage'
 import RoutersManagement from '../components/RoutersManagement'
 
+interface NavItem {
+  name: string
+  href: string
+  icon: React.ComponentType<{ className?: string }>
+}
+
+const PRIMARY_NAV: NavItem[] = [
+  { name: 'Overview', href: '/admin', icon: LayoutGrid },
+  { name: 'Users', href: '/admin/users', icon: Users },
+  { name: 'Plans', href: '/admin/plans', icon: Tag },
+  { name: 'Sessions', href: '/admin/sessions', icon: Radio },
+  { name: 'Payments', href: '/admin/payments', icon: CreditCard },
+]
+
+const INFRA_NAV: NavItem[] = [
+  { name: 'Routers', href: '/admin/routers', icon: RouterIcon },
+  { name: 'Settings', href: '/admin/settings', icon: Settings },
+]
+
+const ALL_NAV = [...PRIMARY_NAV, ...INFRA_NAV]
+
+function isNavActive(pathname: string, href: string): boolean {
+  const currentPath = pathname.replace(/\/+$/, '') || '/'
+  const itemHref = href.replace(/\/+$/, '') || '/'
+  return currentPath === itemHref || (itemHref !== '/admin' && currentPath.startsWith(itemHref))
+}
+
 const AdminDashboard: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [stats, setStats] = useState<DashboardStats | null>(null)
+  const [statsError, setStatsError] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
-  const { user, logout } = useAuth()
+  const { user, loading: authLoading, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
 
   useEffect(() => {
-    fetchDashboardStats()
-  }, [])
+    if (!authLoading && user) {
+      fetchDashboardStats()
+    }
+  }, [authLoading, user])
 
   const fetchDashboardStats = async (showRefreshing = false) => {
     try {
       if (showRefreshing) setRefreshing(true)
+      setStatsError(false)
       const response = await adminAPI.getDashboardStats()
       if (response.success && response.data) {
         setStats(response.data)
+      } else {
+        setStatsError(true)
       }
-    } catch (error) {
+    } catch {
+      setStatsError(true)
       toast.error('Failed to load dashboard stats')
     } finally {
       setLoading(false)
       if (showRefreshing) setRefreshing(false)
     }
   }
-
-  const navigation = [
-    { name: 'Dashboard', href: '/admin', icon: 'dashboard' },
-    { name: 'Users', href: '/admin/users', icon: 'group' },
-    { name: 'Plans', href: '/admin/plans', icon: 'sell' },
-    { name: 'Sessions', href: '/admin/sessions', icon: 'wifi_tethering' },
-    { name: 'Payments', href: '/admin/payments', icon: 'payments' },
-    { name: 'Routers', href: '/admin/routers', icon: 'router' },
-    { name: 'Settings', href: '/admin/settings', icon: 'settings' },
-  ]
 
   const handleLogout = () => {
     logout()
@@ -62,164 +100,184 @@ const AdminDashboard: React.FC = () => {
     fetchDashboardStats(true)
   }
 
-  if (loading) {
+  const activeNav = ALL_NAV.find(item => isNavActive(location.pathname, item.href)) || PRIMARY_NAV[0]
+  const displayName = user?.firstName
+    ? `${user.firstName}${user.lastName ? ' ' + user.lastName : ''}`
+    : 'Admin'
+  const initials = (user?.firstName || 'A')[0].toUpperCase()
+
+  if (authLoading || loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="loading-spinner"></div>
+      <div className="min-h-screen bg-admin-canvas text-admin-text flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-6 h-6 rounded-full border-2 border-admin-border border-t-admin-accent animate-spin" />
+          <span className="text-xs font-mono uppercase tracking-[0.06em] text-admin-text-muted">
+            Loading dashboard…
+          </span>
+        </div>
       </div>
     )
   }
 
-  const displayName = user?.firstName ? `${user.firstName}${user.lastName ? ' ' + user.lastName : ''}` : 'Root Admin'
-  const displayRole = user?.role ? (user.role === 'ADMIN' ? 'NOC-Operator' : user.role) : 'NOC-Operator'
+  const renderNavLink = (item: NavItem) => {
+    const active = isNavActive(location.pathname, item.href)
+    const Icon = item.icon
+
+    return (
+      <Link
+        key={item.href}
+        to={item.href}
+        title={sidebarCollapsed ? item.name : undefined}
+        aria-current={active ? 'page' : undefined}
+        onClick={() => setSidebarOpen(false)}
+        className={`flex items-center gap-2.5 rounded-lg text-[13px] font-medium transition-colors duration-150 border-l-2 ${
+          sidebarCollapsed ? 'justify-center px-2 py-2' : 'px-3 py-2'
+        } ${
+          active
+            ? 'bg-admin-surface text-admin-text border-admin-accent'
+            : 'border-transparent text-admin-text-muted hover:bg-admin-surface/60 hover:text-admin-text'
+        }`}
+      >
+        <Icon className="w-4 h-4 shrink-0" />
+        {!sidebarCollapsed && <span className="truncate">{item.name}</span>}
+      </Link>
+    )
+  }
 
   return (
-    <div className="min-h-screen bg-surface-canvas text-text-primary">
+    <div className="min-h-screen bg-admin-canvas text-admin-text antialiased">
       {sidebarOpen && (
-        <div 
-          className="fixed inset-0 bg-black bg-opacity-50 z-40 lg:hidden"
+        <div
+          className="fixed inset-0 bg-black/60 z-40 lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
-      <aside className={`fixed left-0 top-0 h-full w-[240px] bg-surface-card border-r border-border-subtle z-50 flex flex-col justify-between transition-transform duration-200 select-none ${
-        sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-      }`}>
-        <div className="flex flex-col">
-          <div className="h-14 px-4 border-b border-border-subtle flex items-center justify-between">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-7 h-7 rounded bg-[#0045A9] text-white font-bold text-xs flex items-center justify-center">
+      <aside
+        className={`fixed left-0 top-0 h-full bg-admin-canvas border-r border-admin-border z-50 flex flex-col justify-between transition-all duration-150 select-none ${
+          sidebarCollapsed ? 'w-14' : 'w-56'
+        } ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+      >
+        <div className="flex flex-col min-h-0">
+          <div
+            className={`h-12 border-b border-admin-border flex items-center ${
+              sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'
+            }`}
+          >
+            <Link to="/admin" className="flex items-center gap-2.5 min-w-0">
+              <div className="w-6 h-6 rounded-md bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-display font-bold text-xs flex items-center justify-center shrink-0">
                 M
               </div>
-              <span className="font-semibold text-sm text-text-primary tracking-tight truncate">Majal ISP</span>
-            </div>
-            <div className="flex items-center gap-1">
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium tracking-wide bg-surface-dim text-text-muted">Admin</span>
+              {!sidebarCollapsed && (
+                <div className="flex items-baseline gap-1.5 min-w-0">
+                  <span className="font-display font-semibold text-sm text-admin-text tracking-tight truncate">
+                    MAJAL
+                  </span>
+                  <span className="text-[10px] font-mono uppercase tracking-[0.06em] text-admin-text-muted">
+                    ISP
+                  </span>
+                </div>
+              )}
+            </Link>
+            {!sidebarCollapsed && (
               <button
+                type="button"
                 onClick={() => setSidebarOpen(false)}
-                className="lg:hidden p-1 text-text-muted hover:text-text-primary rounded"
+                className="lg:hidden p-1 text-admin-text-muted hover:text-admin-text rounded-md"
                 aria-label="Close sidebar"
               >
-                <span className="material-symbols-outlined text-[18px]">close</span>
+                <X className="w-4 h-4" />
               </button>
-            </div>
+            )}
           </div>
 
-          <div className="p-3 border-b border-border-subtle">
-            <div className="flex items-center gap-2.5 p-2 rounded-lg bg-surface-canvas border border-border-subtle">
-              <div className="relative flex-shrink-0">
-                <div className="w-8 h-8 rounded-full bg-primary text-white font-semibold text-xs flex items-center justify-center">
-                  {(user?.firstName || 'R')[0]}
-                </div>
-                <span className="w-2 h-2 bg-emerald-500 ring-2 ring-white absolute bottom-0 right-0 rounded-full"></span>
-              </div>
-              <div className="flex flex-col min-w-0">
-                <span className="text-xs font-semibold text-text-primary truncate leading-tight">{displayName}</span>
-                <span className="text-[11px] font-mono text-text-muted truncate">{displayRole}</span>
-              </div>
-            </div>
-          </div>
-
-          <nav className="flex flex-col gap-0.5 py-3 px-2">
-            {navigation.map((item) => {
-              const currentPath = location.pathname.replace(/\/+$/, '') || '/'
-              const itemHref = item.href.replace(/\/+$/, '') || '/'
-              const isActive = currentPath === itemHref || 
-                (itemHref !== '/admin' && currentPath.startsWith(itemHref))
-              
-              return (
-                <Link
-                  key={item.name}
-                  to={item.href}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-xs font-medium border-l-2 transition-colors ${
-                    isActive
-                      ? 'bg-primary-light text-[#0045A9] border-[#0045A9]'
-                      : 'border-transparent text-text-muted hover:bg-surface-canvas hover:text-text-primary'
-                  }`}
-                  onClick={() => setSidebarOpen(false)}
-                >
-                  <span className="material-symbols-outlined text-[18px]">{item.icon}</span>
-                  <span>{item.name}</span>
-                </Link>
-              )
-            })}
+          <nav className="flex flex-col gap-1 p-2">
+            {PRIMARY_NAV.map(renderNavLink)}
+            <div className="my-2 h-px bg-admin-border mx-1" />
+            {INFRA_NAV.map(renderNavLink)}
           </nav>
         </div>
 
-        <div className="p-3 border-t border-border-subtle">
+        <div className="p-2 border-t border-admin-border hidden lg:block">
           <button
-            onClick={handleLogout}
-            className="flex items-center gap-2.5 w-full px-3 py-2 rounded-md text-text-muted hover:text-status-danger hover:bg-status-danger-bg transition-colors text-xs font-medium"
+            type="button"
+            onClick={() => setSidebarCollapsed(prev => !prev)}
+            className={`flex items-center w-full rounded-lg text-[11px] font-mono uppercase tracking-[0.06em] text-admin-text-muted hover:text-admin-text hover:bg-admin-surface transition-colors duration-150 ${
+              sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
+            }`}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
-            <span className="material-symbols-outlined text-[18px]">logout</span>
-            <span>Sign Out</span>
+            {!sidebarCollapsed && <span>Collapse</span>}
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
           </button>
         </div>
       </aside>
 
-      <div className="ml-0 lg:ml-[240px]">
-        <div className="bg-surface-card/80 backdrop-blur-sm border-b border-border-subtle sticky top-0 z-40">
-          <div className="flex items-center justify-between h-14 px-6">
-            <div className="flex items-center space-x-4">
+      <div
+        className={`transition-all duration-150 ${
+          sidebarCollapsed ? 'lg:ml-14' : 'lg:ml-56'
+        }`}
+      >
+        <header className="h-12 bg-admin-canvas border-b border-admin-border sticky top-0 z-30">
+          <div className="h-full flex items-center justify-between px-4 lg:px-8 gap-4">
+            <div className="flex items-center gap-2.5 min-w-0 text-[13px]">
               <button
+                type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="lg:hidden p-2 text-text-muted hover:text-text-primary hover:bg-surface-dim rounded-lg transition-colors"
+                className="lg:hidden p-1.5 text-admin-text-muted hover:text-admin-text hover:bg-admin-surface rounded-md transition-colors"
                 aria-label="Open sidebar"
               >
-                <span className="material-symbols-outlined text-[20px]">menu</span>
+                <Menu className="w-4 h-4" />
               </button>
-              
-              <div className="hidden md:flex items-center space-x-4">
-                <div className="relative">
-                  <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-text-placeholder text-[18px]">search</span>
-                  <input
-                    type="text"
-                    placeholder="Search anything..."
-                    aria-label="Search"
-                    className="pl-9 pr-4 py-1.5 bg-surface-canvas border border-border-subtle rounded-md text-xs text-text-primary placeholder:text-text-placeholder focus:outline-none focus:border-primary focus:bg-surface-card transition-all w-64"
-                  />
-                </div>
+
+              <span className="text-admin-text-muted hidden sm:inline">Majal ISP</span>
+              <span className="text-admin-border-strong hidden sm:inline">/</span>
+              <span className="text-admin-text-muted">Admin</span>
+              <span className="text-admin-border-strong">/</span>
+              <span className="text-admin-text font-medium truncate">{activeNav.name}</span>
+              <span className="ml-1 inline-flex items-center px-2 py-0.5 rounded-md bg-admin-surface border border-admin-border-strong text-[10px] font-mono uppercase tracking-[0.06em] text-admin-text-secondary">
+                Production
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-admin-text-secondary hover:text-admin-text hover:bg-admin-surface transition-colors duration-150"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+
+              <div
+                title={displayName}
+                className="w-7 h-7 rounded-full bg-admin-accent text-admin-accent-on font-semibold text-xs flex items-center justify-center select-none"
+              >
+                {initials}
               </div>
             </div>
-
-            <div className="flex items-center space-x-3">
-              {stats && (
-                <div className="hidden lg:flex items-center space-x-4">
-                  <div className="flex items-center bg-surface-canvas px-3 py-1.5 rounded-md border border-border-subtle text-xs">
-                    <span className="text-text-muted mr-1.5">Today:</span>
-                    <span className="font-semibold font-mono text-text-primary">{formatCurrency(stats.todayRevenue)}</span>
-                  </div>
-                  <div className="flex items-center bg-surface-canvas px-3 py-1.5 rounded-md border border-border-subtle text-xs">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-2"></span>
-                    <span className="font-semibold font-mono text-text-primary mr-1">{stats.activeSessions}</span>
-                    <span className="text-text-muted">active</span>
-                  </div>
-                </div>
-              )}
-              
-              <button
-                onClick={handleRefresh}
-                disabled={refreshing}
-                className="p-1.5 text-text-muted hover:text-text-primary hover:bg-surface-dim rounded-md transition-colors disabled:opacity-50"
-                title="Refresh data"
-                aria-label="Refresh data"
-              >
-                <span className={`material-symbols-outlined text-[18px] inline-block ${refreshing ? 'animate-spin' : ''}`}>refresh</span>
-              </button>
-              
-              <button className="p-1.5 text-text-muted hover:text-text-primary hover:bg-surface-dim rounded-md transition-colors relative" title="Notifications">
-                <span className="material-symbols-outlined text-[18px]">notifications</span>
-                <span className="absolute top-1 right-1 w-1.5 h-1.5 bg-status-danger rounded-full"></span>
-              </button>
-            </div>
           </div>
-        </div>
+        </header>
 
-        <main className="min-h-[calc(100vh-3.5rem)]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <main className="min-h-[calc(100vh-3rem)]">
+          <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-10 py-8">
             <Routes>
-              <Route path="/" element={<DashboardOverview stats={stats} onRefresh={handleRefresh} />} />
+              <Route
+                path="/"
+                element={
+                  <DashboardOverview
+                    stats={stats}
+                    statsError={statsError}
+                    onRefresh={handleRefresh}
+                    refreshing={refreshing}
+                  />
+                }
+              />
               <Route path="/users" element={<UsersManagement />} />
               <Route path="/plans" element={<PlansManagement />} />
               <Route path="/sessions" element={<SessionsManagement />} />
