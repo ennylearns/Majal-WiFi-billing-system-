@@ -457,6 +457,113 @@ describe('ProvisioningWizardModal', () => {
     expect(onGoToRouter).toHaveBeenCalledTimes(1)
   })
 
+  it('renders Step 4 Captive Portal link, Copy link, Open portal, QRCodeCanvas, Download PNG, and Print', () => {
+    const onCopyPortalUrl = vi.fn()
+    const portalUrl = 'https://wifi.majal.test/?routerId=router-123'
+    const toDataUrlSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValue('data:image/png;base64,ZmFrZQ==')
+    const clickedAnchors: Array<{ download: string; href: string }> = []
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        clickedAnchors.push({ download: this.download, href: this.href })
+      })
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {})
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null)
+
+    try {
+      const doneWizard: ProvisioningWizardState = {
+        ...baseWizard,
+        step: 'done',
+        router: mockRouter,
+        readiness: {
+          status: 'done',
+          error: null,
+          result: {
+            status: 'online',
+            ready: true,
+            message: 'All 5 checks passed',
+          },
+        },
+      }
+
+      const { container, rerender } = render(
+        <ProvisioningWizardModal
+          {...baseProps}
+          wizard={doneWizard}
+          portalUrl={portalUrl}
+          portalCopied={false}
+          onCopyPortalUrl={onCopyPortalUrl}
+        />
+      )
+
+      expect(screen.getByText(portalUrl)).toBeInTheDocument()
+
+      const openLink = screen.getByRole('link', { name: /open portal/i })
+      expect(openLink).toHaveAttribute('href', portalUrl)
+      expect(openLink).toHaveAttribute('target', '_blank')
+      expect(openLink).toHaveAttribute('rel', 'noopener noreferrer')
+
+      const canvas = container.querySelector('canvas')
+      expect(canvas).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /copy link/i }))
+      expect(onCopyPortalUrl).toHaveBeenCalledWith(portalUrl)
+
+      fireEvent.click(screen.getByRole('button', { name: /download png/i }))
+      expect(toDataUrlSpy).toHaveBeenCalledWith('image/png')
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1)
+      expect(clickedAnchors).toEqual([
+        {
+          download: 'majal-portal-mombasa-gateway.png',
+          href: 'data:image/png;base64,ZmFrZQ==',
+        },
+      ])
+
+      const createdLinks = Array.from(document.querySelectorAll('a[download]'))
+      expect(createdLinks).toHaveLength(0)
+
+      fireEvent.click(screen.getByRole('button', { name: /print/i }))
+      expect(printSpy).toHaveBeenCalledTimes(1)
+
+      const popupDoc = {
+        write: vi.fn(),
+        close: vi.fn(),
+      }
+      const popupWin = {
+        document: popupDoc,
+        focus: vi.fn(),
+        print: vi.fn(),
+      } as unknown as Window
+      openSpy.mockReturnValueOnce(popupWin)
+      fireEvent.click(screen.getByRole('button', { name: /print/i }))
+      expect(popupDoc.write).toHaveBeenCalledTimes(1)
+      expect(popupDoc.write.mock.calls[0][0]).toContain('Mombasa Gateway')
+      expect(popupDoc.write.mock.calls[0][0]).toContain(portalUrl)
+      expect(popupDoc.write.mock.calls[0][0]).toContain('data:image/png;base64,ZmFrZQ==')
+      expect(popupDoc.close).toHaveBeenCalledTimes(1)
+      expect(popupWin.focus).toHaveBeenCalledTimes(1)
+      expect(popupWin.print).toHaveBeenCalledTimes(1)
+
+      rerender(
+        <ProvisioningWizardModal
+          {...baseProps}
+          wizard={doneWizard}
+          portalUrl={portalUrl}
+          portalCopied={true}
+          onCopyPortalUrl={onCopyPortalUrl}
+        />
+      )
+      expect(screen.getByRole('button', { name: /copied!/i })).toBeInTheDocument()
+    } finally {
+      openSpy.mockRestore()
+      printSpy.mockRestore()
+      anchorClickSpy.mockRestore()
+      toDataUrlSpy.mockRestore()
+    }
+  })
+
   it('reflects reconfigure mode cleanly in header, stepper, and Step 3/4 navigation', () => {
     const { rerender } = render(
       <ProvisioningWizardModal

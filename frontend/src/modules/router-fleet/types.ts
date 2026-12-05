@@ -96,6 +96,12 @@ export type ProvisioningRouterTarget = {
 
 export type ProvisioningCopyTarget = 'command' | 'script'
 
+export type PortalCopySource = 'wizard' | 'fleet'
+
+export type PortalCopyResult =
+  | { ok: true; url: string; source: PortalCopySource }
+  | { ok: false; url: string; source: PortalCopySource; error: string }
+
 export type ProvisioningWizardStep = 'identify' | 'provision' | 'configure' | 'done'
 
 export type ProvisioningWizardMode = 'onboarding' | 'resume' | 'reconfigure'
@@ -168,6 +174,8 @@ export type RouterFleetSnapshot = {
   showAdvancedSettings: boolean
   submitting: boolean
   wizard: ProvisioningWizardState
+  portalQrRouter: ProvisioningRouterTarget | null
+  portalCopiedSource: PortalCopySource | null
 }
 
 export interface RouterFleetModule {
@@ -199,4 +207,8 @@ export interface RouterFleetModule {
   runWizardReadiness(): Promise<TunnelDiagnosticResult>
   addAnotherRouter(): void
   goToRouter(): Promise<LoadRoutersResult>
+  getPortalUrl(routerId: string): string
+  openPortalQr(router: ProvisioningRouterTarget): void
+  closePortalQr(): void
+  copyPortalUrl(url: string, source: PortalCopySource): Promise<PortalCopyResult>
 }

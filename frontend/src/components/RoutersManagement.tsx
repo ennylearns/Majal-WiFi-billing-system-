@@ -11,16 +11,19 @@ import {
   AlertTriangle,
   XCircle,
   Loader2,
+  QrCode,
   Play,
   Settings,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import type { Router } from '../types'
+import PortalQrCard from './PortalQrCard'
 import ProvisioningWizardModal from './ProvisioningWizardModal'
 import RouterFormFields from './RouterFormFields'
 import RouterReadinessChecklist from './RouterReadinessChecklist'
 import { useRouterFleet } from '../hooks/useRouterFleet'
 import type {
+  PortalCopySource,
   ProvisioningCopyTarget,
   RouterFleetRow,
   TunnelDiagnosticState,
@@ -137,6 +140,8 @@ const RoutersManagement: React.FC = () => {
     showAdvancedSettings,
     submitting,
     wizard,
+    portalQrRouter,
+    portalCopiedSource,
     refreshRouters,
     openCreateModal,
     openEditModal,
@@ -160,6 +165,10 @@ const RoutersManagement: React.FC = () => {
     runWizardReadiness,
     addAnotherRouter,
     goToRouter,
+    getPortalUrl,
+    openPortalQr,
+    closePortalQr,
+    copyPortalUrl,
   } = useRouterFleet({ onLoadError: handleLoadError })
 
   const handleOpenCreate = () => {
@@ -232,6 +241,15 @@ const RoutersManagement: React.FC = () => {
       return
     }
     toast.success('Hotspot configured on router')
+  }
+
+  const handleCopyPortalUrl = async (url: string, source: PortalCopySource) => {
+    const result = await copyPortalUrl(url, source)
+    if (!result.ok) {
+      toast.error('Failed to copy to clipboard')
+      return
+    }
+    toast.success('Captive Portal link copied to clipboard')
   }
 
   const handleDelete = async (router: Router) => {
@@ -437,6 +455,15 @@ const RoutersManagement: React.FC = () => {
                             )}
                             <button
                               type="button"
+                              onClick={() => openPortalQr(router)}
+                              title="Portal QR"
+                              aria-label={`Portal QR for ${router.name}`}
+                              className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
+                            >
+                              <QrCode className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => void handleOpenProvisioning(router)}
                               title="Setup Script"
                               aria-label={`Setup Script for ${router.name}`}
@@ -536,11 +563,69 @@ const RoutersManagement: React.FC = () => {
         </div>
       )}
 
+      {portalQrRouter && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
+        >
+          <div className="bg-admin-surface rounded-[10px] w-full max-w-lg overflow-hidden border border-admin-border flex flex-col">
+            <div className="px-5 py-4 border-b border-admin-border bg-admin-canvas flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-control bg-admin-control border border-admin-border-strong flex items-center justify-center text-admin-text shrink-0">
+                  <QrCode className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="font-display text-base font-semibold text-admin-text truncate">
+                    Captive Portal QR
+                  </h2>
+                  <p className="text-xs text-admin-text-muted truncate">
+                    {portalQrRouter.name}
+                    {portalQrRouter.location && ` (${portalQrRouter.location})`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closePortalQr}
+                aria-label="Close"
+                className="p-1.5 text-admin-text-muted hover:text-admin-text hover:bg-admin-control rounded-control transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5">
+              <PortalQrCard
+                routerName={portalQrRouter.name}
+                routerLocation={portalQrRouter.location}
+                portalUrl={getPortalUrl(portalQrRouter.id)}
+                copied={portalCopiedSource === 'fleet'}
+                onCopy={(url) => void handleCopyPortalUrl(url, 'fleet')}
+              />
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex justify-end">
+              <button
+                type="button"
+                onClick={closePortalQr}
+                className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ProvisioningWizardModal
         wizard={wizard}
         formValues={formValues}
         showAdvancedSettings={showAdvancedSettings}
         submitting={submitting}
+        portalUrl={wizard.router ? getPortalUrl(wizard.router.id) : ''}
+        portalCopied={portalCopiedSource === 'wizard'}
+        onCopyPortalUrl={(url) => void handleCopyPortalUrl(url, 'wizard')}
         onClose={closeProvisioning}
         onFieldChange={setFormField}
         onToggleAdvanced={toggleAdvancedSettings}

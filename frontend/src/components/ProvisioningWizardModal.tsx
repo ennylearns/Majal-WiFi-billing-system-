@@ -16,8 +16,10 @@ import {
   X,
   Zap,
 } from 'lucide-react'
+import PortalQrCard from './PortalQrCard'
 import RouterFormFields from './RouterFormFields'
 import RouterReadinessChecklist from './RouterReadinessChecklist'
+import { buildCaptivePortalUrl } from '../modules/router-fleet'
 import type {
   ProvisioningCopyTarget,
   ProvisioningWizardState,
@@ -45,6 +47,9 @@ interface ProvisioningWizardModalProps {
   onRerunReadiness: () => void
   onAddAnother: () => void
   onGoToRouter: () => void
+  portalUrl?: string
+  portalCopied?: boolean
+  onCopyPortalUrl?: (url: string) => void
 }
 
 const WIZARD_STEPS: Array<{ key: ProvisioningWizardStep; number: number; label: string }> = [
@@ -119,6 +124,9 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
   onRerunReadiness,
   onAddAnother,
   onGoToRouter,
+  portalUrl,
+  portalCopied = false,
+  onCopyPortalUrl,
 }) => {
   const {
     open,
@@ -147,6 +155,8 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
   const copiedCommand = copiedTarget === 'command'
   const copiedScript = copiedTarget === 'script'
   const isConnected = checkIn.status === 'connected'
+  const resolvedPortalUrl =
+    portalUrl || (router ? buildCaptivePortalUrl(router.id) : '')
 
   return (
     <div
@@ -793,6 +803,16 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
                   </div>
                 )}
               </div>
+
+              {resolvedPortalUrl && (
+                <PortalQrCard
+                  routerName={router?.name || 'Router'}
+                  routerLocation={router?.location}
+                  portalUrl={resolvedPortalUrl}
+                  copied={portalCopied}
+                  onCopy={onCopyPortalUrl}
+                />
+              )}
             </div>
 
             <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex items-center justify-between gap-2">

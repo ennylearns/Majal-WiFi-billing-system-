@@ -106,6 +106,8 @@ function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet
         error: null,
       },
     },
+    portalQrRouter: null,
+    portalCopiedSource: null,
     loadRouters: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
     refreshRouters: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
     openCreateModal: vi.fn(),
@@ -131,6 +133,14 @@ function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet
     runWizardReadiness: vi.fn().mockResolvedValue({ status: 'online', message: 'All 5 checks passed', ready: true }),
     addAnotherRouter: vi.fn(),
     goToRouter: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
+    getPortalUrl: vi.fn((routerId: string) => `https://wifi.majal.test/?routerId=${routerId}`),
+    openPortalQr: vi.fn(),
+    closePortalQr: vi.fn(),
+    copyPortalUrl: vi.fn().mockResolvedValue({
+      ok: true,
+      url: 'https://wifi.majal.test/?routerId=router-1',
+      source: 'fleet',
+    }),
     ...overrides,
   }
 }
@@ -502,6 +512,133 @@ describe('RoutersManagement Component', () => {
 
     const highlightedRow = screen.getByText('Nairobi Main').closest('tr')!
     expect(highlightedRow).toHaveAttribute('data-highlighted', 'true')
+  })
+
+  it('wires fleet table Portal QR action, Portal QR modal, and Step 4 portal copy through useRouterFleet', async () => {
+    const openPortalQr = vi.fn()
+    const closePortalQr = vi.fn()
+    const copyPortalUrl = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        url: 'https://wifi.majal.test/?routerId=router-1',
+        source: 'fleet',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        url: 'https://wifi.majal.test/?routerId=router-1',
+        source: 'fleet',
+        error: 'Clipboard unavailable',
+      })
+
+    const initialFleet = createMockFleetHook({
+      openPortalQr,
+      closePortalQr,
+      copyPortalUrl,
+    })
+    vi.mocked(useRouterFleet).mockReturnValue(initialFleet)
+
+    const { rerender } = render(<RoutersManagement />)
+
+    fireEvent.click(screen.getByRole('button', { name: /portal qr for nairobi main/i }))
+    expect(openPortalQr).toHaveBeenCalledWith(sampleRouters[0])
+
+    const portalModalFleet = createMockFleetHook({
+      openPortalQr,
+      closePortalQr,
+      copyPortalUrl,
+      portalQrRouter: {
+        id: 'router-1',
+        name: 'Nairobi Main',
+        location: 'HQ Server Room',
+      },
+      portalCopiedSource: 'fleet',
+    })
+    vi.mocked(useRouterFleet).mockReturnValue(portalModalFleet)
+    rerender(<RoutersManagement />)
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: /captive portal qr/i })).toBeInTheDocument()
+    expect(within(dialog).getByText('Nairobi Main (HQ Server Room)')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('https://wifi.majal.test/?routerId=router-1')
+    ).toBeInTheDocument()
+    expect(dialog.querySelector('canvas')).toBeInTheDocument()
+
+    const openLink = within(dialog).getByRole('link', { name: /open portal/i })
+    expect(openLink).toHaveAttribute('href', 'https://wifi.majal.test/?routerId=router-1')
+    expect(openLink).toHaveAttribute('target', '_blank')
+    expect(openLink).toHaveAttribute('rel', 'noopener noreferrer')
+
+    expect(within(dialog).getByRole('button', { name: /download png/i })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: /print/i })).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /copied!/i }))
+    await waitFor(() => {
+      expect(copyPortalUrl).toHaveBeenCalledWith(
+        'https://wifi.majal.test/?routerId=router-1',
+        'fleet'
+      )
+      expect(toast.success).toHaveBeenCalledWith('Captive Portal link copied to clipboard')
+    })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /copied!/i }))
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Failed to copy to clipboard')
+    })
+
+    fireEvent.click(within(dialog).getAllByRole('button', { name: /close/i })[0])
+    expect(closePortalQr).toHaveBeenCalledTimes(1)
+
+    const step4Fleet = createMockFleetHook({
+      copyPortalUrl: vi.fn().mockResolvedValue({
+        ok: true,
+        url: 'https://wifi.majal.test/?routerId=router-2',
+        source: 'wizard',
+      }),
+      wizard: {
+        open: true,
+        step: 'done',
+        router: { id: 'router-2', name: 'Mombasa Branch', location: 'Coast Hub' },
+        script: '',
+        oneLiner: '',
+        loading: false,
+        error: null,
+        submitError: null,
+        copiedTarget: null,
+        checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
+        configure: {
+          interfaces: [],
+          interfacesLoading: false,
+          interfacesError: null,
+          selectedPorts: [],
+          antiShare: false,
+          submitting: false,
+          submitError: null,
+        },
+        readiness: {
+          status: 'done',
+          result: { status: 'online', ready: true, message: 'All 5 checks passed' },
+          error: null,
+        },
+      },
+      portalCopiedSource: null,
+    })
+    vi.mocked(useRouterFleet).mockReturnValue(step4Fleet)
+    rerender(<RoutersManagement />)
+
+    const wizardDialog = screen.getByRole('dialog')
+    expect(
+      within(wizardDialog).getByText('https://wifi.majal.test/?routerId=router-2')
+    ).toBeInTheDocument()
+    fireEvent.click(within(wizardDialog).getByRole('button', { name: /copy link/i }))
+    await waitFor(() => {
+      expect(step4Fleet.copyPortalUrl).toHaveBeenCalledWith(
+        'https://wifi.majal.test/?routerId=router-2',
+        'wizard'
+      )
+      expect(toast.success).toHaveBeenCalledWith('Captive Portal link copied to clipboard')
+    })
   })
 
   it('shows Resume setup on pending and unconfigured routers and Reconfigure on configured routers', async () => {

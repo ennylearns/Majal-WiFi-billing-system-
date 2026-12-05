@@ -2,7 +2,13 @@ export { createRouterFleetModule } from './routerFleetModule'
 export type { RouterFleetModuleDeps } from './routerFleetModule'
 export { createHttpRouterFleetTransport } from './httpTransport'
 export type { RouterFleetAdminApi } from './httpTransport'
-export { createBrowserClipboard, createBrowserClock } from './browserAdapters'
+export {
+  buildCaptivePortalUrl,
+  createBrowserClipboard,
+  createBrowserClock,
+  normalizePortalBaseUrl,
+  resolvePortalBaseUrl,
+} from './browserAdapters'
 export type {
   ConfigureHotspotResult,
   CopyProvisioningResult,
@@ -11,6 +17,8 @@ export type {
   LoadInterfacesResult,
   LoadProvisioningResult,
   LoadRoutersResult,
+  PortalCopyResult,
+  PortalCopySource,
   ProvisioningCopyTarget,
   ProvisioningRouterTarget,
   ProvisioningScriptPayload,
