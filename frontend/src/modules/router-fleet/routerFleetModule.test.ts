@@ -6,7 +6,7 @@ import type {
   RouterFleetClipboard,
   RouterFleetClock,
   RouterFleetTransport,
-  TunnelDiagnosticResult,
+  RouterReadinessResult,
   UpdateRouterData,
 } from './types'
 import type {
@@ -48,7 +48,7 @@ function createMemoryTransport(overrides?: {
   createRouter?: (data: CreateRouterData) => Promise<Router>
   updateRouter?: (id: string, data: UpdateRouterData) => Promise<Router>
   deleteRouter?: (id: string) => Promise<DeleteRouterOutcome>
-  checkRouterReadiness?: (id: string) => Promise<TunnelDiagnosticResult>
+  checkRouterReadiness?: (id: string) => Promise<RouterReadinessResult>
   getProvisionScript?: (id: string) => Promise<ProvisioningScriptPayload>
   getRouterInterfaces?: (id: string) => Promise<RouterInterface[]>
   configureHotspot?: (id: string, payload: ConfigureHotspotPayload) => Promise<Router>
@@ -169,6 +169,7 @@ function createMemoryTransport(overrides?: {
         hotspotPorts: [...payload.ports],
         antiShare: payload.antiShare,
         configuredAt: '2026-12-05T12:00:00.000Z',
+        ...(existing.isActive ? { provisioningStatus: 'online' as const } : {}),
       }
       storedRouters = storedRouters.map((r) => (r.id === id ? updated : r))
       return updated
@@ -575,8 +576,8 @@ describe('routerFleetModule', () => {
       isActive: false,
     }
 
-    let resolveTestA!: (res: TunnelDiagnosticResult) => void
-    let resolveTestB!: (res: TunnelDiagnosticResult) => void
+    let resolveTestA!: (res: RouterReadinessResult) => void
+    let resolveTestB!: (res: RouterReadinessResult) => void
     let callIndex = 0
     const harness = createMemoryTransport({
       routers: [routerA, routerB, routerOfflineWithHandshake, routerInactiveFallback],
@@ -611,8 +612,8 @@ describe('routerFleetModule', () => {
       'inactive',
     ])
 
-    const promiseA = mod.testRouterConnection('router-1')
-    const promiseB = mod.testRouterConnection('router-2')
+    const promiseA = mod.checkRouterReadiness('router-1')
+    const promiseB = mod.checkRouterReadiness('router-2')
 
     expect(mod.getSnapshot().rows[0].diagnostic).toEqual({ status: 'testing' })
     expect(mod.getSnapshot().rows[1].diagnostic).toEqual({ status: 'testing' })
@@ -637,27 +638,50 @@ describe('routerFleetModule', () => {
     })
     expect(mod.getSnapshot().rows[1].unifiedStatus).toBe('online')
 
-    await expect(mod.testRouterConnection('router-3')).resolves.toEqual({
+    await expect(mod.checkRouterReadiness('router-3')).resolves.toEqual({
       status: 'tunnel_offline',
       message: 'WireGuard tunnel offline',
     })
     expect(mod.getSnapshot().rows[2].unifiedStatus).toBe('offline')
 
-    await expect(mod.testRouterConnection('router-1')).resolves.toEqual({
+    await expect(mod.checkRouterReadiness('router-1')).resolves.toEqual({
       status: 'unreachable',
       message: 'Router unreachable',
     })
     expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('unreachable')
 
-    await expect(mod.testRouterConnection('router-4')).resolves.toEqual({
+    await expect(mod.checkRouterReadiness('router-4')).resolves.toEqual({
       status: 'unreachable',
       message: 'Socket hang up',
     })
-    expect(mod.getSnapshot().rows[3].unifiedStatus).toBe('unreachable')
+    expect(mod.getSnapshot().rows[3].unifiedStatus).toBe('inactive')
     expect(mod.getSnapshot().rows[3].diagnostic).toEqual({
       status: 'unreachable',
       message: 'Socket hang up',
     })
+  })
+
+  it('keeps inactive routers in inactive unifiedStatus regardless of readiness diagnostic status', async () => {
+    const inactiveRouter: Router = {
+      ...routerA,
+      id: 'router-inactive',
+      isActive: false,
+      provisioningStatus: 'inactive',
+    }
+    let nextResult: RouterReadinessResult = { status: 'online', message: 'Online' }
+    const harness = createMemoryTransport({
+      routers: [inactiveRouter],
+      checkRouterReadiness: async () => nextResult,
+    })
+    const mod = createTestModule(harness.transport)
+    await mod.loadRouters()
+
+    await mod.checkRouterReadiness('router-inactive')
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('inactive')
+
+    nextResult = { status: 'auth_failed', message: 'Bad auth' }
+    await mod.checkRouterReadiness('router-inactive')
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('inactive')
   })
 
   it('resolves tunnel_offline without lastHandshakeAt to pending and clears stale diagnostics on edit, delete, and refresh', async () => {
@@ -669,7 +693,7 @@ describe('routerFleetModule', () => {
     }
     let failEdit = true
     let failDelete = true
-    let resolveInFlightTest!: (res: TunnelDiagnosticResult) => void
+    let resolveInFlightTest!: (res: RouterReadinessResult) => void
     let testCallCount = 0
 
     const harness = createMemoryTransport({
@@ -710,10 +734,10 @@ describe('routerFleetModule', () => {
     const mod = createTestModule(harness.transport)
     await mod.loadRouters()
 
-    await mod.testRouterConnection('router-1')
+    await mod.checkRouterReadiness('router-1')
     expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('pending')
 
-    await mod.testRouterConnection('router-2')
+    await mod.checkRouterReadiness('router-2')
     expect(mod.getSnapshot().rows[1].unifiedStatus).toBe('auth_failed')
 
     mod.openEditModal(routerNoHandshake)
@@ -743,10 +767,10 @@ describe('routerFleetModule', () => {
 
     harness.setStoredRouters([routerNoHandshake, routerB])
     await mod.refreshRouters()
-    await mod.testRouterConnection('router-1')
+    await mod.checkRouterReadiness('router-1')
     expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('auth_failed')
 
-    const staleInFlight = mod.testRouterConnection('router-1')
+    const staleInFlight = mod.checkRouterReadiness('router-1')
     expect(mod.getSnapshot().rows[0].diagnostic).toEqual({ status: 'testing' })
 
     await mod.refreshRouters()
@@ -1038,10 +1062,10 @@ describe('routerFleetModule', () => {
 
     expect(mod.continueWizard()).toBe(true)
     expect(mod.getSnapshot().wizard.step).toBe('configure')
-    expect(mod.continueWizard()).toBe(true)
-    expect(mod.getSnapshot().wizard.step).toBe('done')
+    expect(mod.continueWizard()).toBe(false)
+    expect(mod.getSnapshot().wizard.step).toBe('configure')
 
-    let resolveInFlightPoll!: (result: TunnelDiagnosticResult) => void
+    let resolveInFlightPoll!: (result: RouterReadinessResult) => void
     const latePollHarness = createMemoryTransport({
       routers: [routerB],
       checkRouterReadiness: () =>
@@ -1133,10 +1157,10 @@ describe('routerFleetModule', () => {
     const emptySubmit = await mod.submitHotspotConfiguration()
     expect(emptySubmit).toEqual({
       ok: false,
-      error: 'Select at least one customer-facing port',
+      error: 'Select at least one user-facing port',
     })
     expect(mod.getSnapshot().wizard.configure.submitError).toBe(
-      'Select at least one customer-facing port'
+      'Select at least one user-facing port'
     )
 
     mod.toggleHotspotPort('ether2')
@@ -1312,6 +1336,31 @@ describe('routerFleetModule', () => {
         ? window.location.origin
         : ''
     expect(originMod.getPortalUrl('router-1')).toBe(`${expectedOrigin}/?routerId=router-1`)
+
+    const routerWithPortalUrl: Router = {
+      ...routerA,
+      id: 'router-env',
+      portalUrl: 'https://backend-portal.majal.test/?routerId=router-env',
+    }
+    const portalOverrideHarness = createMemoryTransport({
+      routers: [routerWithPortalUrl],
+    })
+    const portalOverrideMod = createRouterFleetModule({
+      transport: portalOverrideHarness.transport,
+      clipboard: fakeClipboard.clipboard,
+      clock: fakeClock.clock,
+      portalBaseUrl: 'https://fallback.majal.test',
+    })
+    await portalOverrideMod.loadRouters()
+    expect(portalOverrideMod.getPortalUrl(routerWithPortalUrl)).toBe(
+      'https://backend-portal.majal.test/?routerId=router-env'
+    )
+    expect(portalOverrideMod.getPortalUrl('router-env')).toBe(
+      'https://backend-portal.majal.test/?routerId=router-env'
+    )
+    expect(portalOverrideMod.getPortalUrl({ id: 'router-no-url' })).toBe(
+      'https://fallback.majal.test/?routerId=router-no-url'
+    )
 
     expect(mod.getSnapshot().portalQrRouter).toBeNull()
     expect(mod.getSnapshot().portalCopiedSource).toBeNull()
@@ -1546,5 +1595,58 @@ describe('routerFleetModule', () => {
     expect(mod.getSnapshot().wizard.step).toBe('done')
     expect(mod.getSnapshot().routers[0].hotspotPorts).toEqual(['ether2', 'wlan1'])
     expect(mod.getSnapshot().routers[0].antiShare).toBe(false)
+  })
+
+  it('clears stale fleet diagnostics immediately when configureHotspot succeeds before Step 4 early close', async () => {
+    const unconfiguredRouter: Router = {
+      ...routerB,
+      id: 'router-2',
+      provisioningStatus: 'unconfigured',
+      tunnelConnected: true,
+      configuredAt: null,
+    }
+    let resolveStep4Readiness!: (res: RouterReadinessResult) => void
+    let readinessCalls = 0
+    const harness = createMemoryTransport({
+      routers: [unconfiguredRouter],
+      checkRouterReadiness: () => {
+        readinessCalls += 1
+        if (readinessCalls === 1) {
+          return Promise.resolve({
+            status: 'unconfigured',
+            ready: false,
+            message: 'Hotspot not configured yet',
+          })
+        }
+        return new Promise((resolve) => {
+          resolveStep4Readiness = resolve
+        })
+      },
+    })
+    const mod = createTestModule(harness.transport)
+    await mod.loadRouters()
+
+    await mod.checkRouterReadiness('router-2')
+    expect(mod.getSnapshot().diagnostics['router-2']).toEqual({
+      status: 'unconfigured',
+      ready: false,
+      message: 'Hotspot not configured yet',
+    })
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('unconfigured')
+
+    await mod.resumeSetup(unconfiguredRouter)
+    mod.toggleHotspotPort('ether2')
+    await mod.submitHotspotConfiguration()
+
+    expect(mod.getSnapshot().diagnostics['router-2']).toBeUndefined()
+    expect(mod.getSnapshot().rows[0].diagnostic).toEqual({ status: 'idle' })
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('online')
+
+    mod.closeProvisioning()
+    resolveStep4Readiness({ status: 'online', ready: true, message: 'All 5 checks passed' })
+    await Promise.resolve()
+
+    expect(mod.getSnapshot().diagnostics['router-2']).toBeUndefined()
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('online')
   })
 })

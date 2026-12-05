@@ -26,10 +26,10 @@ import type {
   PortalCopySource,
   ProvisioningCopyTarget,
   RouterFleetRow,
-  TunnelDiagnosticState,
+  RouterReadinessState,
 } from '../modules/router-fleet'
 
-function getDiagnosticMessage(diagnostic: TunnelDiagnosticState): string | undefined {
+function getReadinessMessage(diagnostic: RouterReadinessState): string | undefined {
   return diagnostic.status !== 'idle' && diagnostic.status !== 'testing'
     ? diagnostic.message
     : undefined
@@ -37,7 +37,7 @@ function getDiagnosticMessage(diagnostic: TunnelDiagnosticState): string | undef
 
 const RouterStatusBadge: React.FC<{ row: RouterFleetRow }> = ({ row }) => {
   const { router, unifiedStatus: status, diagnostic } = row
-  const diagnosticMessage = getDiagnosticMessage(diagnostic)
+  const diagnosticMessage = getReadinessMessage(diagnostic)
 
   if (status === 'pending') {
     return (
@@ -378,7 +378,7 @@ const RoutersManagement: React.FC = () => {
               <tbody className="divide-y divide-admin-border">
                 {rows.map((row) => {
                   const { router, diagnostic } = row
-                  const diagnosticMessage = getDiagnosticMessage(diagnostic)
+                  const diagnosticMessage = getReadinessMessage(diagnostic)
                   const isHighlighted = highlightedRouterId === router.id
                   const readinessChecks =
                     diagnostic.status !== 'idle' && diagnostic.status !== 'testing'

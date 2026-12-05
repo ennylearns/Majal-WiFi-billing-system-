@@ -74,6 +74,21 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     assert.equal(result[3].provisioningStatus, 'offline');
     assert.equal(result[3].lastHandshakeAt, staleHandshake.toISOString());
     assert.equal(result[4].provisioningStatus, 'inactive');
+    assert.equal(result[0].portalUrl, undefined);
+  });
+
+  test('listRouters exposes normalized portalUrl when provisioningConfig.portalDomain is configured', async () => {
+    mockPrisma.router.findMany = async () => [
+      { id: 'r1', name: 'Portal Router', isActive: true, wgPublicKey: 'pk-1', configuredAt: new Date(), createdAt: new Date() },
+    ];
+    fakeWireguard.setHandshake('pk-1', new Date());
+
+    const configuredService = new RouterService(mockPrisma, fakeWireguard, undefined, undefined, {
+      portalDomain: 'https://wifi.majal.test/',
+    });
+
+    const result = await configuredService.listRouters();
+    assert.equal(result[0].portalUrl, 'https://wifi.majal.test/?routerId=r1');
   });
 
   test('listRouters degrades gracefully when WireGuard handshake lookup fails', async () => {
@@ -971,6 +986,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       assert.ok(persistedPatch.configuredAt instanceof Date);
       assert.deepEqual(updated.hotspotPorts, ['ether2', 'wlan1']);
       assert.equal(updated.antiShare, true);
+      assert.equal(updated.portalUrl, 'https://portal.majal.test/?routerId=r-cfg-ok');
     });
   });
 

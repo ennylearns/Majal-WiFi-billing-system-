@@ -12,7 +12,7 @@ import type {
   DeleteRouterOutcome,
   ProvisioningScriptPayload,
   RouterFleetTransport,
-  TunnelDiagnosticResult,
+  RouterReadinessResult,
   UpdateRouterData,
 } from './types'
 
@@ -120,16 +120,16 @@ function nonEmptyText(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined
 }
 
-const DIAGNOSTIC_ERROR_FALLBACKS = {
+const READINESS_ERROR_FALLBACKS = {
   unconfigured: 'Hotspot or Captive Portal setup incomplete',
   tunnel_offline: 'WireGuard tunnel offline (pending setup script execution)',
   auth_failed: 'Authentication failed',
   unreachable: 'Router unreachable',
 } as const
 
-type DiagnosticErrorStatus = keyof typeof DIAGNOSTIC_ERROR_FALLBACKS
+type ReadinessErrorStatus = keyof typeof READINESS_ERROR_FALLBACKS
 
-function normalizeDiagnosticResponse(response: RouterReadinessResponse): TunnelDiagnosticResult {
+function normalizeReadinessResponse(response: RouterReadinessResponse): RouterReadinessResult {
   const boardModel = response.boardModel ?? null
   const routerOsVersion = response.routerOsVersion ?? null
   const checksPatch = response.checks !== undefined ? { checks: response.checks } : {}
@@ -145,11 +145,11 @@ function normalizeDiagnosticResponse(response: RouterReadinessResponse): TunnelD
     }
   }
   const errorMessage = nonEmptyText(response.error) ?? nonEmptyText(response.message)
-  if (response.status && response.status in DIAGNOSTIC_ERROR_FALLBACKS) {
-    const status = response.status as DiagnosticErrorStatus
+  if (response.status && response.status in READINESS_ERROR_FALLBACKS) {
+    const status = response.status as ReadinessErrorStatus
     return {
       status,
-      message: errorMessage ?? DIAGNOSTIC_ERROR_FALLBACKS[status],
+      message: errorMessage ?? READINESS_ERROR_FALLBACKS[status],
       ready: response.ready ?? false,
       boardModel,
       routerOsVersion,
@@ -209,10 +209,10 @@ export function createHttpRouterFleetTransport(
       }
     },
 
-    async checkRouterReadiness(id: string): Promise<TunnelDiagnosticResult> {
+    async checkRouterReadiness(id: string): Promise<RouterReadinessResult> {
       try {
         const response = await api.checkRouterReadiness(id)
-        return normalizeDiagnosticResponse(response)
+        return normalizeReadinessResponse(response)
       } catch (error) {
         return {
           status: 'unreachable',

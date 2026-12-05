@@ -280,6 +280,55 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     assert.equal(transport.closeCalls, 1);
   });
 
+  test('listInterfaces handles ECMP immediate-gw, prefers active default routes over inactive backups, and traces PPPoE/VLAN to physical ports', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set('/interface/print', [
+      { '.id': '*1', name: 'ether1', type: 'ether', running: 'true' },
+      { '.id': '*2', name: 'ether2', type: 'ether', running: 'true' },
+      { '.id': '*3', name: 'ether3', type: 'ether', running: 'true' },
+      { '.id': '*4', name: 'ether4', type: 'ether', running: 'true' },
+      { '.id': '*5', name: 'wlan1', type: 'wlan', running: 'true' },
+      { '.id': '*6', name: 'pppoe-wan', type: 'pppoe-out', running: 'true' },
+      { '.id': '*7', name: 'vlan-wan', type: 'vlan', running: 'true' },
+    ]);
+    transport.responses.set('/interface/bridge/port/print', []);
+    transport.responses.set('/ip/route/print', [
+      {
+        '.id': '*R1',
+        'dst-address': '0.0.0.0/0',
+        'immediate-gw': '192.168.1.1%ether1,192.168.2.1%pppoe-wan',
+        active: 'true',
+        disabled: 'false',
+      },
+      {
+        '.id': '*R2',
+        'dst-address': '0.0.0.0/0',
+        'immediate-gw': '10.0.0.1%ether3',
+        active: 'false',
+        disabled: 'false',
+      },
+    ]);
+    transport.responses.set('/ip/dhcp-client/print', []);
+    transport.responses.set('/interface/pppoe-client/print', [
+      { '.id': '*PP1', name: 'pppoe-wan', interface: 'vlan-wan', disabled: 'false' },
+    ]);
+    transport.responses.set('/interface/vlan/print', [
+      { '.id': '*VL1', name: 'vlan-wan', interface: 'ether2', disabled: 'false' },
+      { '.id': '*VL2', name: 'vlan-disabled', interface: 'ether4', disabled: 'true' },
+    ]);
+
+    const client = new MikrotikHotspot(credentials, transport);
+    const interfaces = await client.listInterfaces();
+
+    assert.deepEqual(interfaces, [
+      { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+      { name: 'ether2', type: 'ether', running: true, isWan: true, currentBridge: null },
+      { name: 'ether3', type: 'ether', running: true, isWan: false, currentBridge: null },
+      { name: 'ether4', type: 'ether', running: true, isWan: false, currentBridge: null },
+      { name: 'wlan1', type: 'wlan', running: true, isWan: false, currentBridge: null },
+    ]);
+  });
+
   test('configureHotspot builds bridge, IP, DHCP, NAT, hotspot, walled garden, login.html, and Anti-Share from scratch', async () => {
     const transport = new FakeRouterOSTransport();
     transport.responses.set('/interface/bridge/port/print', [
@@ -435,6 +484,9 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     transport.responses.set('/ip/firewall/mangle/print', [
       { '.id': '*M1', chain: 'postrouting', 'out-interface': 'bridge-majal-hotspot', action: 'change-ttl', 'new-ttl': 'set:1', comment: 'majal-anti-share-ttl' },
     ]);
+    transport.responses.set('/ip/hotspot/user/profile/print', [
+      { '.id': '*UP0', name: 'default', 'shared-users': '1' },
+    ]);
 
     const client = new MikrotikHotspot(credentials, transport);
     await client.configureHotspot({
@@ -467,10 +519,78 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
       transport.commands.filter((c) => c.command === '/ip/firewall/mangle/remove').map((c) => c.params),
       [['=.id=*M1']]
     );
+    assert.deepEqual(
+      transport.commands.filter((c) => c.command === '/ip/hotspot/user/profile/set').map((c) => c.params),
+      [['=.id=*UP0', '=shared-users=unlimited']]
+    );
     const fileSet = transport.commands.find((c) => c.command === '/file/set');
     assert.ok(fileSet);
     assert.equal(fileSet?.params?.[0], '=.id=*F1');
     assert.ok(fileSet?.params?.[1].includes('https://wifi.majal.test/?routerId=r-123'));
+  });
+
+  test('configureHotspot re-enables disabled NAT and walled-garden entries instead of skipping or duplicating them', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set('/interface/bridge/print', [
+      { '.id': '*BR1', name: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/interface/bridge/port/print', [
+      { '.id': '*BP1', interface: 'ether2', bridge: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/ip/address/print', [
+      { '.id': '*IP1', address: '10.5.50.1/24', interface: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/ip/pool/print', [
+      { '.id': '*PL1', name: 'majal-hotspot-pool', ranges: '10.5.50.2-10.5.50.254' },
+    ]);
+    transport.responses.set('/ip/dhcp-server/network/print', [
+      { '.id': '*DN1', address: '10.5.50.0/24', gateway: '10.5.50.1', 'dns-server': '10.5.50.1,8.8.8.8' },
+    ]);
+    transport.responses.set('/ip/dhcp-server/print', [
+      { '.id': '*DS1', name: 'majal-hotspot-dhcp', interface: 'bridge-majal-hotspot', 'address-pool': 'majal-hotspot-pool', disabled: 'false' },
+    ]);
+    transport.responses.set('/ip/firewall/nat/print', [
+      { '.id': '*NAT1', chain: 'srcnat', 'src-address': '10.5.50.0/24', action: 'masquerade', comment: 'majal-hotspot-nat', disabled: 'true' },
+    ]);
+    transport.responses.set('/ip/hotspot/profile/print', [
+      { '.id': '*HP1', name: 'majal-hotspot', 'hotspot-address': '10.5.50.1', 'html-directory': 'hotspot', 'login-by': 'http-chap,http-pap' },
+    ]);
+    transport.responses.set('/ip/hotspot/print', [
+      { '.id': '*HS1', name: 'majal-hotspot', interface: 'bridge-majal-hotspot', 'address-pool': 'majal-hotspot-pool', profile: 'majal-hotspot', disabled: 'false' },
+    ]);
+    transport.responses.set('/ip/hotspot/walled-garden/print', [
+      { '.id': '*WG1', 'dst-host': 'wifi.majal.test', action: 'allow', disabled: 'true' },
+      { '.id': '*WG2', 'dst-host': '*bachs.io*', action: 'allow', disabled: 'false' },
+    ]);
+    transport.responses.set('/file/print', [
+      { '.id': '*F1', name: 'hotspot/login.html', contents: 'old' },
+    ]);
+
+    const client = new MikrotikHotspot(credentials, transport);
+    await client.configureHotspot({
+      routerId: 'r-123',
+      ports: ['ether2'],
+      antiShare: false,
+      portalDomain: 'wifi.majal.test',
+      apiDomain: 'wifi.majal.test',
+    });
+
+    assert.deepEqual(
+      transport.commands.filter((c) => c.command === '/ip/firewall/nat/set').map((c) => c.params),
+      [['=.id=*NAT1', '=chain=srcnat', '=src-address=10.5.50.0/24', '=action=masquerade', '=disabled=no']]
+    );
+    assert.deepEqual(
+      transport.commands.filter((c) => c.command === '/ip/firewall/nat/add'),
+      []
+    );
+    assert.deepEqual(
+      transport.commands.filter((c) => c.command === '/ip/hotspot/walled-garden/set').map((c) => c.params),
+      [['=.id=*WG1', '=disabled=no']]
+    );
+    assert.deepEqual(
+      transport.commands.filter((c) => c.command === '/ip/hotspot/walled-garden/add'),
+      []
+    );
   });
 
   test('inspectReadiness queries system resource, hotspot bridge/ports, walled garden/profile, and login.html', async () => {
@@ -695,6 +815,8 @@ describe('FakeHotspot - In-Memory Hotspot Behavior', () => {
       portalDomain: 'wifi.majal.test',
       apiDomain: 'api.majal.test',
     });
+    assert.equal(hotspot.hotspotState?.antiShareMangleRule, true);
+    assert.equal(hotspot.hotspotState?.sharedUsers, '1');
 
     const configured = await hotspot.inspectReadiness({
       routerId: 'r-1',
@@ -706,6 +828,16 @@ describe('FakeHotspot - In-Memory Hotspot Behavior', () => {
     assert.equal(configured.hotspot.passed, true);
     assert.equal(configured.redirect.passed, true);
     assert.equal(configured.loginPage.passed, true);
+
+    await hotspot.configureHotspot({
+      routerId: 'r-1',
+      ports: ['ether2', 'wlan1'],
+      antiShare: false,
+      portalDomain: 'wifi.majal.test',
+      apiDomain: 'api.majal.test',
+    });
+    assert.equal(hotspot.hotspotState?.antiShareMangleRule, false);
+    assert.equal(hotspot.hotspotState?.sharedUsers, 'unlimited');
 
     hotspot.hotspotState!.loginHtml = 'https://wrong.example.com/?routerId=other';
     const badLogin = await hotspot.inspectReadiness({

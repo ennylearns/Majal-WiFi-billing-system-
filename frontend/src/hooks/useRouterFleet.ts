@@ -73,7 +73,6 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
     submitForm: module.submitForm,
     deleteRouter: module.deleteRouter,
     checkRouterReadiness: module.checkRouterReadiness,
-    testRouterConnection: module.testRouterConnection,
     openProvisioning: module.openProvisioning,
     resumeSetup: module.resumeSetup,
     reconfigureRouter: module.reconfigureRouter,

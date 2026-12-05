@@ -318,6 +318,8 @@ describe('ProvisioningWizardModal', () => {
       />
     )
 
+    expect(screen.getByText(/select user-facing interfaces/i)).toBeInTheDocument()
+    expect(screen.getByText(/select at least one user-facing port to continue/i)).toBeInTheDocument()
     expect(screen.getByText(/overwrites prior/i)).toBeInTheDocument()
     expect(screen.getByText('WAN')).toBeInTheDocument()
     expect(screen.getAllByText('Up').length).toBeGreaterThanOrEqual(2)
@@ -621,5 +623,8 @@ describe('ProvisioningWizardModal', () => {
 
     expect(screen.queryByRole('button', { name: /add another/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /go to router/i })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /close/i })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeInTheDocument()
+    expect(screen.queryByText('Close')).not.toBeInTheDocument()
   })
 })

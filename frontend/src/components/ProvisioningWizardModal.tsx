@@ -156,7 +156,7 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
   const copiedScript = copiedTarget === 'script'
   const isConnected = checkIn.status === 'connected'
   const resolvedPortalUrl =
-    portalUrl || (router ? buildCaptivePortalUrl(router.id) : '')
+    portalUrl || router?.portalUrl || (router ? buildCaptivePortalUrl(router.id) : '')
 
   return (
     <div
@@ -495,7 +495,7 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
                   Configure Hotspot
                 </h3>
                 <p className="text-xs text-admin-text-secondary leading-relaxed">
-                  Select customer-facing interfaces to bridge into{' '}
+                  Select user-facing interfaces to bridge into{' '}
                   <code className="font-mono text-admin-text">bridge-majal-hotspot</code>{' '}
                   (<code className="font-mono text-admin-text">10.5.50.0/24</code>).
                 </p>
@@ -680,7 +680,7 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
             <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex items-center justify-between gap-3">
               <div className="text-xs text-admin-text-muted hidden sm:block">
                 {configure.selectedPorts.length === 0
-                  ? 'Select at least one customer-facing port to continue.'
+                  ? 'Select at least one user-facing port to continue.'
                   : `${configure.selectedPorts.length} port${configure.selectedPorts.length === 1 ? '' : 's'} selected`}
               </div>
               <div className="flex items-center gap-2 ml-auto">
@@ -827,22 +827,13 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
               ) : (
                 <span />
               )}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  onClick={onGoToRouter}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
-                >
-                  Go to router
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={onGoToRouter}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
+              >
+                Go to router
+              </button>
             </div>
           </>
         )}

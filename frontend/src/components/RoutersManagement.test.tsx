@@ -118,7 +118,6 @@ function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet
     submitForm: vi.fn().mockResolvedValue({ ok: true, mode: 'create', router: sampleRouters[0] }),
     deleteRouter: vi.fn().mockResolvedValue({ ok: true, outcome: 'deleted', routerId: 'router-1' }),
     checkRouterReadiness: vi.fn().mockResolvedValue({ status: 'online', message: 'Router online' }),
-    testRouterConnection: vi.fn().mockResolvedValue({ status: 'online', message: 'Router online' }),
     openProvisioning: vi.fn().mockResolvedValue({ ok: true, script: '/ip', oneLiner: '/tool' }),
     resumeSetup: vi.fn().mockResolvedValue({ ok: true, script: '/ip', oneLiner: '/tool' }),
     reconfigureRouter: vi.fn().mockResolvedValue({ ok: true, interfaces: [] }),

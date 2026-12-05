@@ -47,6 +47,7 @@ export type RouterWithStatus = Router & {
   tunnelConnected: boolean;
   lastHandshakeAt: string | null;
   provisioningStatus: RouterProvisioningStatus;
+  portalUrl?: string;
 };
 
 export interface ReadinessCheckItem {
@@ -74,6 +75,7 @@ export interface RouterReadinessResult {
   boardModel: string | null;
   routerOsVersion: string | null;
   checks: RouterReadinessChecks;
+  portalUrl?: string;
   message?: string;
   error?: string;
 }
@@ -170,6 +172,42 @@ export function resolveProvisioningConfigFromEnv(
   };
 }
 
+export function resolvePortalDomain(portalDomain?: string): string {
+  const trimmed = portalDomain?.trim();
+  return trimmed ? trimmed : 'wifi.majal.example.com';
+}
+
+export function buildRouterPortalUrl(routerId: string, portalDomain?: string): string | undefined {
+  const trimmed = portalDomain?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const withoutTrailingSlash = trimmed.replace(/\/+$/, '');
+  const baseUrl = /^https?:\/\//i.test(withoutTrailingSlash)
+    ? withoutTrailingSlash
+    : `https://${withoutTrailingSlash}`;
+  return `${baseUrl}/?routerId=${encodeURIComponent(routerId)}`;
+}
+
+function buildFailedReadinessChecks(
+  tunnelCheck: ReadinessCheckItem,
+  apiDetail: string,
+  skippedDetail: string
+): RouterReadinessChecks {
+  return {
+    tunnel: tunnelCheck,
+    api: {
+      passed: false,
+      detail: apiDetail,
+      boardModel: null,
+      routerOsVersion: null,
+    },
+    hotspot: { passed: false, detail: skippedDetail },
+    redirect: { passed: false, detail: skippedDetail },
+    loginPage: { passed: false, detail: skippedDetail },
+  };
+}
+
 export class RouterService {
   private prisma: PrismaClient;
   private wireguard: WireguardClient;
@@ -203,21 +241,29 @@ export class RouterService {
     }
 
     return routers.map((router) => {
+      const portalUrl = buildRouterPortalUrl(router.id, this.provisioningConfig.portalDomain);
+      const portalPatch = portalUrl ? { portalUrl } : {};
       if (!router.isActive) {
         return {
           ...router,
+          ...portalPatch,
           tunnelConnected: false,
           lastHandshakeAt: null,
           provisioningStatus: 'inactive' as const,
         };
       }
 
+      const configuredStatus: RouterProvisioningStatus = router.configuredAt
+        ? 'online'
+        : 'unconfigured';
+
       if (!router.wgPublicKey) {
         return {
           ...router,
+          ...portalPatch,
           tunnelConnected: false,
           lastHandshakeAt: null,
-          provisioningStatus: router.configuredAt ? ('online' as const) : ('unconfigured' as const),
+          provisioningStatus: configuredStatus,
         };
       }
 
@@ -225,15 +271,17 @@ export class RouterService {
       if (status?.isConnected) {
         return {
           ...router,
+          ...portalPatch,
           tunnelConnected: true,
           lastHandshakeAt: status.lastHandshakeTime ? status.lastHandshakeTime.toISOString() : null,
-          provisioningStatus: router.configuredAt ? ('online' as const) : ('unconfigured' as const),
+          provisioningStatus: configuredStatus,
         };
       }
 
       if (status?.lastHandshakeTime) {
         return {
           ...router,
+          ...portalPatch,
           tunnelConnected: false,
           lastHandshakeAt: status.lastHandshakeTime.toISOString(),
           provisioningStatus: 'offline' as const,
@@ -242,6 +290,7 @@ export class RouterService {
 
       return {
         ...router,
+        ...portalPatch,
         tunnelConnected: false,
         lastHandshakeAt: null,
         provisioningStatus: 'pending' as const,
@@ -344,6 +393,8 @@ export class RouterService {
 
   async checkReadiness(id: string): Promise<RouterReadinessResult> {
     const routerRecord = await this.requireRouter(id);
+    const portalUrl = buildRouterPortalUrl(routerRecord.id, this.provisioningConfig.portalDomain);
+    const portalPatch = portalUrl ? { portalUrl } : {};
 
     let tunnelCheck: ReadinessCheckItem = {
       passed: true,
@@ -368,19 +419,13 @@ export class RouterService {
           status: 'tunnel_offline',
           boardModel: null,
           routerOsVersion: null,
+          ...portalPatch,
           error: errorMessage,
-          checks: {
-            tunnel: { passed: false, detail: errorMessage },
-            api: {
-              passed: false,
-              detail: 'Skipped: WireGuard tunnel offline',
-              boardModel: null,
-              routerOsVersion: null,
-            },
-            hotspot: { passed: false, detail: 'Skipped: WireGuard tunnel offline' },
-            redirect: { passed: false, detail: 'Skipped: WireGuard tunnel offline' },
-            loginPage: { passed: false, detail: 'Skipped: WireGuard tunnel offline' },
-          },
+          checks: buildFailedReadinessChecks(
+            { passed: false, detail: errorMessage },
+            'Skipped: WireGuard tunnel offline',
+            'Skipped: WireGuard tunnel offline'
+          ),
         };
       }
       tunnelCheck = {
@@ -392,7 +437,7 @@ export class RouterService {
     }
 
     const hotspot = this.hotspotClientFactory(toHotspotCredentials(routerRecord));
-    const portalDomain = this.provisioningConfig.portalDomain || 'wifi.majal.example.com';
+    const portalDomain = resolvePortalDomain(this.provisioningConfig.portalDomain);
     const expectedPorts =
       Array.isArray(routerRecord.hotspotPorts) && routerRecord.hotspotPorts.length > 0
         ? routerRecord.hotspotPorts
@@ -443,6 +488,7 @@ export class RouterService {
         status: allPassed ? 'online' : 'unconfigured',
         boardModel: inspection.boardModel,
         routerOsVersion: inspection.routerOsVersion,
+        ...portalPatch,
         checks,
         ...(allPassed
           ? { message: 'All 5 router readiness checks passed' }
@@ -467,19 +513,13 @@ export class RouterService {
         status: isAuthError ? 'auth_failed' : 'unreachable',
         boardModel: null,
         routerOsVersion: null,
+        ...portalPatch,
         error: errorMessage,
-        checks: {
-          tunnel: tunnelCheck,
-          api: {
-            passed: false,
-            detail: errorMessage,
-            boardModel: null,
-            routerOsVersion: null,
-          },
-          hotspot: { passed: false, detail: 'Skipped: RouterOS API unavailable' },
-          redirect: { passed: false, detail: 'Skipped: RouterOS API unavailable' },
-          loginPage: { passed: false, detail: 'Skipped: RouterOS API unavailable' },
-        },
+        checks: buildFailedReadinessChecks(
+          tunnelCheck,
+          errorMessage,
+          'Skipped: RouterOS API unavailable'
+        ),
       };
     }
   }
@@ -519,7 +559,10 @@ export class RouterService {
     return await hotspot.listInterfaces();
   }
 
-  async configureHotspot(id: string, input: ConfigureRouterHotspotInput): Promise<Router> {
+  async configureHotspot(
+    id: string,
+    input: ConfigureRouterHotspotInput
+  ): Promise<Router & { portalUrl?: string }> {
     const routerRecord = await this.requireRouter(id);
     const rawPorts = Array.isArray(input.ports) ? input.ports : [];
     const normalizedPorts = Array.from(
@@ -563,7 +606,7 @@ export class RouterService {
     }
 
     const antiShare = Boolean(input.antiShare);
-    const portalDomain = this.provisioningConfig.portalDomain || 'wifi.majal.example.com';
+    const portalDomain = resolvePortalDomain(this.provisioningConfig.portalDomain);
 
     await hotspot.configureHotspot({
       routerId: routerRecord.id,
@@ -573,7 +616,7 @@ export class RouterService {
       apiDomain: this.provisioningConfig.apiDomain,
     });
 
-    return await this.prisma.router.update({
+    const updated = await this.prisma.router.update({
       where: { id },
       data: {
         hotspotPorts: normalizedPorts,
@@ -581,6 +624,8 @@ export class RouterService {
         configuredAt: new Date(),
       },
     });
+    const portalUrl = buildRouterPortalUrl(updated.id, this.provisioningConfig.portalDomain);
+    return portalUrl ? { ...updated, portalUrl } : updated;
   }
 
   private async requireRouter(id: string): Promise<Router> {

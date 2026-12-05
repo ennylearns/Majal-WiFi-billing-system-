@@ -150,22 +150,176 @@ function isPhysicalInterfaceType(type: unknown): boolean {
   );
 }
 
-function extractRouteInterfaceTarget(value: unknown): string | null {
+function extractRouteInterfaceTargets(value: unknown): string[] {
   if (typeof value !== 'string') {
-    return null;
+    return [];
   }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
+  const targets: string[] = [];
+  for (const part of value.split(',')) {
+    const trimmed = part.trim();
+    if (!trimmed) {
+      continue;
+    }
+    if (trimmed.includes('%')) {
+      const iface = trimmed.split('%')[1]?.trim();
+      if (iface) {
+        targets.push(iface);
+      }
+      continue;
+    }
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(trimmed)) {
+      targets.push(trimmed);
+    }
   }
-  if (trimmed.includes('%')) {
-    const iface = trimmed.split('%')[1]?.trim();
-    return iface || null;
+  return targets;
+}
+
+export function evaluateHotspotCheck(
+  bridges: any[],
+  bridgePorts: any[],
+  hotspotServers: any[],
+  expectedPorts?: string[]
+): HotspotReadinessCheckResult {
+  const bridgeExists = bridges.some((b: any) => b.name === HOTSPOT_BRIDGE_NAME);
+  if (!bridgeExists) {
+    return {
+      passed: false,
+      detail: `Bridge ${HOTSPOT_BRIDGE_NAME} not found`,
+    };
   }
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(trimmed)) {
-    return null;
+
+  const server = hotspotServers.find((s: any) => s.name === HOTSPOT_SERVER_NAME);
+  if (!server) {
+    return {
+      passed: false,
+      detail: `Hotspot server ${HOTSPOT_SERVER_NAME} not found`,
+    };
   }
-  return trimmed;
+  if (isRouterOsTrue(server.disabled)) {
+    return {
+      passed: false,
+      detail: `Hotspot server ${HOTSPOT_SERVER_NAME} is disabled`,
+    };
+  }
+  if (server.interface !== HOTSPOT_BRIDGE_NAME) {
+    return {
+      passed: false,
+      detail: `Hotspot server ${HOTSPOT_SERVER_NAME} is bound to ${server.interface || 'none'} instead of ${HOTSPOT_BRIDGE_NAME}`,
+    };
+  }
+
+  const attachedPorts = bridgePorts
+    .filter((p: any) => p.bridge === HOTSPOT_BRIDGE_NAME && typeof p.interface === 'string')
+    .map((p: any) => p.interface as string);
+
+  if (attachedPorts.length === 0) {
+    return {
+      passed: false,
+      detail: `No ports attached to ${HOTSPOT_BRIDGE_NAME}`,
+    };
+  }
+
+  if (expectedPorts && expectedPorts.length > 0) {
+    const attachedSet = new Set(attachedPorts);
+    const missingPorts = expectedPorts.filter((port) => !attachedSet.has(port));
+    if (missingPorts.length > 0) {
+      return {
+        passed: false,
+        detail: `Bridge ${HOTSPOT_BRIDGE_NAME} missing expected port(s): ${missingPorts.join(', ')}`,
+      };
+    }
+  }
+
+  return {
+    passed: true,
+    detail: `${HOTSPOT_SERVER_NAME} active on ${HOTSPOT_BRIDGE_NAME} (${attachedPorts.join(', ')})`,
+  };
+}
+
+export function evaluateRedirectCheck(
+  hotspotProfiles: any[],
+  walledGardenEntries: any[],
+  portalDomain: string,
+  apiDomain?: string
+): { result: HotspotReadinessCheckResult; htmlDirectory: string | null } {
+  const profile = hotspotProfiles.find((p: any) => p.name === HOTSPOT_SERVER_NAME);
+  const htmlDirectory =
+    typeof profile?.['html-directory'] === 'string' && profile['html-directory'].trim() !== ''
+      ? profile['html-directory'].trim()
+      : null;
+
+  const requiredHosts = buildWalledGardenHosts(portalDomain, apiDomain);
+  const allowedHosts = new Set(
+    walledGardenEntries
+      .filter((entry: any) => entry.action === 'allow' && !isRouterOsTrue(entry.disabled))
+      .map((entry: any) => entry['dst-host'])
+      .filter((host: unknown): host is string => typeof host === 'string')
+  );
+  const missingHosts = requiredHosts.filter((host) => !allowedHosts.has(host));
+
+  const issues: string[] = [];
+  if (!profile) {
+    issues.push(`Hotspot profile ${HOTSPOT_SERVER_NAME} not found`);
+  } else if (!htmlDirectory) {
+    issues.push(`Hotspot profile ${HOTSPOT_SERVER_NAME} missing html-directory`);
+  }
+  if (missingHosts.length > 0) {
+    issues.push(`Walled garden missing: ${missingHosts.join(', ')}`);
+  }
+
+  if (issues.length > 0) {
+    return {
+      result: {
+        passed: false,
+        detail: issues.join('; '),
+      },
+      htmlDirectory,
+    };
+  }
+
+  return {
+    result: {
+      passed: true,
+      detail: `Walled garden allows ${requiredHosts.join(', ')}; html-directory=${htmlDirectory}`,
+    },
+    htmlDirectory,
+  };
+}
+
+export function evaluateLoginPageCheck(
+  files: any[],
+  htmlDirectory: string | null,
+  portalDomain: string,
+  routerId: string
+): HotspotReadinessCheckResult {
+  const portalHost = normalizeDomainHost(portalDomain);
+  const candidatePaths = htmlDirectory
+    ? [`${htmlDirectory}/login.html`]
+    : ['flash/hotspot/login.html', 'hotspot/login.html'];
+
+  const loginFile = files.find(
+    (f: any) => typeof f.name === 'string' && candidatePaths.includes(f.name)
+  );
+
+  if (!loginFile) {
+    return {
+      passed: false,
+      detail: `${candidatePaths[0]} not found on router`,
+    };
+  }
+
+  const contents = typeof loginFile.contents === 'string' ? loginFile.contents : '';
+  if (!contents.includes(portalHost) || !contents.includes(routerId)) {
+    return {
+      passed: false,
+      detail: `${loginFile.name} does not match ${portalHost} and routerId ${routerId}`,
+    };
+  }
+
+  return {
+    passed: true,
+    detail: `${loginFile.name} redirects to ${portalHost} for router ${routerId}`,
+  };
 }
 
 function normalizeDomainHost(raw: string): string {
@@ -242,11 +396,13 @@ export class MikrotikHotspot implements HotspotClient {
     try {
       await this.connect();
 
-      const [interfaces, bridgePorts, routes, dhcpClients] = await Promise.all([
+      const [interfaces, bridgePorts, routes, dhcpClients, pppoeClients, vlans] = await Promise.all([
         this.api.write('/interface/print'),
         this.api.write('/interface/bridge/port/print'),
         this.api.write('/ip/route/print', ['?dst-address=0.0.0.0/0']),
         this.api.write('/ip/dhcp-client/print'),
+        this.api.write('/interface/pppoe-client/print'),
+        this.api.write('/interface/vlan/print'),
       ]);
 
       const bridgeByInterface = new Map<string, string>();
@@ -256,20 +412,24 @@ export class MikrotikHotspot implements HotspotClient {
         }
       }
 
+      const defaultRoutes = routes.filter(
+        (route: any) => route['dst-address'] === '0.0.0.0/0' && !isRouterOsTrue(route.disabled)
+      );
+      const activeDefaultRoutes = defaultRoutes.filter((route: any) => isRouterOsTrue(route.active));
+      const effectiveDefaultRoutes =
+        activeDefaultRoutes.length > 0
+          ? activeDefaultRoutes
+          : defaultRoutes.filter((route: any) => route.active !== false && route.active !== 'false');
+
       const wanTargets = new Set<string>();
-      for (const route of routes) {
-        if (route['dst-address'] !== '0.0.0.0/0' || isRouterOsTrue(route.disabled)) {
-          continue;
-        }
+      for (const route of effectiveDefaultRoutes) {
         const candidates = [
-          extractRouteInterfaceTarget(route['immediate-gw']),
-          extractRouteInterfaceTarget(route.interface),
-          extractRouteInterfaceTarget(route.gateway),
+          ...extractRouteInterfaceTargets(route['immediate-gw']),
+          ...extractRouteInterfaceTargets(route.interface),
+          ...extractRouteInterfaceTargets(route.gateway),
         ];
         for (const candidate of candidates) {
-          if (candidate) {
-            wanTargets.add(candidate);
-          }
+          wanTargets.add(candidate);
         }
       }
 
@@ -279,6 +439,30 @@ export class MikrotikHotspot implements HotspotClient {
         }
         if (typeof client.interface === 'string' && client.interface.trim() !== '') {
           wanTargets.add(client.interface.trim());
+        }
+      }
+
+      const parentByLogicalInterface = new Map<string, string>();
+      for (const logical of [...pppoeClients, ...vlans]) {
+        if (isRouterOsTrue(logical.disabled)) {
+          continue;
+        }
+        if (typeof logical.name === 'string' && typeof logical.interface === 'string') {
+          const child = logical.name.trim();
+          const parent = logical.interface.trim();
+          if (child && parent) {
+            parentByLogicalInterface.set(child, parent);
+          }
+        }
+      }
+
+      const pendingResolution = Array.from(wanTargets);
+      while (pendingResolution.length > 0) {
+        const current = pendingResolution.pop()!;
+        const parent = parentByLogicalInterface.get(current);
+        if (parent && !wanTargets.has(parent)) {
+          wanTargets.add(parent);
+          pendingResolution.push(parent);
         }
       }
 
@@ -360,21 +544,21 @@ export class MikrotikHotspot implements HotspotClient {
           ? resource.version.trim()
           : null;
 
-      const hotspot = this.evaluateHotspotCheck(
+      const hotspot = evaluateHotspotCheck(
         bridges,
         bridgePorts,
         hotspotServers,
         expected.expectedPorts
       );
 
-      const { result: redirect, htmlDirectory } = this.evaluateRedirectCheck(
+      const { result: redirect, htmlDirectory } = evaluateRedirectCheck(
         hotspotProfiles,
         walledGardenEntries,
         expected.portalDomain,
         expected.apiDomain
       );
 
-      const loginPage = this.evaluateLoginPageCheck(
+      const loginPage = evaluateLoginPageCheck(
         files,
         htmlDirectory,
         expected.portalDomain,
@@ -391,154 +575,6 @@ export class MikrotikHotspot implements HotspotClient {
     } finally {
       await this.disconnect();
     }
-  }
-
-  private evaluateHotspotCheck(
-    bridges: any[],
-    bridgePorts: any[],
-    hotspotServers: any[],
-    expectedPorts?: string[]
-  ): HotspotReadinessCheckResult {
-    const bridgeExists = bridges.some((b: any) => b.name === HOTSPOT_BRIDGE_NAME);
-    if (!bridgeExists) {
-      return {
-        passed: false,
-        detail: `Bridge ${HOTSPOT_BRIDGE_NAME} not found`,
-      };
-    }
-
-    const server = hotspotServers.find((s: any) => s.name === HOTSPOT_SERVER_NAME);
-    if (!server) {
-      return {
-        passed: false,
-        detail: `Hotspot server ${HOTSPOT_SERVER_NAME} not found`,
-      };
-    }
-    if (isRouterOsTrue(server.disabled)) {
-      return {
-        passed: false,
-        detail: `Hotspot server ${HOTSPOT_SERVER_NAME} is disabled`,
-      };
-    }
-    if (server.interface !== HOTSPOT_BRIDGE_NAME) {
-      return {
-        passed: false,
-        detail: `Hotspot server ${HOTSPOT_SERVER_NAME} is bound to ${server.interface || 'none'} instead of ${HOTSPOT_BRIDGE_NAME}`,
-      };
-    }
-
-    const attachedPorts = bridgePorts
-      .filter((p: any) => p.bridge === HOTSPOT_BRIDGE_NAME && typeof p.interface === 'string')
-      .map((p: any) => p.interface as string);
-
-    if (attachedPorts.length === 0) {
-      return {
-        passed: false,
-        detail: `No ports attached to ${HOTSPOT_BRIDGE_NAME}`,
-      };
-    }
-
-    if (expectedPorts && expectedPorts.length > 0) {
-      const attachedSet = new Set(attachedPorts);
-      const missingPorts = expectedPorts.filter((port) => !attachedSet.has(port));
-      if (missingPorts.length > 0) {
-        return {
-          passed: false,
-          detail: `Bridge ${HOTSPOT_BRIDGE_NAME} missing expected port(s): ${missingPorts.join(', ')}`,
-        };
-      }
-    }
-
-    return {
-      passed: true,
-      detail: `${HOTSPOT_SERVER_NAME} active on ${HOTSPOT_BRIDGE_NAME} (${attachedPorts.join(', ')})`,
-    };
-  }
-
-  private evaluateRedirectCheck(
-    hotspotProfiles: any[],
-    walledGardenEntries: any[],
-    portalDomain: string,
-    apiDomain?: string
-  ): { result: HotspotReadinessCheckResult; htmlDirectory: string | null } {
-    const profile = hotspotProfiles.find((p: any) => p.name === HOTSPOT_SERVER_NAME);
-    const htmlDirectory =
-      typeof profile?.['html-directory'] === 'string' && profile['html-directory'].trim() !== ''
-        ? profile['html-directory'].trim()
-        : null;
-
-    const requiredHosts = buildWalledGardenHosts(portalDomain, apiDomain);
-    const allowedHosts = new Set(
-      walledGardenEntries
-        .filter((entry: any) => entry.action === 'allow' && !isRouterOsTrue(entry.disabled))
-        .map((entry: any) => entry['dst-host'])
-        .filter((host: unknown): host is string => typeof host === 'string')
-    );
-    const missingHosts = requiredHosts.filter((host) => !allowedHosts.has(host));
-
-    const issues: string[] = [];
-    if (!profile) {
-      issues.push(`Hotspot profile ${HOTSPOT_SERVER_NAME} not found`);
-    } else if (!htmlDirectory) {
-      issues.push(`Hotspot profile ${HOTSPOT_SERVER_NAME} missing html-directory`);
-    }
-    if (missingHosts.length > 0) {
-      issues.push(`Walled garden missing: ${missingHosts.join(', ')}`);
-    }
-
-    if (issues.length > 0) {
-      return {
-        result: {
-          passed: false,
-          detail: issues.join('; '),
-        },
-        htmlDirectory,
-      };
-    }
-
-    return {
-      result: {
-        passed: true,
-        detail: `Walled garden allows ${requiredHosts.join(', ')}; html-directory=${htmlDirectory}`,
-      },
-      htmlDirectory,
-    };
-  }
-
-  private evaluateLoginPageCheck(
-    files: any[],
-    htmlDirectory: string | null,
-    portalDomain: string,
-    routerId: string
-  ): HotspotReadinessCheckResult {
-    const portalHost = normalizeDomainHost(portalDomain);
-    const candidatePaths = htmlDirectory
-      ? [`${htmlDirectory}/login.html`]
-      : ['flash/hotspot/login.html', 'hotspot/login.html'];
-
-    const loginFile = files.find(
-      (f: any) => typeof f.name === 'string' && candidatePaths.includes(f.name)
-    );
-
-    if (!loginFile) {
-      return {
-        passed: false,
-        detail: `${candidatePaths[0]} not found on router`,
-      };
-    }
-
-    const contents = typeof loginFile.contents === 'string' ? loginFile.contents : '';
-    if (!contents.includes(portalHost) || !contents.includes(routerId)) {
-      return {
-        passed: false,
-        detail: `${loginFile.name} does not match ${portalHost} and routerId ${routerId}`,
-      };
-    }
-
-    return {
-      passed: true,
-      detail: `${loginFile.name} redirects to ${portalHost} for router ${routerId}`,
-    };
   }
 
   private async ensureBridgeAndPorts(selectedPorts: string[]): Promise<void> {
@@ -650,21 +686,39 @@ export class MikrotikHotspot implements HotspotClient {
 
   private async ensureHotspotNat(): Promise<void> {
     const natRules = await this.api.write('/ip/firewall/nat/print');
-    const existingNat = natRules.find(
+    const matchingNats = natRules.filter(
       (n: any) =>
         n.comment === HOTSPOT_NAT_COMMENT ||
         (n.chain === 'srcnat' &&
           n['src-address'] === HOTSPOT_SUBNET &&
           n.action === 'masquerade')
     );
-    if (!existingNat) {
-      await this.api.write('/ip/firewall/nat/add', [
+    const activeNat = matchingNats.find(
+      (n: any) =>
+        !isRouterOsTrue(n.disabled) &&
+        n.chain === 'srcnat' &&
+        n['src-address'] === HOTSPOT_SUBNET &&
+        n.action === 'masquerade'
+    );
+    if (activeNat) {
+      return;
+    }
+    if (matchingNats.length > 0) {
+      await this.api.write('/ip/firewall/nat/set', [
+        `=.id=${matchingNats[0]['.id']}`,
         '=chain=srcnat',
         `=src-address=${HOTSPOT_SUBNET}`,
         '=action=masquerade',
-        `=comment=${HOTSPOT_NAT_COMMENT}`,
+        '=disabled=no',
       ]);
+      return;
     }
+    await this.api.write('/ip/firewall/nat/add', [
+      '=chain=srcnat',
+      `=src-address=${HOTSPOT_SUBNET}`,
+      '=action=masquerade',
+      `=comment=${HOTSPOT_NAT_COMMENT}`,
+    ]);
   }
 
   private async resolveHtmlDirectory(): Promise<string> {
@@ -725,16 +779,24 @@ export class MikrotikHotspot implements HotspotClient {
     const entries = await this.api.write('/ip/hotspot/walled-garden/print');
     const requiredHosts = buildWalledGardenHosts(portalDomain, apiDomain);
     for (const host of requiredHosts) {
-      const exists = entries.some(
+      const matchingEntries = entries.filter(
         (entry: any) => entry['dst-host'] === host && entry.action === 'allow'
       );
-      if (!exists) {
-        await this.api.write('/ip/hotspot/walled-garden/add', [
-          `=dst-host=${host}`,
-          '=action=allow',
-          `=comment=${HOTSPOT_SERVER_NAME}`,
-        ]);
+      if (matchingEntries.some((entry: any) => !isRouterOsTrue(entry.disabled))) {
+        continue;
       }
+      if (matchingEntries.length > 0) {
+        await this.api.write('/ip/hotspot/walled-garden/set', [
+          `=.id=${matchingEntries[0]['.id']}`,
+          '=disabled=no',
+        ]);
+        continue;
+      }
+      await this.api.write('/ip/hotspot/walled-garden/add', [
+        `=dst-host=${host}`,
+        '=action=allow',
+        `=comment=${HOTSPOT_SERVER_NAME}`,
+      ]);
     }
   }
 
@@ -761,15 +823,14 @@ export class MikrotikHotspot implements HotspotClient {
   }
 
   private async ensureAntiShare(enabled: boolean): Promise<void> {
-    if (enabled) {
-      const userProfiles = await this.api.write('/ip/hotspot/user/profile/print');
-      const defaultProfile = userProfiles.find((p: any) => p.name === 'default');
-      if (defaultProfile && defaultProfile['shared-users'] !== '1') {
-        await this.api.write('/ip/hotspot/user/profile/set', [
-          `=.id=${defaultProfile['.id']}`,
-          '=shared-users=1',
-        ]);
-      }
+    const targetSharedUsers = enabled ? '1' : 'unlimited';
+    const userProfiles = await this.api.write('/ip/hotspot/user/profile/print');
+    const defaultProfile = userProfiles.find((p: any) => p.name === 'default');
+    if (defaultProfile && defaultProfile['shared-users'] !== targetSharedUsers) {
+      await this.api.write('/ip/hotspot/user/profile/set', [
+        `=.id=${defaultProfile['.id']}`,
+        `=shared-users=${targetSharedUsers}`,
+      ]);
     }
 
     const mangleRules = await this.api.write('/ip/firewall/mangle/print');
@@ -793,7 +854,8 @@ export class MikrotikHotspot implements HotspotClient {
           first.chain !== 'postrouting' ||
           first['out-interface'] !== HOTSPOT_BRIDGE_NAME ||
           first.action !== 'change-ttl' ||
-          first['new-ttl'] !== 'set:1'
+          first['new-ttl'] !== 'set:1' ||
+          isRouterOsTrue(first.disabled)
         ) {
           await this.api.write('/ip/firewall/mangle/set', [
             `=.id=${first['.id']}`,
@@ -802,6 +864,7 @@ export class MikrotikHotspot implements HotspotClient {
             '=action=change-ttl',
             '=new-ttl=set:1',
             '=passthrough=yes',
+            '=disabled=no',
           ]);
         }
       }
@@ -1144,7 +1207,6 @@ export class FakeHotspot implements HotspotClient {
       }
       return iface;
     });
-    const prevSharedUsers = this.hotspotState?.sharedUsers ?? null;
     this.hotspotState = {
       bridgeName: HOTSPOT_BRIDGE_NAME,
       subnet: HOTSPOT_SUBNET,
@@ -1152,7 +1214,7 @@ export class FakeHotspot implements HotspotClient {
       walledGarden: buildWalledGardenHosts(config.portalDomain, config.apiDomain),
       loginHtml: buildHotspotLoginHtml(config.portalDomain, config.routerId),
       antiShareMangleRule: config.antiShare,
-      sharedUsers: config.antiShare ? '1' : prevSharedUsers,
+      sharedUsers: config.antiShare ? '1' : 'unlimited',
     };
     return {
       bridgeName: HOTSPOT_BRIDGE_NAME,
@@ -1167,82 +1229,50 @@ export class FakeHotspot implements HotspotClient {
     await this.connect();
     try {
       const state = this.hotspotState;
-      const hotspot = (() => {
-        if (!state || state.bridgeName !== HOTSPOT_BRIDGE_NAME) {
-          return {
-            passed: false,
-            detail: `Hotspot server ${HOTSPOT_SERVER_NAME} is not configured on ${HOTSPOT_BRIDGE_NAME}`,
-          };
-        }
-        if (state.ports.length === 0) {
-          return {
-            passed: false,
-            detail: `No ports attached to ${HOTSPOT_BRIDGE_NAME}`,
-          };
-        }
-        if (expected.expectedPorts && expected.expectedPorts.length > 0) {
-          const attached = new Set(state.ports);
-          const missing = expected.expectedPorts.filter((p) => !attached.has(p));
-          if (missing.length > 0) {
-            return {
-              passed: false,
-              detail: `Bridge ${HOTSPOT_BRIDGE_NAME} missing expected port(s): ${missing.join(', ')}`,
-            };
-          }
-        }
-        return {
-          passed: true,
-          detail: `${HOTSPOT_SERVER_NAME} active on ${HOTSPOT_BRIDGE_NAME} (${state.ports.join(', ')})`,
-        };
-      })();
+      const bridges = state ? [{ name: state.bridgeName }] : [];
+      const bridgePorts = state
+        ? state.ports.map((port) => ({ bridge: state.bridgeName, interface: port }))
+        : [];
+      const hotspotServers = state
+        ? [{ name: HOTSPOT_SERVER_NAME, interface: state.bridgeName, disabled: 'false' }]
+        : [];
+      const hotspotProfiles = state
+        ? [{ name: HOTSPOT_SERVER_NAME, 'html-directory': this.htmlDirectory ?? '' }]
+        : [];
+      const walledGardenEntries = state
+        ? state.walledGarden.map((host) => ({ 'dst-host': host, action: 'allow', disabled: 'false' }))
+        : [];
 
-      const requiredHosts = buildWalledGardenHosts(expected.portalDomain, expected.apiDomain);
-      const redirect = (() => {
-        if (!state) {
-          return {
-            passed: false,
-            detail: 'Walled garden and Hotspot html-directory are not configured',
-          };
-        }
-        const allowed = new Set(state.walledGarden);
-        const missingHosts = requiredHosts.filter((h) => !allowed.has(h));
-        const issues: string[] = [];
-        if (!this.htmlDirectory) {
-          issues.push(`Hotspot profile ${HOTSPOT_SERVER_NAME} missing html-directory`);
-        }
-        if (missingHosts.length > 0) {
-          issues.push(`Walled garden missing: ${missingHosts.join(', ')}`);
-        }
-        if (issues.length > 0) {
-          return { passed: false, detail: issues.join('; ') };
-        }
-        return {
-          passed: true,
-          detail: `Walled garden allows ${requiredHosts.join(', ')}; html-directory=${this.htmlDirectory}`,
-        };
-      })();
+      const hotspot = evaluateHotspotCheck(
+        bridges,
+        bridgePorts,
+        hotspotServers,
+        expected.expectedPorts
+      );
 
-      const portalHost = normalizeDomainHost(expected.portalDomain);
-      const loginPage = (() => {
-        const html = state?.loginHtml ?? null;
-        const loginPath = `${this.htmlDirectory ?? 'hotspot'}/login.html`;
-        if (!html) {
-          return {
-            passed: false,
-            detail: `${loginPath} not found on router`,
-          };
-        }
-        if (!html.includes(portalHost) || !html.includes(expected.routerId)) {
-          return {
-            passed: false,
-            detail: `${loginPath} does not match ${portalHost} and routerId ${expected.routerId}`,
-          };
-        }
-        return {
-          passed: true,
-          detail: `${loginPath} redirects to ${portalHost} for router ${expected.routerId}`,
-        };
-      })();
+      const { result: redirect, htmlDirectory } = evaluateRedirectCheck(
+        hotspotProfiles,
+        walledGardenEntries,
+        expected.portalDomain,
+        expected.apiDomain
+      );
+
+      const files =
+        state?.loginHtml
+          ? [
+              {
+                name: `${htmlDirectory ?? this.htmlDirectory ?? 'hotspot'}/login.html`,
+                contents: state.loginHtml,
+              },
+            ]
+          : [];
+
+      const loginPage = evaluateLoginPageCheck(
+        files,
+        htmlDirectory,
+        expected.portalDomain,
+        expected.routerId
+      );
 
       return {
         boardModel: this.boardModel,

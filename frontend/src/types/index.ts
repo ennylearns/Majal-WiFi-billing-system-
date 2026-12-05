@@ -163,6 +163,7 @@ export interface Router {
   hotspotPorts?: string[]
   antiShare?: boolean
   configuredAt?: string | null
+  portalUrl?: string
   createdAt: string
   updatedAt: string
 }
@@ -180,7 +181,7 @@ export interface ConfigureHotspotPayload {
   antiShare: boolean
 }
 
-export type RouterDiagnosticStatus =
+export type RouterReadinessStatus =
   | 'online'
   | 'unconfigured'
   | 'tunnel_offline'
@@ -208,10 +209,11 @@ export interface RouterReadinessChecks {
 export interface RouterReadinessResponse {
   success: boolean
   ready?: boolean
-  status?: RouterDiagnosticStatus
+  status?: RouterReadinessStatus
   boardModel?: string | null
   routerOsVersion?: string | null
   checks?: RouterReadinessChecks
+  portalUrl?: string
   message?: string
   error?: string
 }

@@ -76,7 +76,7 @@ describe('ProvisioningScriptService - generateProvisioningScript', () => {
     assert.ok(script.includes('/user add name="api_user_downtown" group="billing-api" password="secure_password_999"'));
   });
 
-  test('excludes Hotspot walled garden and login.html from Stage 1 bootstrap script', () => {
+  test('excludes Hotspot walled garden and login.html from Stage 1 provisioning script', () => {
     const script = generateProvisioningScript(baseRouter, {
       portalDomain: 'isp.majalhq.com',
       apiDomain: 'mvisp.tech'

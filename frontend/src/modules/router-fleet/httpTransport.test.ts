@@ -24,11 +24,6 @@ function createMockApi(
     createRouter: vi.fn().mockResolvedValue({ success: true, data: sampleRouters[0] }),
     updateRouter: vi.fn().mockResolvedValue({ success: true, data: sampleRouters[0] }),
     deleteRouter: vi.fn().mockResolvedValue({ success: true, message: 'Router deleted successfully' }),
-    testRouterConnection: vi.fn().mockResolvedValue({
-      success: true,
-      status: 'online',
-      message: 'Router connected successfully',
-    }),
     checkRouterReadiness: vi.fn().mockResolvedValue({
       success: true,
       ready: true,
@@ -160,7 +155,7 @@ describe('httpTransport', () => {
     await expect(transport.deleteRouter('err')).rejects.toThrow('Delete failed')
   })
 
-  it('normalizes checkRouterReadiness responses with 5 checks, boardModel, routerOsVersion, and unexpected errors into TunnelDiagnosticResult', async () => {
+  it('normalizes checkRouterReadiness responses with 5 checks, boardModel, routerOsVersion, and unexpected errors into RouterReadinessResult', async () => {
     const fullChecks = {
       tunnel: { passed: true, detail: 'WireGuard tunnel active' },
       api: {
