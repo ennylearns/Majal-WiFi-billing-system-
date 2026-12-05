@@ -5,6 +5,7 @@ import { PeerHandshakeStatus, WireguardClient } from './wireguardClient';
 import { generateWireguardKeyPair, allocateWireguardTunnelIp } from './wireguardUtils';
 import {
   HotspotClientFactory,
+  RouterInterfaceInfo,
   UserSession,
   defaultHotspotClientFactory,
   toHotspotCredentials,
@@ -108,6 +109,18 @@ export class RouterInactiveError extends Error {
     super(message);
     this.name = 'RouterInactiveError';
   }
+}
+
+export class HotspotValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'HotspotValidationError';
+  }
+}
+
+export interface ConfigureRouterHotspotInput {
+  ports: string[];
+  antiShare?: boolean;
 }
 
 export function resolveProvisioningConfigFromEnv(
@@ -356,6 +369,76 @@ export class RouterService {
       activeUsers: users.length,
       users,
     };
+  }
+
+  async getRouterInterfaces(id: string): Promise<RouterInterfaceInfo[]> {
+    const routerRecord = await this.requireRouter(id);
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(routerRecord));
+    return await hotspot.listInterfaces();
+  }
+
+  async configureHotspot(id: string, input: ConfigureRouterHotspotInput): Promise<Router> {
+    const routerRecord = await this.requireRouter(id);
+    const rawPorts = Array.isArray(input.ports) ? input.ports : [];
+    const normalizedPorts = Array.from(
+      new Set(
+        rawPorts
+          .filter((port): port is string => typeof port === 'string')
+          .map((port) => port.trim())
+          .filter(Boolean)
+      )
+    );
+
+    if (normalizedPorts.length === 0) {
+      throw new HotspotValidationError('At least one Hotspot port must be selected');
+    }
+
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(routerRecord));
+    const liveInterfaces = await hotspot.listInterfaces();
+    const interfaceByName = new Map(liveInterfaces.map((iface) => [iface.name, iface]));
+
+    const unknownPorts: string[] = [];
+    const wanPorts: string[] = [];
+    for (const port of normalizedPorts) {
+      const iface = interfaceByName.get(port);
+      if (!iface) {
+        unknownPorts.push(port);
+      } else if (iface.isWan) {
+        wanPorts.push(port);
+      }
+    }
+
+    if (wanPorts.length > 0) {
+      throw new HotspotValidationError(
+        `Cannot configure WAN port(s) as Hotspot interfaces: ${wanPorts.join(', ')}`
+      );
+    }
+
+    if (unknownPorts.length > 0) {
+      throw new HotspotValidationError(
+        `Unknown router interface(s): ${unknownPorts.join(', ')}`
+      );
+    }
+
+    const antiShare = Boolean(input.antiShare);
+    const portalDomain = this.provisioningConfig.portalDomain || 'wifi.majal.example.com';
+
+    await hotspot.configureHotspot({
+      routerId: routerRecord.id,
+      ports: normalizedPorts,
+      antiShare,
+      portalDomain,
+      apiDomain: this.provisioningConfig.apiDomain,
+    });
+
+    return await this.prisma.router.update({
+      where: { id },
+      data: {
+        hotspotPorts: normalizedPorts,
+        antiShare,
+        configuredAt: new Date(),
+      },
+    });
   }
 
   private async requireRouter(id: string): Promise<Router> {

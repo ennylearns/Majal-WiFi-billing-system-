@@ -34,6 +34,14 @@ function createMockApi(
       script: '/interface wireguard add name=wg-majal',
       oneLiner: '/tool fetch url="https://api.majal.test/p.rsc"',
     }),
+    getRouterInterfaces: vi.fn().mockResolvedValue({
+      success: true,
+      data: [],
+    }),
+    configureHotspot: vi.fn().mockResolvedValue({
+      success: true,
+      data: sampleRouters[0],
+    }),
     ...overrides,
   }
 }
@@ -254,5 +262,39 @@ describe('httpTransport', () => {
       'Empty script returned from server'
     )
     await expect(transport.getProvisionScript('router-6')).rejects.toThrow('Router not found')
+  })
+
+  it('unwraps getRouterInterfaces and configureHotspot responses and surfaces errors', async () => {
+    const sampleInterfaces = [
+      { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+      { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+    ]
+    const configuredRouter: Router = {
+      ...sampleRouters[0],
+      hotspotPorts: ['ether2'],
+      antiShare: true,
+      configuredAt: '2026-12-05T12:00:00.000Z',
+    }
+    const api = createMockApi({
+      getRouterInterfaces: vi
+        .fn()
+        .mockResolvedValueOnce({ success: true, data: sampleInterfaces })
+        .mockRejectedValueOnce({ response: { data: { error: 'Router unreachable' } } }),
+      configureHotspot: vi
+        .fn()
+        .mockResolvedValueOnce({ success: true, data: configuredRouter })
+        .mockRejectedValueOnce({ response: { data: { error: 'Cannot configure WAN port' } } }),
+    } as any)
+    const transport = createHttpRouterFleetTransport(api as any)
+
+    await expect(transport.getRouterInterfaces('router-1')).resolves.toEqual(sampleInterfaces)
+    await expect(transport.getRouterInterfaces('router-1')).rejects.toThrow('Router unreachable')
+
+    await expect(
+      transport.configureHotspot('router-1', { ports: ['ether2'], antiShare: true })
+    ).resolves.toEqual(configuredRouter)
+    await expect(
+      transport.configureHotspot('router-1', { ports: ['ether1'], antiShare: false })
+    ).rejects.toThrow('Cannot configure WAN port')
   })
 })

@@ -782,6 +782,159 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       await prisma.router.delete({ where: { id: router.id } });
     }
   });
+
+  test('GET /api/admin/routers/:id/interfaces returns 404 when router missing and live interfaces when present', async () => {
+    const missingRes = await fetch(`${baseUrl}/routers/non-existent-id/interfaces`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(missingRes.status, 404);
+
+    const router = await prisma.router.create({
+      data: {
+        name: 'Interfaces Router',
+        location: 'HQ',
+        host: '10.250.0.50',
+        port: 8728,
+        username: 'admin',
+        password: 'password',
+      },
+    });
+
+    fakeHotspot.reset();
+    fakeHotspot.seedInterfaces([
+      { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+      { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+      { name: 'wlan1', type: 'wlan', running: false, isWan: false, currentBridge: null },
+    ]);
+
+    try {
+      const res = await fetch(`${baseUrl}/routers/${router.id}/interfaces`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      assert.equal(res.status, 200);
+      const json = (await res.json()) as any;
+      assert.equal(json.success, true);
+      assert.deepEqual(json.data, [
+        { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+        { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+        { name: 'wlan1', type: 'wlan', running: false, isWan: false, currentBridge: null },
+      ]);
+    } finally {
+      fakeHotspot.reset();
+      await prisma.router.delete({ where: { id: router.id } });
+    }
+  });
+
+  test('POST /api/admin/routers/:id/configure-hotspot validates ports/WAN, runs idempotent hotspot build, and persists config', async () => {
+    const missingRes = await fetch(`${baseUrl}/routers/non-existent-id/configure-hotspot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ ports: ['ether2'], antiShare: false }),
+    });
+    assert.equal(missingRes.status, 404);
+
+    const router = await prisma.router.create({
+      data: {
+        name: 'Stage2 Router',
+        location: 'Westgate',
+        host: '10.250.0.51',
+        port: 8728,
+        username: 'admin',
+        password: 'password',
+      },
+    });
+
+    fakeHotspot.reset();
+    fakeHotspot.seedInterfaces([
+      { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+      { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+      { name: 'ether3', type: 'ether', running: true, isWan: false, currentBridge: null },
+      { name: 'wlan1', type: 'wlan', running: true, isWan: false, currentBridge: null },
+    ]);
+
+    try {
+      const emptyRes = await fetch(`${baseUrl}/routers/${router.id}/configure-hotspot`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ ports: [], antiShare: false }),
+      });
+      assert.equal(emptyRes.status, 400);
+
+      const wanRes = await fetch(`${baseUrl}/routers/${router.id}/configure-hotspot`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ ports: ['ether1', 'ether2'], antiShare: true }),
+      });
+      assert.equal(wanRes.status, 400);
+      const wanJson = (await wanRes.json()) as any;
+      assert.equal(wanJson.success, false);
+      assert.match(wanJson.error, /WAN/i);
+
+      const unknownRes = await fetch(`${baseUrl}/routers/${router.id}/configure-hotspot`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ ports: ['ether99'], antiShare: false }),
+      });
+      assert.equal(unknownRes.status, 400);
+
+      const okRes = await fetch(`${baseUrl}/routers/${router.id}/configure-hotspot`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ ports: ['ether2', 'wlan1'], antiShare: true }),
+      });
+      assert.equal(okRes.status, 200);
+      const okJson = (await okRes.json()) as any;
+      assert.equal(okJson.success, true);
+      assert.deepEqual(okJson.data.hotspotPorts, ['ether2', 'wlan1']);
+      assert.equal(okJson.data.antiShare, true);
+      assert.ok(okJson.data.configuredAt);
+
+      assert.equal(fakeHotspot.hotspotState?.bridgeName, 'bridge-majal-hotspot');
+      assert.equal(fakeHotspot.hotspotState?.subnet, '10.5.50.0/24');
+      assert.deepEqual(fakeHotspot.hotspotState?.ports, ['ether2', 'wlan1']);
+      assert.equal(fakeHotspot.hotspotState?.antiShareMangleRule, true);
+      assert.equal(fakeHotspot.hotspotState?.sharedUsers, '1');
+      assert.ok(fakeHotspot.hotspotState?.loginHtml?.includes(`routerId=${router.id}`));
+
+      const rerunRes = await fetch(`${baseUrl}/routers/${router.id}/configure-hotspot`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ ports: ['wlan1'], antiShare: false }),
+      });
+      assert.equal(rerunRes.status, 200);
+      const rerunJson = (await rerunRes.json()) as any;
+      assert.deepEqual(rerunJson.data.hotspotPorts, ['wlan1']);
+      assert.equal(rerunJson.data.antiShare, false);
+      assert.equal(fakeHotspot.hotspotState?.antiShareMangleRule, false);
+      assert.deepEqual(fakeHotspot.hotspotState?.ports, ['wlan1']);
+
+      const saved = await prisma.router.findUnique({ where: { id: router.id } });
+      assert.deepEqual(saved?.hotspotPorts, ['wlan1']);
+      assert.equal(saved?.antiShare, false);
+      assert.ok(saved?.configuredAt);
+    } finally {
+      fakeHotspot.reset();
+      await prisma.router.delete({ where: { id: router.id } });
+    }
+  });
 });
 
 describe('Provisioning Routes with FakeWireguard and Injected Config', () => {

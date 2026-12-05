@@ -39,9 +39,34 @@ export interface UserUsage {
   uptime: string;
 }
 
+export interface RouterInterfaceInfo {
+  name: string;
+  type: string;
+  running: boolean;
+  isWan: boolean;
+  currentBridge: string | null;
+}
+
+export interface ConfigureHotspotInput {
+  routerId: string;
+  ports: string[];
+  antiShare: boolean;
+  portalDomain: string;
+  apiDomain?: string;
+}
+
+export interface ConfigureHotspotResult {
+  bridgeName: string;
+  subnet: string;
+  ports: string[];
+  antiShare: boolean;
+}
+
 export interface HotspotClient {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
+  listInterfaces(): Promise<RouterInterfaceInfo[]>;
+  configureHotspot(config: ConfigureHotspotInput): Promise<ConfigureHotspotResult>;
   createHotspotUser(username: string, password: string, profile?: string): Promise<void>;
   removeHotspotUser(username: string): Promise<void>;
   getActiveUsers(): Promise<UserSession[]>;
@@ -72,6 +97,79 @@ export function formatSpeedLimit(uploadSpeed: string, downloadSpeed: string): st
 
 export function formatSessionTimeout(hours: number): string {
   return `${hours * 3600}s`;
+}
+
+export const HOTSPOT_BRIDGE_NAME = 'bridge-majal-hotspot';
+export const HOTSPOT_SUBNET = '10.5.50.0/24';
+const HOTSPOT_GATEWAY_CIDR = '10.5.50.1/24';
+const HOTSPOT_GATEWAY_IP = '10.5.50.1';
+const HOTSPOT_NETWORK = '10.5.50.0';
+const HOTSPOT_POOL_NAME = 'majal-hotspot-pool';
+const HOTSPOT_POOL_RANGES = '10.5.50.2-10.5.50.254';
+const HOTSPOT_DHCP_NAME = 'majal-hotspot-dhcp';
+export const HOTSPOT_SERVER_NAME = 'majal-hotspot';
+const HOTSPOT_NAT_COMMENT = 'majal-hotspot-nat';
+export const ANTI_SHARE_MANGLE_COMMENT = 'majal-anti-share-ttl';
+
+function isRouterOsTrue(value: unknown): boolean {
+  return value === true || value === 'true' || value === 'yes';
+}
+
+function isPhysicalInterfaceType(type: unknown): boolean {
+  if (typeof type !== 'string') {
+    return false;
+  }
+  const normalized = type.trim().toLowerCase();
+  return (
+    normalized === 'ether' ||
+    normalized === 'wlan' ||
+    normalized === 'wifi' ||
+    normalized === 'wireless' ||
+    normalized.startsWith('wifi-')
+  );
+}
+
+function extractRouteInterfaceTarget(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.includes('%')) {
+    const iface = trimmed.split('%')[1]?.trim();
+    return iface || null;
+  }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+function normalizeDomainHost(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '');
+}
+
+export function buildHotspotLoginHtml(portalDomain: string, routerId: string): string {
+  const host = normalizeDomainHost(portalDomain);
+  const targetUrl = `https://${host}/?routerId=${routerId}&router=$(identity)&mac=$(mac)&ip=$(ip)`;
+  return `<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0; url=${targetUrl}"><script>window.location.href='${targetUrl}';</script></head><body>Redirecting to portal...</body></html>`;
+}
+
+export function buildWalledGardenHosts(portalDomain: string, apiDomain?: string): string[] {
+  const portalHost = normalizeDomainHost(portalDomain);
+  const apiHost = apiDomain ? normalizeDomainHost(apiDomain) : '';
+  const hosts = [portalHost];
+  if (apiHost && apiHost !== portalHost) {
+    hosts.push(apiHost);
+  }
+  hosts.push('*bachs.io*');
+  return hosts;
 }
 
 export class MikrotikHotspot implements HotspotClient {
@@ -116,6 +214,366 @@ export class MikrotikHotspot implements HotspotClient {
       await this.api.close();
     } catch (error) {
       console.error('Error disconnecting from router:', error);
+    }
+  }
+
+  async listInterfaces(): Promise<RouterInterfaceInfo[]> {
+    try {
+      await this.connect();
+
+      const [interfaces, bridgePorts, routes, dhcpClients] = await Promise.all([
+        this.api.write('/interface/print'),
+        this.api.write('/interface/bridge/port/print'),
+        this.api.write('/ip/route/print', ['?dst-address=0.0.0.0/0']),
+        this.api.write('/ip/dhcp-client/print'),
+      ]);
+
+      const bridgeByInterface = new Map<string, string>();
+      for (const port of bridgePorts) {
+        if (typeof port.interface === 'string' && typeof port.bridge === 'string') {
+          bridgeByInterface.set(port.interface, port.bridge);
+        }
+      }
+
+      const wanTargets = new Set<string>();
+      for (const route of routes) {
+        if (route['dst-address'] !== '0.0.0.0/0' || isRouterOsTrue(route.disabled)) {
+          continue;
+        }
+        const candidates = [
+          extractRouteInterfaceTarget(route['immediate-gw']),
+          extractRouteInterfaceTarget(route.interface),
+          extractRouteInterfaceTarget(route.gateway),
+        ];
+        for (const candidate of candidates) {
+          if (candidate) {
+            wanTargets.add(candidate);
+          }
+        }
+      }
+
+      for (const client of dhcpClients) {
+        if (isRouterOsTrue(client.disabled)) {
+          continue;
+        }
+        if (typeof client.interface === 'string' && client.interface.trim() !== '') {
+          wanTargets.add(client.interface.trim());
+        }
+      }
+
+      return interfaces
+        .filter((iface: any) => typeof iface.name === 'string' && isPhysicalInterfaceType(iface.type))
+        .map((iface: any) => {
+          const name = iface.name as string;
+          const currentBridge = bridgeByInterface.get(name) ?? null;
+          const isWan =
+            wanTargets.has(name) || (currentBridge !== null && wanTargets.has(currentBridge));
+          return {
+            name,
+            type: String(iface.type),
+            running: isRouterOsTrue(iface.running),
+            isWan,
+            currentBridge,
+          };
+        });
+    } finally {
+      await this.disconnect();
+    }
+  }
+
+  async configureHotspot(config: ConfigureHotspotInput): Promise<ConfigureHotspotResult> {
+    try {
+      await this.connect();
+
+      await this.ensureBridgeAndPorts(config.ports);
+      await this.ensureHotspotIpAndDhcp();
+      await this.ensureHotspotNat();
+      const htmlDir = await this.resolveHtmlDirectory();
+      await this.ensureHotspotServerAndProfile(htmlDir);
+      await this.ensureWalledGarden(config.portalDomain, config.apiDomain);
+      await this.ensureLoginHtml(htmlDir, config.portalDomain, config.routerId);
+      await this.ensureAntiShare(config.antiShare);
+
+      return {
+        bridgeName: HOTSPOT_BRIDGE_NAME,
+        subnet: HOTSPOT_SUBNET,
+        ports: [...config.ports],
+        antiShare: config.antiShare,
+      };
+    } finally {
+      await this.disconnect();
+    }
+  }
+
+  private async ensureBridgeAndPorts(selectedPorts: string[]): Promise<void> {
+    const bridges = await this.api.write('/interface/bridge/print');
+    const existingBridge = bridges.find((b: any) => b.name === HOTSPOT_BRIDGE_NAME);
+    if (!existingBridge) {
+      await this.api.write('/interface/bridge/add', [
+        `=name=${HOTSPOT_BRIDGE_NAME}`,
+        `=comment=${HOTSPOT_SERVER_NAME}`,
+      ]);
+    }
+
+    const bridgePorts = await this.api.write('/interface/bridge/port/print');
+    const selectedSet = new Set(selectedPorts);
+
+    for (const port of bridgePorts) {
+      if (port.bridge === HOTSPOT_BRIDGE_NAME && !selectedSet.has(port.interface)) {
+        await this.api.write('/interface/bridge/port/remove', [`=.id=${port['.id']}`]);
+      }
+    }
+
+    for (const portName of selectedPorts) {
+      const existingPort = bridgePorts.find((p: any) => p.interface === portName);
+      if (existingPort && existingPort.bridge === HOTSPOT_BRIDGE_NAME) {
+        continue;
+      }
+      if (existingPort) {
+        await this.api.write('/interface/bridge/port/remove', [`=.id=${existingPort['.id']}`]);
+      }
+      await this.api.write('/interface/bridge/port/add', [
+        `=bridge=${HOTSPOT_BRIDGE_NAME}`,
+        `=interface=${portName}`,
+        `=comment=${HOTSPOT_SERVER_NAME}`,
+      ]);
+    }
+  }
+
+  private async ensureHotspotIpAndDhcp(): Promise<void> {
+    const addresses = await this.api.write('/ip/address/print');
+    const existingAddr = addresses.find((a: any) => a.interface === HOTSPOT_BRIDGE_NAME);
+    if (!existingAddr) {
+      await this.api.write('/ip/address/add', [
+        `=address=${HOTSPOT_GATEWAY_CIDR}`,
+        `=interface=${HOTSPOT_BRIDGE_NAME}`,
+        `=network=${HOTSPOT_NETWORK}`,
+        `=comment=${HOTSPOT_SERVER_NAME}`,
+      ]);
+    } else if (existingAddr.address !== HOTSPOT_GATEWAY_CIDR) {
+      await this.api.write('/ip/address/set', [
+        `=.id=${existingAddr['.id']}`,
+        `=address=${HOTSPOT_GATEWAY_CIDR}`,
+        `=network=${HOTSPOT_NETWORK}`,
+      ]);
+    }
+
+    const pools = await this.api.write('/ip/pool/print');
+    const existingPool = pools.find((p: any) => p.name === HOTSPOT_POOL_NAME);
+    if (!existingPool) {
+      await this.api.write('/ip/pool/add', [
+        `=name=${HOTSPOT_POOL_NAME}`,
+        `=ranges=${HOTSPOT_POOL_RANGES}`,
+      ]);
+    } else if (existingPool.ranges !== HOTSPOT_POOL_RANGES) {
+      await this.api.write('/ip/pool/set', [
+        `=.id=${existingPool['.id']}`,
+        `=ranges=${HOTSPOT_POOL_RANGES}`,
+      ]);
+    }
+
+    const networks = await this.api.write('/ip/dhcp-server/network/print');
+    const existingNetwork = networks.find((n: any) => n.address === HOTSPOT_SUBNET);
+    if (!existingNetwork) {
+      await this.api.write('/ip/dhcp-server/network/add', [
+        `=address=${HOTSPOT_SUBNET}`,
+        `=gateway=${HOTSPOT_GATEWAY_IP}`,
+        `=dns-server=${HOTSPOT_GATEWAY_IP},8.8.8.8`,
+        `=comment=${HOTSPOT_SERVER_NAME}`,
+      ]);
+    } else if (existingNetwork.gateway !== HOTSPOT_GATEWAY_IP) {
+      await this.api.write('/ip/dhcp-server/network/set', [
+        `=.id=${existingNetwork['.id']}`,
+        `=gateway=${HOTSPOT_GATEWAY_IP}`,
+        `=dns-server=${HOTSPOT_GATEWAY_IP},8.8.8.8`,
+      ]);
+    }
+
+    const dhcpServers = await this.api.write('/ip/dhcp-server/print');
+    const existingDhcp = dhcpServers.find((d: any) => d.name === HOTSPOT_DHCP_NAME);
+    if (!existingDhcp) {
+      await this.api.write('/ip/dhcp-server/add', [
+        `=name=${HOTSPOT_DHCP_NAME}`,
+        `=interface=${HOTSPOT_BRIDGE_NAME}`,
+        `=address-pool=${HOTSPOT_POOL_NAME}`,
+        '=disabled=no',
+      ]);
+    } else if (
+      existingDhcp.interface !== HOTSPOT_BRIDGE_NAME ||
+      existingDhcp['address-pool'] !== HOTSPOT_POOL_NAME ||
+      isRouterOsTrue(existingDhcp.disabled)
+    ) {
+      await this.api.write('/ip/dhcp-server/set', [
+        `=.id=${existingDhcp['.id']}`,
+        `=interface=${HOTSPOT_BRIDGE_NAME}`,
+        `=address-pool=${HOTSPOT_POOL_NAME}`,
+        '=disabled=no',
+      ]);
+    }
+  }
+
+  private async ensureHotspotNat(): Promise<void> {
+    const natRules = await this.api.write('/ip/firewall/nat/print');
+    const existingNat = natRules.find(
+      (n: any) =>
+        n.comment === HOTSPOT_NAT_COMMENT ||
+        (n.chain === 'srcnat' &&
+          n['src-address'] === HOTSPOT_SUBNET &&
+          n.action === 'masquerade')
+    );
+    if (!existingNat) {
+      await this.api.write('/ip/firewall/nat/add', [
+        '=chain=srcnat',
+        `=src-address=${HOTSPOT_SUBNET}`,
+        '=action=masquerade',
+        `=comment=${HOTSPOT_NAT_COMMENT}`,
+      ]);
+    }
+  }
+
+  private async resolveHtmlDirectory(): Promise<string> {
+    const files = await this.api.write('/file/print');
+    const hasFlashHotspot = files.some((f: any) => f.name === 'flash/hotspot');
+    return hasFlashHotspot ? 'flash/hotspot' : 'hotspot';
+  }
+
+  private async ensureHotspotServerAndProfile(htmlDir: string): Promise<void> {
+    const profiles = await this.api.write('/ip/hotspot/profile/print');
+    const existingProfile = profiles.find((p: any) => p.name === HOTSPOT_SERVER_NAME);
+    if (!existingProfile) {
+      await this.api.write('/ip/hotspot/profile/add', [
+        `=name=${HOTSPOT_SERVER_NAME}`,
+        `=hotspot-address=${HOTSPOT_GATEWAY_IP}`,
+        `=html-directory=${htmlDir}`,
+        '=login-by=http-chap,http-pap',
+      ]);
+    } else if (
+      existingProfile['hotspot-address'] !== HOTSPOT_GATEWAY_IP ||
+      existingProfile['html-directory'] !== htmlDir
+    ) {
+      await this.api.write('/ip/hotspot/profile/set', [
+        `=.id=${existingProfile['.id']}`,
+        `=hotspot-address=${HOTSPOT_GATEWAY_IP}`,
+        `=html-directory=${htmlDir}`,
+        '=login-by=http-chap,http-pap',
+      ]);
+    }
+
+    const servers = await this.api.write('/ip/hotspot/print');
+    const existingServer = servers.find((s: any) => s.name === HOTSPOT_SERVER_NAME);
+    if (!existingServer) {
+      await this.api.write('/ip/hotspot/add', [
+        `=name=${HOTSPOT_SERVER_NAME}`,
+        `=interface=${HOTSPOT_BRIDGE_NAME}`,
+        `=address-pool=${HOTSPOT_POOL_NAME}`,
+        `=profile=${HOTSPOT_SERVER_NAME}`,
+        '=disabled=no',
+      ]);
+    } else if (
+      existingServer.interface !== HOTSPOT_BRIDGE_NAME ||
+      existingServer['address-pool'] !== HOTSPOT_POOL_NAME ||
+      existingServer.profile !== HOTSPOT_SERVER_NAME ||
+      isRouterOsTrue(existingServer.disabled)
+    ) {
+      await this.api.write('/ip/hotspot/set', [
+        `=.id=${existingServer['.id']}`,
+        `=interface=${HOTSPOT_BRIDGE_NAME}`,
+        `=address-pool=${HOTSPOT_POOL_NAME}`,
+        `=profile=${HOTSPOT_SERVER_NAME}`,
+        '=disabled=no',
+      ]);
+    }
+  }
+
+  private async ensureWalledGarden(portalDomain: string, apiDomain?: string): Promise<void> {
+    const entries = await this.api.write('/ip/hotspot/walled-garden/print');
+    const requiredHosts = buildWalledGardenHosts(portalDomain, apiDomain);
+    for (const host of requiredHosts) {
+      const exists = entries.some(
+        (entry: any) => entry['dst-host'] === host && entry.action === 'allow'
+      );
+      if (!exists) {
+        await this.api.write('/ip/hotspot/walled-garden/add', [
+          `=dst-host=${host}`,
+          '=action=allow',
+          `=comment=${HOTSPOT_SERVER_NAME}`,
+        ]);
+      }
+    }
+  }
+
+  private async ensureLoginHtml(
+    htmlDir: string,
+    portalDomain: string,
+    routerId: string
+  ): Promise<void> {
+    const loginPath = `${htmlDir}/login.html`;
+    const htmlContent = buildHotspotLoginHtml(portalDomain, routerId);
+    const files = await this.api.write('/file/print');
+    const existingFile = files.find((f: any) => f.name === loginPath);
+    if (existingFile) {
+      await this.api.write('/file/set', [
+        `=.id=${existingFile['.id']}`,
+        `=contents=${htmlContent}`,
+      ]);
+    } else {
+      await this.api.write('/file/add', [
+        `=name=${loginPath}`,
+        `=contents=${htmlContent}`,
+      ]);
+    }
+  }
+
+  private async ensureAntiShare(enabled: boolean): Promise<void> {
+    if (enabled) {
+      const userProfiles = await this.api.write('/ip/hotspot/user/profile/print');
+      const defaultProfile = userProfiles.find((p: any) => p.name === 'default');
+      if (defaultProfile && defaultProfile['shared-users'] !== '1') {
+        await this.api.write('/ip/hotspot/user/profile/set', [
+          `=.id=${defaultProfile['.id']}`,
+          '=shared-users=1',
+        ]);
+      }
+    }
+
+    const mangleRules = await this.api.write('/ip/firewall/mangle/print');
+    const existingRules = mangleRules.filter(
+      (r: any) => r.comment === ANTI_SHARE_MANGLE_COMMENT
+    );
+
+    if (enabled) {
+      if (existingRules.length === 0) {
+        await this.api.write('/ip/firewall/mangle/add', [
+          '=chain=postrouting',
+          `=out-interface=${HOTSPOT_BRIDGE_NAME}`,
+          '=action=change-ttl',
+          '=new-ttl=set:1',
+          '=passthrough=yes',
+          `=comment=${ANTI_SHARE_MANGLE_COMMENT}`,
+        ]);
+      } else {
+        const first = existingRules[0];
+        if (
+          first.chain !== 'postrouting' ||
+          first['out-interface'] !== HOTSPOT_BRIDGE_NAME ||
+          first.action !== 'change-ttl' ||
+          first['new-ttl'] !== 'set:1'
+        ) {
+          await this.api.write('/ip/firewall/mangle/set', [
+            `=.id=${first['.id']}`,
+            '=chain=postrouting',
+            `=out-interface=${HOTSPOT_BRIDGE_NAME}`,
+            '=action=change-ttl',
+            '=new-ttl=set:1',
+            '=passthrough=yes',
+          ]);
+        }
+      }
+      return;
+    }
+
+    for (const rule of existingRules) {
+      await this.api.write('/ip/firewall/mangle/remove', [`=.id=${rule['.id']}`]);
     }
   }
 
@@ -305,6 +763,8 @@ export interface FakeHotspotProfile {
 }
 
 export type FakeHotspotOperation =
+  | 'listInterfaces'
+  | 'configureHotspot'
   | 'createHotspotUser'
   | 'removeHotspotUser'
   | 'getActiveUsers'
@@ -313,6 +773,16 @@ export type FakeHotspotOperation =
   | 'updateUserProfile'
   | 'updateActiveUserRateLimit'
   | 'getUserUsage';
+
+export interface FakeHotspotConfiguredState {
+  bridgeName: string;
+  subnet: string;
+  ports: string[];
+  walledGarden: string[];
+  loginHtml: string | null;
+  antiShareMangleRule: boolean;
+  sharedUsers: string | null;
+}
 
 export class FakeHotspot implements HotspotClient {
   public readonly host: string;
@@ -328,9 +798,21 @@ export class FakeHotspot implements HotspotClient {
   public readonly profiles = new Map<string, FakeHotspotProfile>();
   public readonly activeSessions = new Map<string, UserSession>();
   public readonly rateLimits = new Map<string, string>();
+  public interfaces: RouterInterfaceInfo[] = FakeHotspot.defaultInterfaces();
+  public hotspotState: FakeHotspotConfiguredState | null = null;
+  public configureHotspotCalls: ConfigureHotspotInput[] = [];
 
   private connectError: Error | null = null;
   private readonly operationErrors = new Map<FakeHotspotOperation, Error>();
+
+  private static defaultInterfaces(): RouterInterfaceInfo[] {
+    return [
+      { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+      { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+      { name: 'ether3', type: 'ether', running: false, isWan: false, currentBridge: null },
+      { name: 'wlan1', type: 'wlan', running: true, isWan: false, currentBridge: null },
+    ];
+  }
 
   constructor(credentials?: HotspotCredentials) {
     this.host = credentials?.host?.trim() || 'fake-hotspot.local';
@@ -357,6 +839,10 @@ export class FakeHotspot implements HotspotClient {
     this.activeSessions.set(session.sessionId, { ...session });
   }
 
+  seedInterfaces(interfaces: RouterInterfaceInfo[]): void {
+    this.interfaces = interfaces.map((iface) => ({ ...iface }));
+  }
+
   reset(): void {
     this.connected = false;
     this.connectCount = 0;
@@ -365,6 +851,9 @@ export class FakeHotspot implements HotspotClient {
     this.profiles.clear();
     this.activeSessions.clear();
     this.rateLimits.clear();
+    this.interfaces = FakeHotspot.defaultInterfaces();
+    this.hotspotState = null;
+    this.configureHotspotCalls = [];
     this.connectError = null;
     this.operationErrors.clear();
   }
@@ -387,6 +876,42 @@ export class FakeHotspot implements HotspotClient {
   async disconnect(): Promise<void> {
     this.disconnectCount++;
     this.connected = false;
+  }
+
+  async listInterfaces(): Promise<RouterInterfaceInfo[]> {
+    this.throwIfOperationFailed('listInterfaces');
+    return this.interfaces.map((iface) => ({ ...iface }));
+  }
+
+  async configureHotspot(config: ConfigureHotspotInput): Promise<ConfigureHotspotResult> {
+    this.throwIfOperationFailed('configureHotspot');
+    this.configureHotspotCalls.push({ ...config, ports: [...config.ports] });
+    const selectedSet = new Set(config.ports);
+    this.interfaces = this.interfaces.map((iface) => {
+      if (selectedSet.has(iface.name)) {
+        return { ...iface, currentBridge: HOTSPOT_BRIDGE_NAME };
+      }
+      if (iface.currentBridge === HOTSPOT_BRIDGE_NAME) {
+        return { ...iface, currentBridge: null };
+      }
+      return iface;
+    });
+    const prevSharedUsers = this.hotspotState?.sharedUsers ?? null;
+    this.hotspotState = {
+      bridgeName: HOTSPOT_BRIDGE_NAME,
+      subnet: HOTSPOT_SUBNET,
+      ports: [...config.ports],
+      walledGarden: buildWalledGardenHosts(config.portalDomain, config.apiDomain),
+      loginHtml: buildHotspotLoginHtml(config.portalDomain, config.routerId),
+      antiShareMangleRule: config.antiShare,
+      sharedUsers: config.antiShare ? '1' : prevSharedUsers,
+    };
+    return {
+      bridgeName: HOTSPOT_BRIDGE_NAME,
+      subnet: HOTSPOT_SUBNET,
+      ports: [...config.ports],
+      antiShare: config.antiShare,
+    };
   }
 
   async createHotspotUser(username: string, password: string, profile: string = 'default'): Promise<void> {

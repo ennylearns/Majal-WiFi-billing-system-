@@ -1,0 +1,4 @@
+-- AlterTable
+ALTER TABLE "routers" ADD COLUMN "hotspotPorts" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+ADD COLUMN "antiShare" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "configuredAt" TIMESTAMP(3);

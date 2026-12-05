@@ -4,9 +4,11 @@ export { createHttpRouterFleetTransport } from './httpTransport'
 export type { RouterFleetAdminApi } from './httpTransport'
 export { createBrowserClipboard, createBrowserClock } from './browserAdapters'
 export type {
+  ConfigureHotspotResult,
   CopyProvisioningResult,
   DeleteRouterOutcome,
   DeleteRouterResult,
+  LoadInterfacesResult,
   LoadProvisioningResult,
   LoadRoutersResult,
   ProvisioningCopyTarget,
@@ -28,4 +30,5 @@ export type {
   UnifiedRouterStatus,
   UpdateRouterData,
   WizardCheckInState,
+  WizardConfigureState,
 } from './types'

@@ -4,7 +4,11 @@ import { prisma as defaultPrisma } from '../database/db';
 import { createAuthenticateToken, requireRole, AuthRequest } from '../middleware/auth';
 import { body, validationResult } from 'express-validator';
 import defaultSessionService, { SessionNotFoundError, SessionService } from '../services/sessionService';
-import defaultRouterService, { RouterNotFoundError, RouterService } from '../services/routerService';
+import defaultRouterService, {
+  HotspotValidationError,
+  RouterNotFoundError,
+  RouterService,
+} from '../services/routerService';
 import defaultPaymentService, { PaymentService } from '../services/paymentService';
 import defaultHealthService, { HealthService } from '../services/healthService';
 import defaultUserAuthService, {
@@ -362,6 +366,70 @@ router.get('/routers/:id/status', async (req: AuthRequest, res: Response) => {
     }
   } catch (error) {
     res.status(500).json({ success: false, error: 'Failed to get router status' });
+  }
+});
+
+router.get('/routers/:id/interfaces', async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    try {
+      const data = await routerService.getRouterInterfaces(id);
+      res.json({
+        success: true,
+        data,
+      });
+    } catch (err: any) {
+      if (err instanceof RouterNotFoundError) {
+        return res.status(404).json({ success: false, error: 'Router not found' });
+      }
+      return res.status(502).json({
+        success: false,
+        error: err?.message || 'Failed to inspect router interfaces',
+      });
+    }
+  } catch (error) {
+    res.status(500).json({ success: false, error: 'Failed to inspect router interfaces' });
+  }
+});
+
+router.post('/routers/:id/configure-hotspot', [
+  body('ports').isArray({ min: 1 }).withMessage('At least one Hotspot port must be selected'),
+  body('antiShare').optional().isBoolean().withMessage('antiShare must be a boolean'),
+], async (req: AuthRequest, res: Response) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      const firstMsg = errors.array()[0]?.msg || 'Invalid hotspot configuration';
+      return res.status(400).json({ success: false, error: firstMsg, errors: errors.array() });
+    }
+
+    const { id } = req.params;
+    const { ports, antiShare } = req.body;
+
+    try {
+      const updated = await routerService.configureHotspot(id, {
+        ports,
+        antiShare: Boolean(antiShare),
+      });
+      res.json({
+        success: true,
+        data: updated,
+      });
+    } catch (err: any) {
+      if (err instanceof RouterNotFoundError) {
+        return res.status(404).json({ success: false, error: 'Router not found' });
+      }
+      if (err instanceof HotspotValidationError) {
+        return res.status(400).json({ success: false, error: err.message });
+      }
+      return res.status(502).json({
+        success: false,
+        error: err?.message || 'Failed to configure hotspot on router',
+      });
+    }
+  } catch (error) {
+    res.status(500).json({ success: false, error: 'Failed to configure hotspot on router' });
   }
 });
 
