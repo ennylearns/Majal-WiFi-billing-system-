@@ -75,13 +75,21 @@ function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet
     },
     showAdvancedSettings: false,
     submitting: false,
-    provisioning: {
+    wizard: {
+      open: false,
+      step: 'identify' as const,
       router: null,
       script: '',
       oneLiner: '',
       loading: false,
       error: null,
+      submitError: null,
       copiedTarget: null,
+      checkIn: {
+        status: 'waiting' as const,
+        diagnosticStatus: null,
+        message: null,
+      },
     },
     loadRouters: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
     refreshRouters: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
@@ -97,6 +105,7 @@ function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet
     closeProvisioning: vi.fn(),
     retryProvisioning: vi.fn().mockResolvedValue({ ok: true, script: '/ip', oneLiner: '/tool' }),
     copyProvisioning: vi.fn().mockResolvedValue({ ok: true, target: 'command' }),
+    continueWizard: vi.fn().mockReturnValue(true),
     ...overrides,
   }
 }
@@ -159,10 +168,9 @@ describe('RoutersManagement Component', () => {
     expect(fleet.refreshRouters).toHaveBeenCalledTimes(1)
   })
 
-  it('wires Add and Edit modals with identical collapsed-by-default Advanced network settings toggle', async () => {
-    const fleetCreate = createMockFleetHook({
-      modalOpen: true,
-      modalMode: 'create',
+  it('opens 4-step wizard for Add Router and keeps Edit Router modal intact', async () => {
+    const fleetWizardStep1 = createMockFleetHook({
+      modalOpen: false,
       showAdvancedSettings: false,
       formValues: {
         name: 'Kisumu Hub',
@@ -172,26 +180,38 @@ describe('RoutersManagement Component', () => {
         username: 'admin',
         password: '',
       },
+      wizard: {
+        open: true,
+        step: 'identify',
+        router: null,
+        script: '',
+        oneLiner: '',
+        loading: false,
+        error: null,
+        submitError: null,
+        copiedTarget: null,
+        checkIn: { status: 'waiting', diagnosticStatus: null, message: null },
+      },
     })
-    vi.mocked(useRouterFleet).mockReturnValue(fleetCreate)
+    vi.mocked(useRouterFleet).mockReturnValue(fleetWizardStep1)
 
     const { rerender } = render(<RoutersManagement />)
 
-    expect(screen.getByRole('heading', { name: /add router/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /provision router/i })).toBeInTheDocument()
     expect(screen.getByLabelText(/router name/i)).toBeRequired()
     expect(screen.getByLabelText(/location/i)).toBeRequired()
     expect(screen.queryByLabelText(/host \/ ip/i)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /advanced network settings/i }))
-    expect(fleetCreate.toggleAdvancedSettings).toHaveBeenCalledTimes(1)
+    expect(fleetWizardStep1.toggleAdvancedSettings).toHaveBeenCalledTimes(1)
 
     fireEvent.change(screen.getByLabelText(/router name/i), { target: { value: 'Kisumu New' } })
-    expect(fleetCreate.setFormField).toHaveBeenCalledWith('name', 'Kisumu New')
+    expect(fleetWizardStep1.setFormField).toHaveBeenCalledWith('name', 'Kisumu New')
 
     const dialog = screen.getByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: /^add router$/i }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /create & continue/i }))
     await waitFor(() => {
-      expect(fleetCreate.submitForm).toHaveBeenCalledTimes(1)
+      expect(fleetWizardStep1.submitForm).toHaveBeenCalledTimes(1)
       expect(toast.success).toHaveBeenCalledWith('Router created')
     })
 
@@ -267,7 +287,7 @@ describe('RoutersManagement Component', () => {
     confirmSpy.mockRestore()
   })
 
-  it('wires Provisioning modal open, retry, copy, and close through useRouterFleet', async () => {
+  it('wires Provisioning wizard open, retry, copy, continue, and close through useRouterFleet', async () => {
     const openProvisioning = vi
       .fn()
       .mockResolvedValueOnce({ ok: false, error: 'Temporary outage' })
@@ -276,17 +296,23 @@ describe('RoutersManagement Component', () => {
       .mockResolvedValueOnce({ ok: true, target: 'command' })
       .mockResolvedValueOnce({ ok: true, target: 'script' })
       .mockResolvedValueOnce({ ok: false, target: 'script', error: 'Clipboard unavailable' })
+    const continueWizard = vi.fn().mockReturnValue(true)
 
     const fleet = createMockFleetHook({
       openProvisioning,
       copyProvisioning,
-      provisioning: {
+      continueWizard,
+      wizard: {
+        open: true,
+        step: 'provision',
         router: { id: 'router-1', name: 'Nairobi Main', location: 'HQ Server Room' },
         script: '/interface wireguard add name=wg-majal',
         oneLiner: '/tool fetch url="https://api.majal.test/setup.rsc"',
         loading: false,
         error: null,
+        submitError: null,
         copiedTarget: null,
+        checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
       },
     })
     vi.mocked(useRouterFleet).mockReturnValue(fleet)
@@ -311,10 +337,13 @@ describe('RoutersManagement Component', () => {
       expect(toast.success).toHaveBeenCalledWith('Provisioning script copied to clipboard')
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /copy to clipboard/i }))
+    fireEvent.click(screen.getByRole('button', { name: /copy script/i }))
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('Failed to copy to clipboard')
     })
+
+    fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
+    expect(continueWizard).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getAllByRole('button', { name: /close/i })[0])
     expect(fleet.closeProvisioning).toHaveBeenCalledTimes(1)

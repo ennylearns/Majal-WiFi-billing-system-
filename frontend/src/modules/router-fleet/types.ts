@@ -82,13 +82,25 @@ export type ProvisioningRouterTarget = {
 
 export type ProvisioningCopyTarget = 'command' | 'script'
 
-export type ProvisioningState = {
+export type ProvisioningWizardStep = 'identify' | 'provision' | 'configure' | 'done'
+
+export type WizardCheckInState = {
+  status: 'waiting' | 'checking' | 'connected'
+  diagnosticStatus: RouterDiagnosticStatus | null
+  message: string | null
+}
+
+export type ProvisioningWizardState = {
+  open: boolean
+  step: ProvisioningWizardStep
   router: ProvisioningRouterTarget | null
   script: string
   oneLiner: string
   loading: boolean
   error: string | null
+  submitError: string | null
   copiedTarget: ProvisioningCopyTarget | null
+  checkIn: WizardCheckInState
 }
 
 export type LoadProvisioningResult =
@@ -111,7 +123,7 @@ export type RouterFleetSnapshot = {
   formValues: RouterFormValues
   showAdvancedSettings: boolean
   submitting: boolean
-  provisioning: ProvisioningState
+  wizard: ProvisioningWizardState
 }
 
 export interface RouterFleetModule {
@@ -132,4 +144,5 @@ export interface RouterFleetModule {
   closeProvisioning(): void
   retryProvisioning(): Promise<LoadProvisioningResult>
   copyProvisioning(target: ProvisioningCopyTarget): Promise<CopyProvisioningResult>
+  continueWizard(): boolean
 }

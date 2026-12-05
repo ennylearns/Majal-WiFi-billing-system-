@@ -74,5 +74,6 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
     closeProvisioning: module.closeProvisioning,
     retryProvisioning: module.retryProvisioning,
     copyProvisioning: module.copyProvisioning,
+    continueWizard: module.continueWizard,
   }
 }

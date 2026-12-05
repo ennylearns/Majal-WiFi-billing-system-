@@ -877,8 +877,8 @@ describe('Provisioning Routes with FakeWireguard and Injected Config', () => {
       assert.ok(bundleJson.script.includes('endpoint-address="vpn.injected.majal.test"'));
       assert.ok(bundleJson.script.includes('endpoint-port=51822'));
       assert.ok(bundleJson.script.includes('public-key="injectedRouteServerPubKey="'));
-      assert.ok(bundleJson.script.includes('dst-host="portal.injected.majal.test"'));
-      assert.ok(bundleJson.script.includes('dst-host="api.injected.majal.test"'));
+      assert.ok(!bundleJson.script.includes('/ip/hotspot'));
+      assert.ok(!bundleJson.script.includes('login.html'));
       assert.ok(!bundleJson.script.includes('/file remove [find name="majal-provision.rsc"]'));
       assert.ok(
         bundleJson.oneLiner.startsWith(
