@@ -104,6 +104,8 @@ export type PortalCopyResult =
 
 export type ProvisioningWizardStep = 'identify' | 'provision' | 'configure' | 'done'
 
+export type ProvisioningWizardMode = 'onboarding' | 'resume' | 'reconfigure'
+
 export type WizardCheckInState = {
   status: 'waiting' | 'checking' | 'connected'
   diagnosticStatus: RouterDiagnosticStatus | null
@@ -128,6 +130,7 @@ export type WizardReadinessState = {
 
 export type ProvisioningWizardState = {
   open: boolean
+  mode?: ProvisioningWizardMode
   step: ProvisioningWizardStep
   router: ProvisioningRouterTarget | null
   script: string
@@ -191,6 +194,8 @@ export interface RouterFleetModule {
   checkRouterReadiness(routerId: string): Promise<TunnelDiagnosticResult>
   testRouterConnection(routerId: string): Promise<TunnelDiagnosticResult>
   openProvisioning(router: ProvisioningRouterTarget): Promise<LoadProvisioningResult>
+  resumeSetup(router: Router): Promise<LoadProvisioningResult | LoadInterfacesResult>
+  reconfigureRouter(router: Router): Promise<LoadInterfacesResult>
   closeProvisioning(): void
   retryProvisioning(): Promise<LoadProvisioningResult>
   copyProvisioning(target: ProvisioningCopyTarget): Promise<CopyProvisioningResult>

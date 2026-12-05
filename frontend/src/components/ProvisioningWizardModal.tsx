@@ -150,6 +150,7 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
 
   if (!open) return null
 
+  const isReconfigure = wizard.mode === 'reconfigure'
   const activeIndex = WIZARD_STEPS.findIndex((item) => item.key === step)
   const copiedCommand = copiedTarget === 'command'
   const copiedScript = copiedTarget === 'script'
@@ -172,7 +173,7 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
               </div>
               <div className="min-w-0">
                 <h2 className="font-display text-base font-semibold text-admin-text truncate">
-                  Provision Router
+                  {isReconfigure ? 'Reconfigure Router' : 'Provision Router'}
                 </h2>
                 <p className="text-xs text-admin-text-muted truncate">
                   {router ? (
@@ -815,13 +816,17 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
             </div>
 
             <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={onAddAnother}
-                className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
-              >
-                Add another
-              </button>
+              {!isReconfigure ? (
+                <button
+                  type="button"
+                  onClick={onAddAnother}
+                  className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+                >
+                  Add another
+                </button>
+              ) : (
+                <span />
+              )}
               <div className="flex items-center gap-2">
                 <button
                   type="button"

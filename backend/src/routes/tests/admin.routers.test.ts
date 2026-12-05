@@ -123,6 +123,119 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 
+  test('GET /api/admin/routers distinguishes pending, unconfigured, online, offline, and inactive lifecycle states', async () => {
+    fakeWireguard.clear();
+    const recentHandshake = new Date();
+    const staleHandshake = new Date(Date.now() - 10 * 60_000);
+
+    const pendingRouter = await prisma.router.create({
+      data: {
+        name: 'Lifecycle Pending',
+        location: 'Zone 1',
+        host: '10.250.0.101',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        wgPublicKey: 'pk-lifecycle-pending=',
+        isActive: true,
+        configuredAt: null,
+      },
+    });
+    const unconfiguredRouter = await prisma.router.create({
+      data: {
+        name: 'Lifecycle Unconfigured',
+        location: 'Zone 2',
+        host: '10.250.0.102',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        wgPublicKey: 'pk-lifecycle-unconfigured=',
+        isActive: true,
+        configuredAt: null,
+      },
+    });
+    const onlineRouter = await prisma.router.create({
+      data: {
+        name: 'Lifecycle Online',
+        location: 'Zone 3',
+        host: '10.250.0.103',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        wgPublicKey: 'pk-lifecycle-online=',
+        isActive: true,
+        configuredAt: new Date(),
+      },
+    });
+    const offlineRouter = await prisma.router.create({
+      data: {
+        name: 'Lifecycle Offline',
+        location: 'Zone 4',
+        host: '10.250.0.104',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        wgPublicKey: 'pk-lifecycle-offline=',
+        isActive: true,
+        configuredAt: new Date(),
+      },
+    });
+    const inactiveRouter = await prisma.router.create({
+      data: {
+        name: 'Lifecycle Inactive',
+        location: 'Zone 5',
+        host: '10.250.0.105',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        wgPublicKey: 'pk-lifecycle-inactive=',
+        isActive: false,
+        configuredAt: new Date(),
+      },
+    });
+
+    fakeWireguard.setHandshake('pk-lifecycle-pending=', null);
+    fakeWireguard.setHandshake('pk-lifecycle-unconfigured=', recentHandshake);
+    fakeWireguard.setHandshake('pk-lifecycle-online=', recentHandshake);
+    fakeWireguard.setHandshake('pk-lifecycle-offline=', staleHandshake);
+    fakeWireguard.setHandshake('pk-lifecycle-inactive=', recentHandshake);
+
+    try {
+      const res = await fetch(`${baseUrl}/routers`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      assert.equal(res.status, 200);
+      const json = (await res.json()) as any;
+      assert.equal(json.success, true);
+
+      const byId = new Map<string, any>(json.data.map((r: any) => [r.id, r]));
+      assert.equal(byId.get(pendingRouter.id)?.provisioningStatus, 'pending');
+      assert.equal(byId.get(pendingRouter.id)?.tunnelConnected, false);
+      assert.equal(byId.get(unconfiguredRouter.id)?.provisioningStatus, 'unconfigured');
+      assert.equal(byId.get(unconfiguredRouter.id)?.tunnelConnected, true);
+      assert.equal(byId.get(onlineRouter.id)?.provisioningStatus, 'online');
+      assert.equal(byId.get(onlineRouter.id)?.tunnelConnected, true);
+      assert.equal(byId.get(offlineRouter.id)?.provisioningStatus, 'offline');
+      assert.equal(byId.get(offlineRouter.id)?.tunnelConnected, false);
+      assert.equal(byId.get(inactiveRouter.id)?.provisioningStatus, 'inactive');
+      assert.equal(byId.get(inactiveRouter.id)?.tunnelConnected, false);
+    } finally {
+      await prisma.router.deleteMany({
+        where: {
+          id: {
+            in: [
+              pendingRouter.id,
+              unconfiguredRouter.id,
+              onlineRouter.id,
+              offlineRouter.id,
+              inactiveRouter.id,
+            ],
+          },
+        },
+      });
+    }
+  });
+
   test('POST /api/admin/routers returns 400 when required fields are missing', async () => {
     const res = await fetch(`${baseUrl}/routers`, {
       method: 'POST',

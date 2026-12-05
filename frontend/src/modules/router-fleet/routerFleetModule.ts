@@ -11,6 +11,7 @@ import type {
   PortalCopySource,
   ProvisioningCopyTarget,
   ProvisioningRouterTarget,
+  ProvisioningWizardMode,
   ProvisioningWizardState,
   RouterFleetClipboard,
   RouterFleetClock,
@@ -74,6 +75,7 @@ const INITIAL_READINESS: WizardReadinessState = {
 
 const INITIAL_WIZARD: ProvisioningWizardState = {
   open: false,
+  mode: 'onboarding',
   step: 'identify',
   router: null,
   script: '',
@@ -105,12 +107,30 @@ const INITIAL_SNAPSHOT: RouterFleetSnapshot = {
   portalCopiedSource: null,
 }
 
+function deriveBaseRouterStatus(router: Router): UnifiedRouterStatus {
+  if (router.provisioningStatus) {
+    return router.provisioningStatus
+  }
+  if (!router.isActive) {
+    return 'inactive'
+  }
+  if (router.tunnelConnected === false) {
+    return router.lastHandshakeAt ? 'offline' : 'pending'
+  }
+  if (router.tunnelConnected === true) {
+    return router.configuredAt ? 'online' : 'unconfigured'
+  }
+  if (router.configuredAt === null) {
+    return 'unconfigured'
+  }
+  return 'online'
+}
+
 function deriveUnifiedRouterStatus(
   router: Router,
   diagnostic: TunnelDiagnosticState
 ): UnifiedRouterStatus {
-  const baseStatus: UnifiedRouterStatus =
-    router.provisioningStatus ?? (router.isActive ? 'online' : 'inactive')
+  const baseStatus = deriveBaseRouterStatus(router)
 
   if (diagnostic.status === 'auth_failed') {
     return 'auth_failed'
@@ -406,7 +426,8 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
   }
 
   async function loadProvisioningForTarget(
-    router: ProvisioningRouterTarget
+    router: ProvisioningRouterTarget,
+    mode: ProvisioningWizardMode = 'onboarding'
   ): Promise<LoadProvisioningResult> {
     if (disposed) {
       return { ok: false, error: 'Module disposed' }
@@ -426,6 +447,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       submitting: false,
       wizard: {
         open: true,
+        mode,
         step: 'provision',
         router: target,
         script: '',
@@ -678,6 +700,54 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
     return result
   }
 
+  function openConfigureStepForRouter(
+    router: Router,
+    mode: ProvisioningWizardMode
+  ): Promise<LoadInterfacesResult> {
+    if (disposed) {
+      return Promise.resolve({ ok: false, error: 'Module disposed' })
+    }
+    cancelCopyResetTimer()
+    stopCheckInPolling()
+    provisioningRequestId += 1
+    interfacesRequestId += 1
+    readinessRequestId += 1
+    const target = toProvisioningTarget(router)
+    commit({
+      modalOpen: false,
+      editingRouterId: null,
+      showAdvancedSettings: false,
+      submitting: false,
+      wizard: {
+        open: true,
+        mode,
+        step: 'configure',
+        router: target,
+        script: '',
+        oneLiner: '',
+        loading: false,
+        error: null,
+        submitError: null,
+        copiedTarget: null,
+        checkIn: {
+          status: 'connected',
+          diagnosticStatus: mode === 'reconfigure' ? 'online' : 'unconfigured',
+          message:
+            mode === 'reconfigure'
+              ? 'Router provisioned'
+              : 'WireGuard tunnel and RouterOS API verified',
+        },
+        configure: {
+          ...INITIAL_CONFIGURE,
+          selectedPorts: router.hotspotPorts ? [...router.hotspotPorts] : [],
+          antiShare: Boolean(router.antiShare),
+        },
+        readiness: INITIAL_READINESS,
+      },
+    })
+    return loadInterfacesForTarget(router.id)
+  }
+
   function resetWizardToIdentify() {
     cancelCopyResetTimer()
     if (snapshot.portalCopiedSource === 'wizard') {
@@ -925,7 +995,20 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
     },
 
     openProvisioning(router: ProvisioningRouterTarget) {
-      return loadProvisioningForTarget(router)
+      return loadProvisioningForTarget(router, 'onboarding')
+    },
+
+    resumeSetup(router: Router) {
+      const diagnostic = snapshot.diagnostics[router.id] ?? IDLE_DIAGNOSTIC
+      const status = deriveUnifiedRouterStatus(router, diagnostic)
+      if (status === 'unconfigured' || router.provisioningStatus === 'unconfigured') {
+        return openConfigureStepForRouter(router, 'resume')
+      }
+      return loadProvisioningForTarget(router, 'resume')
+    },
+
+    reconfigureRouter(router: Router) {
+      return openConfigureStepForRouter(router, 'reconfigure')
     },
 
     closeProvisioning() {
@@ -953,7 +1036,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       if (disposed || !snapshot.wizard.router) {
         return Promise.resolve({ ok: false, error: 'No router selected for provisioning' })
       }
-      return loadProvisioningForTarget(snapshot.wizard.router)
+      return loadProvisioningForTarget(snapshot.wizard.router, snapshot.wizard.mode ?? 'onboarding')
     },
 
     async copyProvisioning(target: ProvisioningCopyTarget): Promise<CopyProvisioningResult> {
@@ -1157,8 +1240,16 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
         if (disposed || !snapshot.wizard.open || snapshot.wizard.router?.id !== routerId) {
           return { ok: false, error: 'Configuration cancelled' }
         }
+        const updatedWithStatus: Router =
+          updated.configuredAt &&
+          updated.isActive &&
+          (!updated.provisioningStatus ||
+            updated.provisioningStatus === 'unconfigured' ||
+            updated.provisioningStatus === 'pending')
+            ? { ...updated, provisioningStatus: 'online' }
+            : updated
         const nextRouters = snapshot.routers.map((item) =>
-          item.id === routerId ? updated : item
+          item.id === routerId ? updatedWithStatus : item
         )
         commit({
           routers: nextRouters,
