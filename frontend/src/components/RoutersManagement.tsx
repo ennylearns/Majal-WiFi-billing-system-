@@ -11,6 +11,8 @@ import {
   AlertTriangle,
   XCircle,
   Loader2,
+  Play,
+  Settings,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import type { Router } from '../types'
@@ -145,6 +147,8 @@ const RoutersManagement: React.FC = () => {
     deleteRouter,
     checkRouterReadiness,
     openProvisioning,
+    resumeSetup,
+    reconfigureRouter,
     closeProvisioning,
     retryProvisioning,
     copyProvisioning,
@@ -188,6 +192,17 @@ const RoutersManagement: React.FC = () => {
     if (!result.ok) {
       toast.error('Failed to load provisioning script')
     }
+  }
+
+  const handleResumeSetup = async (router: Router) => {
+    const result = await resumeSetup(router)
+    if (!result.ok) {
+      toast.error(result.error)
+    }
+  }
+
+  const handleReconfigure = async (router: Router) => {
+    await reconfigureRouter(router)
   }
 
   const handleRetryProvisioning = async () => {
@@ -235,7 +250,9 @@ const RoutersManagement: React.FC = () => {
 
   const isEditMode = modalMode === 'edit'
   const onlineCount = rows.filter((r) => r.unifiedStatus === 'online').length
-  const pendingCount = rows.filter((r) => r.unifiedStatus === 'pending').length
+  const pendingCount = rows.filter(
+    (r) => r.unifiedStatus === 'pending' || r.unifiedStatus === 'unconfigured'
+  ).length
   const issueCount = rows.length - onlineCount - pendingCount
 
   return (
@@ -395,7 +412,29 @@ const RoutersManagement: React.FC = () => {
                           </button>
                         </td>
                         <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
+                          <div className="inline-flex items-center gap-1.5">
+                            {!router.configuredAt &&
+                              (row.unifiedStatus === 'pending' ||
+                                row.unifiedStatus === 'unconfigured') && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleResumeSetup(router)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-control bg-admin-accent-bg border border-admin-accent/40 text-xs font-medium text-admin-text hover:border-admin-accent transition-colors"
+                                >
+                                  <Play className="w-3 h-3" />
+                                  Resume setup
+                                </button>
+                              )}
+                            {Boolean(router.configuredAt) && (
+                              <button
+                                type="button"
+                                onClick={() => void handleReconfigure(router)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+                              >
+                                <Settings className="w-3 h-3" />
+                                Reconfigure
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => void handleOpenProvisioning(router)}

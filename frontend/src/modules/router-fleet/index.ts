@@ -14,6 +14,7 @@ export type {
   ProvisioningCopyTarget,
   ProvisioningRouterTarget,
   ProvisioningScriptPayload,
+  ProvisioningWizardMode,
   ProvisioningWizardState,
   ProvisioningWizardStep,
   RouterFleetClipboard,

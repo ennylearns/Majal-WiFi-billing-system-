@@ -118,6 +118,8 @@ function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet
     checkRouterReadiness: vi.fn().mockResolvedValue({ status: 'online', message: 'Router online' }),
     testRouterConnection: vi.fn().mockResolvedValue({ status: 'online', message: 'Router online' }),
     openProvisioning: vi.fn().mockResolvedValue({ ok: true, script: '/ip', oneLiner: '/tool' }),
+    resumeSetup: vi.fn().mockResolvedValue({ ok: true, script: '/ip', oneLiner: '/tool' }),
+    reconfigureRouter: vi.fn().mockResolvedValue({ ok: true, interfaces: [] }),
     closeProvisioning: vi.fn(),
     retryProvisioning: vi.fn().mockResolvedValue({ ok: true, script: '/ip', oneLiner: '/tool' }),
     copyProvisioning: vi.fn().mockResolvedValue({ ok: true, target: 'command' }),
@@ -500,5 +502,85 @@ describe('RoutersManagement Component', () => {
 
     const highlightedRow = screen.getByText('Nairobi Main').closest('tr')!
     expect(highlightedRow).toHaveAttribute('data-highlighted', 'true')
+  })
+
+  it('shows Resume setup on pending and unconfigured routers and Reconfigure on configured routers', async () => {
+    const pendingRouter: Router = {
+      ...sampleRouters[0],
+      id: 'r-pend',
+      name: 'Pending Gate',
+      provisioningStatus: 'pending',
+      configuredAt: null,
+    }
+    const unconfiguredRouter: Router = {
+      ...sampleRouters[0],
+      id: 'r-unconf',
+      name: 'Unconfigured Gate',
+      provisioningStatus: 'unconfigured',
+      tunnelConnected: true,
+      configuredAt: null,
+    }
+    const configuredRouter: Router = {
+      ...sampleRouters[0],
+      id: 'r-conf',
+      name: 'Configured Gate',
+      provisioningStatus: 'online',
+      hotspotPorts: ['ether2'],
+      antiShare: true,
+      configuredAt: '2026-12-01T00:00:00.000Z',
+    }
+    const offlineUnconfiguredRouter: Router = {
+      ...sampleRouters[0],
+      id: 'r-off',
+      name: 'Offline Gate',
+      provisioningStatus: 'offline',
+      configuredAt: null,
+    }
+
+    const resumeSetup = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, script: '/ip', oneLiner: '/tool' })
+      .mockResolvedValueOnce({ ok: true, interfaces: [] })
+    const reconfigureRouter = vi.fn().mockResolvedValueOnce({ ok: true, interfaces: [] })
+
+    const fleet = createMockFleetHook({
+      resumeSetup,
+      reconfigureRouter,
+      rows: [
+        makeRow(pendingRouter, 'pending'),
+        makeRow(unconfiguredRouter, 'unconfigured'),
+        makeRow(configuredRouter, 'online'),
+        makeRow(offlineUnconfiguredRouter, 'offline'),
+      ],
+    })
+    vi.mocked(useRouterFleet).mockReturnValue(fleet)
+
+    render(<RoutersManagement />)
+
+    const pendingRow = screen.getByText('Pending Gate').closest('tr')!
+    const unconfRow = screen.getByText('Unconfigured Gate').closest('tr')!
+    const confRow = screen.getByText('Configured Gate').closest('tr')!
+    const offRow = screen.getByText('Offline Gate').closest('tr')!
+
+    expect(within(pendingRow).getByRole('button', { name: /resume setup/i })).toBeInTheDocument()
+    expect(within(pendingRow).queryByRole('button', { name: /reconfigure/i })).not.toBeInTheDocument()
+
+    expect(within(unconfRow).getByRole('button', { name: /resume setup/i })).toBeInTheDocument()
+    expect(within(unconfRow).queryByRole('button', { name: /reconfigure/i })).not.toBeInTheDocument()
+
+    expect(within(confRow).getByRole('button', { name: /reconfigure/i })).toBeInTheDocument()
+    expect(within(confRow).queryByRole('button', { name: /resume setup/i })).not.toBeInTheDocument()
+
+    expect(within(offRow).queryByRole('button', { name: /resume setup/i })).not.toBeInTheDocument()
+    expect(within(offRow).queryByRole('button', { name: /reconfigure/i })).not.toBeInTheDocument()
+
+    fireEvent.click(within(pendingRow).getByRole('button', { name: /resume setup/i }))
+    expect(resumeSetup).toHaveBeenNthCalledWith(1, pendingRouter)
+
+    fireEvent.click(within(unconfRow).getByRole('button', { name: /resume setup/i }))
+    expect(resumeSetup).toHaveBeenNthCalledWith(2, unconfiguredRouter)
+
+    fireEvent.click(within(confRow).getByRole('button', { name: /reconfigure/i }))
+    expect(reconfigureRouter).toHaveBeenCalledWith(configuredRouter)
   })
 })
