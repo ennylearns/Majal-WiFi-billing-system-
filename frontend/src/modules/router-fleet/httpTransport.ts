@@ -1,16 +1,18 @@
 import { adminAPI } from '../../services/api'
 import type {
   ApiResponse,
+  ConfigureHotspotPayload,
   CreateRouterData,
   ProvisionScriptResponse,
   Router,
-  TestConnectionResponse,
+  RouterInterface,
+  RouterReadinessResponse,
 } from '../../types'
 import type {
   DeleteRouterOutcome,
   ProvisioningScriptPayload,
   RouterFleetTransport,
-  TunnelDiagnosticResult,
+  RouterReadinessResult,
   UpdateRouterData,
 } from './types'
 
@@ -21,8 +23,13 @@ export type RouterFleetAdminApi = {
   deleteRouter: (
     id: string
   ) => Promise<ApiResponse<unknown> & { message?: unknown }>
-  testRouterConnection: (id: string) => Promise<TestConnectionResponse>
+  checkRouterReadiness: (id: string) => Promise<RouterReadinessResponse>
   getProvisionScript: (id: string) => Promise<ProvisionScriptResponse>
+  getRouterInterfaces: (id: string) => Promise<ApiResponse<RouterInterface[]> | RouterInterface[]>
+  configureHotspot: (
+    id: string,
+    payload: ConfigureHotspotPayload
+  ) => Promise<ApiResponse<Router> | Router>
 }
 
 function getAxiosResponse(error: unknown): { status?: number; data?: unknown } | null {
@@ -113,32 +120,49 @@ function nonEmptyText(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined
 }
 
-const DIAGNOSTIC_ERROR_FALLBACKS = {
+const READINESS_ERROR_FALLBACKS = {
+  unconfigured: 'Hotspot or Captive Portal setup incomplete',
   tunnel_offline: 'WireGuard tunnel offline (pending setup script execution)',
   auth_failed: 'Authentication failed',
   unreachable: 'Router unreachable',
 } as const
 
-type DiagnosticErrorStatus = keyof typeof DIAGNOSTIC_ERROR_FALLBACKS
+type ReadinessErrorStatus = keyof typeof READINESS_ERROR_FALLBACKS
 
-function normalizeDiagnosticResponse(response: TestConnectionResponse): TunnelDiagnosticResult {
+function normalizeReadinessResponse(response: RouterReadinessResponse): RouterReadinessResult {
+  const boardModel = response.boardModel ?? null
+  const routerOsVersion = response.routerOsVersion ?? null
+  const checksPatch = response.checks !== undefined ? { checks: response.checks } : {}
+
   if (response.status === 'online' || (response.success && !response.status)) {
     return {
       status: 'online',
       message: nonEmptyText(response.message) ?? 'Router online',
+      ready: response.ready ?? true,
+      boardModel,
+      routerOsVersion,
+      ...checksPatch,
     }
   }
   const errorMessage = nonEmptyText(response.error) ?? nonEmptyText(response.message)
-  if (response.status && response.status in DIAGNOSTIC_ERROR_FALLBACKS) {
-    const status = response.status as DiagnosticErrorStatus
+  if (response.status && response.status in READINESS_ERROR_FALLBACKS) {
+    const status = response.status as ReadinessErrorStatus
     return {
       status,
-      message: errorMessage ?? DIAGNOSTIC_ERROR_FALLBACKS[status],
+      message: errorMessage ?? READINESS_ERROR_FALLBACKS[status],
+      ready: response.ready ?? false,
+      boardModel,
+      routerOsVersion,
+      ...checksPatch,
     }
   }
   return {
     status: 'unreachable',
     message: errorMessage ?? 'Connection failed',
+    ready: response.ready ?? false,
+    boardModel,
+    routerOsVersion,
+    ...checksPatch,
   }
 }
 
@@ -185,14 +209,15 @@ export function createHttpRouterFleetTransport(
       }
     },
 
-    async testRouterConnection(id: string): Promise<TunnelDiagnosticResult> {
+    async checkRouterReadiness(id: string): Promise<RouterReadinessResult> {
       try {
-        const response = await api.testRouterConnection(id)
-        return normalizeDiagnosticResponse(response)
+        const response = await api.checkRouterReadiness(id)
+        return normalizeReadinessResponse(response)
       } catch (error) {
         return {
           status: 'unreachable',
           message: extractError(error, 'Network error').message,
+          ready: false,
         }
       }
     },
@@ -213,6 +238,24 @@ export function createHttpRouterFleetTransport(
         return { script, oneLiner }
       } catch (error) {
         throw extractError(error, 'Failed to load provisioning script')
+      }
+    },
+
+    async getRouterInterfaces(id: string): Promise<RouterInterface[]> {
+      try {
+        const response = await api.getRouterInterfaces(id)
+        return unwrapListEnvelope(response, 'Failed to inspect router interfaces')
+      } catch (error) {
+        throw extractError(error, 'Failed to inspect router interfaces')
+      }
+    },
+
+    async configureHotspot(id: string, payload: ConfigureHotspotPayload): Promise<Router> {
+      try {
+        const response = await api.configureHotspot(id, payload)
+        return unwrapObjectEnvelope(response, 'Failed to configure hotspot')
+      } catch (error) {
+        throw extractError(error, 'Failed to configure hotspot')
       }
     },
   }

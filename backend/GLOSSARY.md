@@ -33,12 +33,16 @@ An encrypted VPN link between the backend server and a **Router** carrying manag
 _Avoid_: VPN, peer link
 
 **Provisioning**:
-Generating and delivering a signed, time-limited RouterOS setup script that configures a **Router**'s **WireGuard Tunnel**, API credentials, and captive-portal redirect.
+The two-stage setup of a **Router**: first delivering a signed, time-limited RouterOS 1-line script that configures its **WireGuard Tunnel** and API credentials, then remotely building its **Hotspot**, walled garden, and **Captive Portal** redirect over the RouterOS API on admin-selected ports.
 _Avoid_: Onboarding script, bootstrap
 
 **Hotspot**:
 The captive-portal WiFi service on a **Router** that controls user access, speed limits, and active connections.
 _Avoid_: MikroTik client, hotspot gateway, router API
+
+**Anti-Share**:
+Per-**Router** enforcement on a **Hotspot** (single-device login limit plus TTL=1 tethering block) that prevents one active **Session** from being shared across multiple devices.
+_Avoid_: Tethering block, sharing lock, TTL limit
 
 **Session**:
 A time-bounded network access grant on a **Router**'s **Hotspot**, identified by a session token, that is either paid (linked to a plan) or a **Free Trial**.

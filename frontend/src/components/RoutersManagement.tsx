@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react'
+import React, { useCallback } from 'react'
 import {
   Plus,
   Pencil,
@@ -11,23 +11,25 @@ import {
   AlertTriangle,
   XCircle,
   Loader2,
-  ChevronDown,
-  ChevronUp,
-  Eye,
-  EyeOff,
+  QrCode,
+  Play,
+  Settings,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import type { Router } from '../types'
-import ProvisioningScriptModal from './ProvisioningScriptModal'
+import PortalQrCard from './PortalQrCard'
+import ProvisioningWizardModal from './ProvisioningWizardModal'
+import RouterFormFields from './RouterFormFields'
+import RouterReadinessChecklist from './RouterReadinessChecklist'
 import { useRouterFleet } from '../hooks/useRouterFleet'
 import type {
+  PortalCopySource,
   ProvisioningCopyTarget,
   RouterFleetRow,
-  RouterFormValues,
-  TunnelDiagnosticState,
+  RouterReadinessState,
 } from '../modules/router-fleet'
 
-function getDiagnosticMessage(diagnostic: TunnelDiagnosticState): string | undefined {
+function getReadinessMessage(diagnostic: RouterReadinessState): string | undefined {
   return diagnostic.status !== 'idle' && diagnostic.status !== 'testing'
     ? diagnostic.message
     : undefined
@@ -35,7 +37,7 @@ function getDiagnosticMessage(diagnostic: TunnelDiagnosticState): string | undef
 
 const RouterStatusBadge: React.FC<{ row: RouterFleetRow }> = ({ row }) => {
   const { router, unifiedStatus: status, diagnostic } = row
-  const diagnosticMessage = getDiagnosticMessage(diagnostic)
+  const diagnosticMessage = getReadinessMessage(diagnostic)
 
   if (status === 'pending') {
     return (
@@ -45,6 +47,18 @@ const RouterStatusBadge: React.FC<{ row: RouterFleetRow }> = ({ row }) => {
       >
         <AlertTriangle className="w-3 h-3" />
         Pending Setup
+      </span>
+    )
+  }
+
+  if (status === 'unconfigured') {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] bg-admin-warning-bg text-admin-warning border-admin-warning/30"
+        title={diagnosticMessage || 'Hotspot or Captive Portal setup incomplete'}
+      >
+        <AlertTriangle className="w-3 h-3" />
+        Unconfigured
       </span>
     )
   }
@@ -117,6 +131,7 @@ const RoutersManagement: React.FC = () => {
 
   const {
     rows,
+    highlightedRouterId,
     loading,
     refreshing,
     modalOpen,
@@ -124,7 +139,9 @@ const RoutersManagement: React.FC = () => {
     formValues,
     showAdvancedSettings,
     submitting,
-    provisioning,
+    wizard,
+    portalQrRouter,
+    portalCopiedSource,
     refreshRouters,
     openCreateModal,
     openEditModal,
@@ -133,22 +150,32 @@ const RoutersManagement: React.FC = () => {
     toggleAdvancedSettings,
     submitForm,
     deleteRouter,
-    testRouterConnection,
+    checkRouterReadiness,
     openProvisioning,
+    resumeSetup,
+    reconfigureRouter,
     closeProvisioning,
     retryProvisioning,
     copyProvisioning,
+    continueWizard,
+    loadWizardInterfaces,
+    toggleHotspotPort,
+    setWizardAntiShare,
+    submitHotspotConfiguration,
+    runWizardReadiness,
+    addAnotherRouter,
+    goToRouter,
+    getPortalUrl,
+    openPortalQr,
+    closePortalQr,
+    copyPortalUrl,
   } = useRouterFleet({ onLoadError: handleLoadError })
 
-  const [showPassword, setShowPassword] = useState(false)
-
   const handleOpenCreate = () => {
-    setShowPassword(false)
     openCreateModal()
   }
 
   const handleOpenEdit = (router: Router) => {
-    setShowPassword(false)
     openEditModal(router)
   }
 
@@ -158,9 +185,6 @@ const RoutersManagement: React.FC = () => {
       toast.error('Failed to load routers')
     }
   }
-
-  const field = (key: keyof RouterFormValues) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setFormField(key, e.target.value)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -177,6 +201,17 @@ const RoutersManagement: React.FC = () => {
     if (!result.ok) {
       toast.error('Failed to load provisioning script')
     }
+  }
+
+  const handleResumeSetup = async (router: Router) => {
+    const result = await resumeSetup(router)
+    if (!result.ok) {
+      toast.error(result.error)
+    }
+  }
+
+  const handleReconfigure = async (router: Router) => {
+    await reconfigureRouter(router)
   }
 
   const handleRetryProvisioning = async () => {
@@ -199,6 +234,24 @@ const RoutersManagement: React.FC = () => {
     )
   }
 
+  const handleFinishHotspotSetup = async () => {
+    const result = await submitHotspotConfiguration()
+    if (!result.ok) {
+      toast.error(result.error)
+      return
+    }
+    toast.success('Hotspot configured on router')
+  }
+
+  const handleCopyPortalUrl = async (url: string, source: PortalCopySource) => {
+    const result = await copyPortalUrl(url, source)
+    if (!result.ok) {
+      toast.error('Failed to copy to clipboard')
+      return
+    }
+    toast.success('Captive Portal link copied to clipboard')
+  }
+
   const handleDelete = async (router: Router) => {
     if (!confirm(`Delete router "${router.name}"? This action cannot be undone.`)) return
     const result = await deleteRouter(router.id)
@@ -215,7 +268,9 @@ const RoutersManagement: React.FC = () => {
 
   const isEditMode = modalMode === 'edit'
   const onlineCount = rows.filter((r) => r.unifiedStatus === 'online').length
-  const pendingCount = rows.filter((r) => r.unifiedStatus === 'pending').length
+  const pendingCount = rows.filter(
+    (r) => r.unifiedStatus === 'pending' || r.unifiedStatus === 'unconfigured'
+  ).length
   const issueCount = rows.length - onlineCount - pendingCount
 
   return (
@@ -323,76 +378,128 @@ const RoutersManagement: React.FC = () => {
               <tbody className="divide-y divide-admin-border">
                 {rows.map((row) => {
                   const { router, diagnostic } = row
-                  const diagnosticMessage = getDiagnosticMessage(diagnostic)
+                  const diagnosticMessage = getReadinessMessage(diagnostic)
+                  const isHighlighted = highlightedRouterId === router.id
+                  const readinessChecks =
+                    diagnostic.status !== 'idle' && diagnostic.status !== 'testing'
+                      ? diagnostic.checks
+                      : undefined
                   return (
-                    <tr key={router.id} className="h-14 hover:bg-admin-control/50 transition-colors">
-                      <td className="px-4 py-2.5 text-[13px] font-medium text-admin-text whitespace-nowrap">
-                        {router.name}
-                      </td>
-                      <td className="px-4 py-2.5 text-xs text-admin-text-secondary whitespace-nowrap">
-                        {router.location}
-                      </td>
-                      <td className="px-4 py-2.5 font-mono text-xs text-admin-text-secondary whitespace-nowrap">
-                        {router.host}:{router.port}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <div className="flex flex-col items-start gap-1">
-                          <RouterStatusBadge row={row} />
-                          {diagnosticMessage && (
-                            <span className="text-[11px] text-admin-text-muted">
-                              {diagnosticMessage}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-2.5 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => void testRouterConnection(router.id)}
-                          disabled={diagnostic.status === 'testing'}
-                          aria-label={`Test connection for ${router.name}`}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong disabled:opacity-40 transition-colors"
-                        >
-                          {diagnostic.status === 'testing' ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Wifi className="w-3.5 h-3.5" />
-                          )}
-                          {diagnostic.status === 'testing' ? 'Testing…' : 'Test'}
-                        </button>
-                      </td>
-                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
+                    <React.Fragment key={router.id}>
+                      <tr
+                        data-highlighted={isHighlighted ? 'true' : undefined}
+                        className={`h-14 transition-colors ${
+                          isHighlighted
+                            ? 'bg-admin-accent-bg/30 hover:bg-admin-accent-bg/40'
+                            : 'hover:bg-admin-control/50'
+                        }`}
+                      >
+                        <td className="px-4 py-2.5 text-[13px] font-medium text-admin-text whitespace-nowrap">
+                          {router.name}
+                        </td>
+                        <td className="px-4 py-2.5 text-xs text-admin-text-secondary whitespace-nowrap">
+                          {router.location}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-xs text-admin-text-secondary whitespace-nowrap">
+                          {router.host}:{router.port}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div className="flex flex-col items-start gap-1">
+                            <RouterStatusBadge row={row} />
+                            {diagnosticMessage && (
+                              <span className="text-[11px] text-admin-text-muted">
+                                {diagnosticMessage}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => void handleOpenProvisioning(router)}
-                            title="Setup Script"
-                            aria-label={`Setup Script for ${router.name}`}
-                            className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
+                            onClick={() => void checkRouterReadiness(router.id)}
+                            disabled={diagnostic.status === 'testing'}
+                            aria-label={`Test connection for ${router.name}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong disabled:opacity-40 transition-colors"
                           >
-                            <Terminal className="w-4 h-4" />
+                            {diagnostic.status === 'testing' ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Wifi className="w-3.5 h-3.5" />
+                            )}
+                            {diagnostic.status === 'testing' ? 'Testing…' : 'Test'}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEdit(router)}
-                            title="Edit router"
-                            aria-label="Edit router"
-                            className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDelete(router)}
-                            title="Delete router"
-                            aria-label="Delete router"
-                            className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-danger hover:bg-admin-danger-bg transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                        </td>
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {!router.configuredAt &&
+                              (row.unifiedStatus === 'pending' ||
+                                row.unifiedStatus === 'unconfigured') && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleResumeSetup(router)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-control bg-admin-accent-bg border border-admin-accent/40 text-xs font-medium text-admin-text hover:border-admin-accent transition-colors"
+                                >
+                                  <Play className="w-3 h-3" />
+                                  Resume setup
+                                </button>
+                              )}
+                            {Boolean(router.configuredAt) && (
+                              <button
+                                type="button"
+                                onClick={() => void handleReconfigure(router)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+                              >
+                                <Settings className="w-3 h-3" />
+                                Reconfigure
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openPortalQr(router)}
+                              title="Portal QR"
+                              aria-label={`Portal QR for ${router.name}`}
+                              className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
+                            >
+                              <QrCode className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenProvisioning(router)}
+                              title="Setup Script"
+                              aria-label={`Setup Script for ${router.name}`}
+                              className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
+                            >
+                              <Terminal className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEdit(router)}
+                              title="Edit router"
+                              aria-label="Edit router"
+                              className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDelete(router)}
+                              title="Delete router"
+                              aria-label="Delete router"
+                              className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-danger hover:bg-admin-danger-bg transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                      {readinessChecks && (
+                        <tr className="bg-admin-canvas/60">
+                          <td colSpan={6} className="px-4 py-3">
+                            <RouterReadinessChecklist checks={readinessChecks} compact={true} />
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   )
                 })}
               </tbody>
@@ -401,7 +508,7 @@ const RoutersManagement: React.FC = () => {
         )}
       </div>
 
-      {modalOpen && (
+      {modalOpen && isEditMode && (
         <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex justify-end">
           <div className="fixed inset-0 bg-black/60" onClick={closeModal} />
           <div className="relative z-10 w-full max-w-[440px] bg-admin-surface border-l border-admin-border h-full flex flex-col">
@@ -411,7 +518,7 @@ const RoutersManagement: React.FC = () => {
                   MikroTik Gateway
                 </div>
                 <h2 className="font-display text-base font-semibold text-admin-text mt-0.5">
-                  {isEditMode ? 'Edit Router' : 'Add Router'}
+                  Edit Router
                 </h2>
               </div>
               <button
@@ -425,152 +532,14 @@ const RoutersManagement: React.FC = () => {
             </div>
 
             <form onSubmit={(e) => void handleSubmit(e)} className="p-5 overflow-y-auto flex-1 space-y-4">
-              <div>
-                <label
-                  htmlFor="router-name-input"
-                  className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-1.5"
-                >
-                  Router Name <span className="text-admin-danger">*</span>
-                </label>
-                <input
-                  id="router-name-input"
-                  type="text"
-                  required
-                  value={formValues.name}
-                  onChange={field('name')}
-                  placeholder="e.g. Main Office Router"
-                  className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-[13px] text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="router-location-input"
-                  className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-1.5"
-                >
-                  Location <span className="text-admin-danger">*</span>
-                </label>
-                <input
-                  id="router-location-input"
-                  type="text"
-                  required
-                  value={formValues.location}
-                  onChange={field('location')}
-                  placeholder="e.g. Block A, Floor 2"
-                  className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-[13px] text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
-                />
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  onClick={toggleAdvancedSettings}
-                  aria-expanded={showAdvancedSettings}
-                  className="flex items-center gap-1.5 text-xs font-mono text-admin-text-secondary hover:text-admin-text transition-colors pt-1"
-                >
-                  {showAdvancedSettings ? (
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  )}
-                  Advanced network settings
-                </button>
-
-                {showAdvancedSettings && (
-                  <div className="mt-3 p-3.5 rounded-control bg-admin-canvas border border-admin-border space-y-3">
-                    <div className="grid grid-cols-3 gap-3">
-                      <div className="col-span-2">
-                        <label
-                          htmlFor="router-host-input"
-                          className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted mb-1"
-                        >
-                          Host / IP
-                        </label>
-                        <input
-                          id="router-host-input"
-                          type="text"
-                          value={formValues.host}
-                          onChange={field('host')}
-                          placeholder="Auto-assigned WireGuard IP"
-                          className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
-                        />
-                      </div>
-                      <div>
-                        <label
-                          htmlFor="router-port-input"
-                          className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted mb-1"
-                        >
-                          Port
-                        </label>
-                        <input
-                          id="router-port-input"
-                          type="number"
-                          min={1}
-                          max={65535}
-                          value={formValues.port}
-                          onChange={field('port')}
-                          className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text focus:outline-none focus:border-admin-accent"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="router-username-input"
-                        className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted mb-1"
-                      >
-                        Username
-                      </label>
-                      <input
-                        id="router-username-input"
-                        type="text"
-                        autoComplete="username"
-                        value={formValues.username}
-                        onChange={field('username')}
-                        placeholder="Auto-generated"
-                        className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
-                      />
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="router-password-input"
-                        className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted mb-1"
-                      >
-                        Password
-                        {isEditMode && (
-                          <span className="normal-case font-sans text-admin-text-muted ml-1">
-                            (leave blank to keep current)
-                          </span>
-                        )}
-                      </label>
-                      <div className="relative">
-                        <input
-                          id="router-password-input"
-                          type={showPassword ? 'text' : 'password'}
-                          autoComplete="new-password"
-                          value={formValues.password}
-                          onChange={field('password')}
-                          placeholder={isEditMode ? '••••••••' : 'Auto-generated'}
-                          className="w-full h-9 px-3 pr-9 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((s) => !s)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-admin-text-muted hover:text-admin-text"
-                          tabIndex={-1}
-                        >
-                          {showPassword ? (
-                            <EyeOff className="w-3.5 h-3.5" />
-                          ) : (
-                            <Eye className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <RouterFormFields
+                idPrefix="router"
+                formValues={formValues}
+                showAdvancedSettings={showAdvancedSettings}
+                isEditMode={true}
+                onFieldChange={setFormField}
+                onToggleAdvanced={toggleAdvancedSettings}
+              />
 
               <div className="pt-3 border-t border-admin-border flex items-center justify-end gap-2">
                 <button
@@ -586,7 +555,7 @@ const RoutersManagement: React.FC = () => {
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 disabled:opacity-40 transition-opacity"
                 >
                   {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  {isEditMode ? 'Save Changes' : 'Add Router'}
+                  Save Changes
                 </button>
               </div>
             </form>
@@ -594,11 +563,83 @@ const RoutersManagement: React.FC = () => {
         </div>
       )}
 
-      <ProvisioningScriptModal
-        provisioning={provisioning}
+      {portalQrRouter && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
+        >
+          <div className="bg-admin-surface rounded-[10px] w-full max-w-lg overflow-hidden border border-admin-border flex flex-col">
+            <div className="px-5 py-4 border-b border-admin-border bg-admin-canvas flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-control bg-admin-control border border-admin-border-strong flex items-center justify-center text-admin-text shrink-0">
+                  <QrCode className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="font-display text-base font-semibold text-admin-text truncate">
+                    Captive Portal QR
+                  </h2>
+                  <p className="text-xs text-admin-text-muted truncate">
+                    {portalQrRouter.name}
+                    {portalQrRouter.location && ` (${portalQrRouter.location})`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closePortalQr}
+                aria-label="Close"
+                className="p-1.5 text-admin-text-muted hover:text-admin-text hover:bg-admin-control rounded-control transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5">
+              <PortalQrCard
+                routerName={portalQrRouter.name}
+                routerLocation={portalQrRouter.location}
+                portalUrl={getPortalUrl(portalQrRouter.id)}
+                copied={portalCopiedSource === 'fleet'}
+                onCopy={(url) => void handleCopyPortalUrl(url, 'fleet')}
+              />
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex justify-end">
+              <button
+                type="button"
+                onClick={closePortalQr}
+                className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ProvisioningWizardModal
+        wizard={wizard}
+        formValues={formValues}
+        showAdvancedSettings={showAdvancedSettings}
+        submitting={submitting}
+        portalUrl={wizard.router ? getPortalUrl(wizard.router.id) : ''}
+        portalCopied={portalCopiedSource === 'wizard'}
+        onCopyPortalUrl={(url) => void handleCopyPortalUrl(url, 'wizard')}
         onClose={closeProvisioning}
+        onFieldChange={setFormField}
+        onToggleAdvanced={toggleAdvancedSettings}
+        onSubmitIdentify={(e) => void handleSubmit(e)}
         onRetry={() => void handleRetryProvisioning()}
         onCopy={(target) => void handleCopyProvisioning(target)}
+        onContinue={() => void continueWizard()}
+        onRetryInterfaces={() => void loadWizardInterfaces()}
+        onTogglePort={toggleHotspotPort}
+        onToggleAntiShare={setWizardAntiShare}
+        onFinishSetup={() => void handleFinishHotspotSetup()}
+        onRerunReadiness={() => void runWizardReadiness()}
+        onAddAnother={addAnotherRouter}
+        onGoToRouter={() => void goToRouter()}
       />
     </div>
   )

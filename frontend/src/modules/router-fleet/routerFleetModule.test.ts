@@ -6,10 +6,15 @@ import type {
   RouterFleetClipboard,
   RouterFleetClock,
   RouterFleetTransport,
-  TunnelDiagnosticResult,
+  RouterReadinessResult,
   UpdateRouterData,
 } from './types'
-import type { CreateRouterData, Router } from '../../types'
+import type {
+  ConfigureHotspotPayload,
+  CreateRouterData,
+  Router,
+  RouterInterface,
+} from '../../types'
 
 const routerA: Router = {
   id: 'router-1',
@@ -43,8 +48,10 @@ function createMemoryTransport(overrides?: {
   createRouter?: (data: CreateRouterData) => Promise<Router>
   updateRouter?: (id: string, data: UpdateRouterData) => Promise<Router>
   deleteRouter?: (id: string) => Promise<DeleteRouterOutcome>
-  testRouterConnection?: (id: string) => Promise<TunnelDiagnosticResult>
+  checkRouterReadiness?: (id: string) => Promise<RouterReadinessResult>
   getProvisionScript?: (id: string) => Promise<ProvisioningScriptPayload>
+  getRouterInterfaces?: (id: string) => Promise<RouterInterface[]>
+  configureHotspot?: (id: string, payload: ConfigureHotspotPayload) => Promise<Router>
 }) {
   let storedRouters = [...(overrides?.routers ?? [routerA, routerB])]
   const createCalls: CreateRouterData[] = []
@@ -52,6 +59,8 @@ function createMemoryTransport(overrides?: {
   const deleteCalls: string[] = []
   const testCalls: string[] = []
   const provisionCalls: string[] = []
+  const interfaceCalls: string[] = []
+  const configureCalls: Array<{ id: string; payload: ConfigureHotspotPayload }> = []
   let getCalls = 0
 
   const transport: RouterFleetTransport = {
@@ -100,12 +109,30 @@ function createMemoryTransport(overrides?: {
       storedRouters = storedRouters.filter((r) => r.id !== id)
       return 'deleted'
     },
-    async testRouterConnection(id) {
+    async checkRouterReadiness(id) {
       testCalls.push(id)
-      if (overrides?.testRouterConnection) {
-        return overrides.testRouterConnection(id)
+      if (overrides?.checkRouterReadiness) {
+        return overrides.checkRouterReadiness(id)
       }
-      return { status: 'online', message: 'Router online' }
+      return {
+        status: 'online',
+        message: 'All 5 router readiness checks passed',
+        ready: true,
+        boardModel: 'RB750Gr3',
+        routerOsVersion: '7.16.2 (stable)',
+        checks: {
+          tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+          api: {
+            passed: true,
+            detail: 'Connected to RB750Gr3 (RouterOS 7.16.2 (stable))',
+            boardModel: 'RB750Gr3',
+            routerOsVersion: '7.16.2 (stable)',
+          },
+          hotspot: { passed: true, detail: 'majal-hotspot active' },
+          redirect: { passed: true, detail: 'Walled garden configured' },
+          loginPage: { passed: true, detail: 'login.html matches' },
+        },
+      }
     },
     async getProvisionScript(id) {
       provisionCalls.push(id)
@@ -117,6 +144,36 @@ function createMemoryTransport(overrides?: {
         oneLiner: `/tool fetch url="https://api.majal.test/${id}.rsc"`,
       }
     },
+    async getRouterInterfaces(id) {
+      interfaceCalls.push(id)
+      if (overrides?.getRouterInterfaces) {
+        return overrides.getRouterInterfaces(id)
+      }
+      return [
+        { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+        { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+        { name: 'wlan1', type: 'wlan', running: false, isWan: false, currentBridge: null },
+      ]
+    },
+    async configureHotspot(id, payload) {
+      configureCalls.push({ id, payload })
+      if (overrides?.configureHotspot) {
+        const updated = await overrides.configureHotspot(id, payload)
+        storedRouters = storedRouters.map((r) => (r.id === id ? updated : r))
+        return updated
+      }
+      const existing = storedRouters.find((r) => r.id === id) ?? routerA
+      const updated: Router = {
+        ...existing,
+        id,
+        hotspotPorts: [...payload.ports],
+        antiShare: payload.antiShare,
+        configuredAt: '2026-12-05T12:00:00.000Z',
+        ...(existing.isActive ? { provisioningStatus: 'online' as const } : {}),
+      }
+      storedRouters = storedRouters.map((r) => (r.id === id ? updated : r))
+      return updated
+    },
   }
 
   return {
@@ -126,6 +183,8 @@ function createMemoryTransport(overrides?: {
     deleteCalls,
     testCalls,
     provisionCalls,
+    interfaceCalls,
+    configureCalls,
     getGetCalls: () => getCalls,
     setStoredRouters: (next: Router[]) => {
       storedRouters = next
@@ -235,8 +294,9 @@ describe('routerFleetModule', () => {
     await mod.loadRouters()
 
     mod.openCreateModal()
-    expect(mod.getSnapshot().modalOpen).toBe(true)
-    expect(mod.getSnapshot().modalMode).toBe('create')
+    expect(mod.getSnapshot().modalOpen).toBe(false)
+    expect(mod.getSnapshot().wizard.open).toBe(true)
+    expect(mod.getSnapshot().wizard.step).toBe('identify')
     expect(mod.getSnapshot().showAdvancedSettings).toBe(false)
 
     mod.setFormField('name', 'Kisumu Hub')
@@ -253,7 +313,12 @@ describe('routerFleetModule', () => {
       expect(simpleResult.router.name).toBe('Kisumu Hub')
     }
     expect(mod.getSnapshot().modalOpen).toBe(false)
+    expect(mod.getSnapshot().wizard.open).toBe(true)
+    expect(mod.getSnapshot().wizard.step).toBe('provision')
+    expect(mod.getSnapshot().wizard.router?.name).toBe('Kisumu Hub')
     expect(mod.getSnapshot().routers).toHaveLength(2)
+
+    mod.closeProvisioning()
 
     mod.openCreateModal()
     mod.toggleAdvancedSettings()
@@ -276,11 +341,12 @@ describe('routerFleetModule', () => {
       username: 'custom_api',
       password: 'secret-pass',
     })
+    expect(mod.getSnapshot().wizard.step).toBe('provision')
 
     mod.openCreateModal()
     mod.toggleAdvancedSettings()
-    mod.closeModal()
-    expect(mod.getSnapshot().modalOpen).toBe(false)
+    mod.closeProvisioning()
+    expect(mod.getSnapshot().wizard.open).toBe(false)
     expect(mod.getSnapshot().showAdvancedSettings).toBe(false)
   })
 
@@ -355,8 +421,29 @@ describe('routerFleetModule', () => {
     await mod.loadRouters()
 
     mod.openCreateModal()
-    mod.toggleAdvancedSettings()
+    mod.setFormField('name', '   ')
+    mod.setFormField('location', 'Loc')
+    const missingName = await mod.submitForm()
+    expect(missingName).toEqual({
+      ok: false,
+      mode: 'create',
+      error: 'Router name is required',
+    })
+    expect(harness.createCalls).toHaveLength(0)
+    expect(mod.getSnapshot().wizard.open).toBe(true)
+    expect(mod.getSnapshot().wizard.step).toBe('identify')
+
     mod.setFormField('name', 'Test')
+    mod.setFormField('location', '  ')
+    const missingLocation = await mod.submitForm()
+    expect(missingLocation).toEqual({
+      ok: false,
+      mode: 'create',
+      error: 'Location is required',
+    })
+    expect(harness.createCalls).toHaveLength(0)
+
+    mod.toggleAdvancedSettings()
     mod.setFormField('location', 'Loc')
     mod.setFormField('port', '70000')
     const invalidPort = await mod.submitForm()
@@ -366,7 +453,8 @@ describe('routerFleetModule', () => {
       error: 'Port must be a valid integer between 1 and 65535',
     })
     expect(harness.createCalls).toHaveLength(0)
-    expect(mod.getSnapshot().modalOpen).toBe(true)
+    expect(mod.getSnapshot().wizard.open).toBe(true)
+    expect(mod.getSnapshot().wizard.step).toBe('identify')
 
     mod.setFormField('port', '8728')
     const createFail = await mod.submitForm()
@@ -375,8 +463,11 @@ describe('routerFleetModule', () => {
       mode: 'create',
       error: 'Create failed on server',
     })
-    expect(mod.getSnapshot().modalOpen).toBe(true)
+    expect(mod.getSnapshot().wizard.open).toBe(true)
+    expect(mod.getSnapshot().wizard.step).toBe('identify')
+    expect(mod.getSnapshot().wizard.submitError).toBe('Create failed on server')
     expect(mod.getSnapshot().submitting).toBe(false)
+    mod.closeProvisioning()
 
     mod.openEditModal(routerA)
     const editFail = await mod.submitForm()
@@ -485,12 +576,12 @@ describe('routerFleetModule', () => {
       isActive: false,
     }
 
-    let resolveTestA!: (res: TunnelDiagnosticResult) => void
-    let resolveTestB!: (res: TunnelDiagnosticResult) => void
+    let resolveTestA!: (res: RouterReadinessResult) => void
+    let resolveTestB!: (res: RouterReadinessResult) => void
     let callIndex = 0
     const harness = createMemoryTransport({
       routers: [routerA, routerB, routerOfflineWithHandshake, routerInactiveFallback],
-      testRouterConnection: async (id) => {
+      checkRouterReadiness: async (id) => {
         callIndex += 1
         if (callIndex === 1) {
           return new Promise((resolve) => {
@@ -521,8 +612,8 @@ describe('routerFleetModule', () => {
       'inactive',
     ])
 
-    const promiseA = mod.testRouterConnection('router-1')
-    const promiseB = mod.testRouterConnection('router-2')
+    const promiseA = mod.checkRouterReadiness('router-1')
+    const promiseB = mod.checkRouterReadiness('router-2')
 
     expect(mod.getSnapshot().rows[0].diagnostic).toEqual({ status: 'testing' })
     expect(mod.getSnapshot().rows[1].diagnostic).toEqual({ status: 'testing' })
@@ -547,27 +638,50 @@ describe('routerFleetModule', () => {
     })
     expect(mod.getSnapshot().rows[1].unifiedStatus).toBe('online')
 
-    await expect(mod.testRouterConnection('router-3')).resolves.toEqual({
+    await expect(mod.checkRouterReadiness('router-3')).resolves.toEqual({
       status: 'tunnel_offline',
       message: 'WireGuard tunnel offline',
     })
     expect(mod.getSnapshot().rows[2].unifiedStatus).toBe('offline')
 
-    await expect(mod.testRouterConnection('router-1')).resolves.toEqual({
+    await expect(mod.checkRouterReadiness('router-1')).resolves.toEqual({
       status: 'unreachable',
       message: 'Router unreachable',
     })
     expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('unreachable')
 
-    await expect(mod.testRouterConnection('router-4')).resolves.toEqual({
+    await expect(mod.checkRouterReadiness('router-4')).resolves.toEqual({
       status: 'unreachable',
       message: 'Socket hang up',
     })
-    expect(mod.getSnapshot().rows[3].unifiedStatus).toBe('unreachable')
+    expect(mod.getSnapshot().rows[3].unifiedStatus).toBe('inactive')
     expect(mod.getSnapshot().rows[3].diagnostic).toEqual({
       status: 'unreachable',
       message: 'Socket hang up',
     })
+  })
+
+  it('keeps inactive routers in inactive unifiedStatus regardless of readiness diagnostic status', async () => {
+    const inactiveRouter: Router = {
+      ...routerA,
+      id: 'router-inactive',
+      isActive: false,
+      provisioningStatus: 'inactive',
+    }
+    let nextResult: RouterReadinessResult = { status: 'online', message: 'Online' }
+    const harness = createMemoryTransport({
+      routers: [inactiveRouter],
+      checkRouterReadiness: async () => nextResult,
+    })
+    const mod = createTestModule(harness.transport)
+    await mod.loadRouters()
+
+    await mod.checkRouterReadiness('router-inactive')
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('inactive')
+
+    nextResult = { status: 'auth_failed', message: 'Bad auth' }
+    await mod.checkRouterReadiness('router-inactive')
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('inactive')
   })
 
   it('resolves tunnel_offline without lastHandshakeAt to pending and clears stale diagnostics on edit, delete, and refresh', async () => {
@@ -579,12 +693,12 @@ describe('routerFleetModule', () => {
     }
     let failEdit = true
     let failDelete = true
-    let resolveInFlightTest!: (res: TunnelDiagnosticResult) => void
+    let resolveInFlightTest!: (res: RouterReadinessResult) => void
     let testCallCount = 0
 
     const harness = createMemoryTransport({
       routers: [routerNoHandshake, routerB],
-      testRouterConnection: async (id) => {
+      checkRouterReadiness: async (id) => {
         testCallCount += 1
         if (testCallCount === 1) {
           return { status: 'tunnel_offline', message: 'WireGuard tunnel offline' }
@@ -620,10 +734,10 @@ describe('routerFleetModule', () => {
     const mod = createTestModule(harness.transport)
     await mod.loadRouters()
 
-    await mod.testRouterConnection('router-1')
+    await mod.checkRouterReadiness('router-1')
     expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('pending')
 
-    await mod.testRouterConnection('router-2')
+    await mod.checkRouterReadiness('router-2')
     expect(mod.getSnapshot().rows[1].unifiedStatus).toBe('auth_failed')
 
     mod.openEditModal(routerNoHandshake)
@@ -653,10 +767,10 @@ describe('routerFleetModule', () => {
 
     harness.setStoredRouters([routerNoHandshake, routerB])
     await mod.refreshRouters()
-    await mod.testRouterConnection('router-1')
+    await mod.checkRouterReadiness('router-1')
     expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('auth_failed')
 
-    const staleInFlight = mod.testRouterConnection('router-1')
+    const staleInFlight = mod.checkRouterReadiness('router-1')
     expect(mod.getSnapshot().rows[0].diagnostic).toEqual({ status: 'testing' })
 
     await mod.refreshRouters()
@@ -670,7 +784,7 @@ describe('routerFleetModule', () => {
     expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('online')
   })
 
-  it('auto-opens provisioning after creating a router and does not open provisioning on edit', async () => {
+  it('transitions wizard from Step 1 to Step 2 after creating a router and does not open wizard on edit', async () => {
     const harness = createMemoryTransport({ routers: [routerA] })
     const mod = createTestModule(harness.transport)
     await mod.loadRouters()
@@ -682,22 +796,47 @@ describe('routerFleetModule', () => {
 
     expect(createResult.ok).toBe(true)
     expect(harness.provisionCalls).toEqual(['router-2'])
-    expect(mod.getSnapshot().provisioning).toEqual({
+    expect(mod.getSnapshot().wizard).toEqual({
+      open: true,
+      mode: 'onboarding',
+      step: 'provision',
       router: { id: 'router-2', name: 'Kisumu Hub', location: 'Kisumu CBD' },
       script: '/interface wireguard add name=wg-router-2',
       oneLiner: '/tool fetch url="https://api.majal.test/router-2.rsc"',
       loading: false,
       error: null,
+      submitError: null,
       copiedTarget: null,
+      checkIn: {
+        status: 'waiting',
+        diagnosticStatus: null,
+        message: null,
+      },
+      configure: {
+        interfaces: [],
+        interfacesLoading: false,
+        interfacesError: null,
+        selectedPorts: [],
+        antiShare: false,
+        submitting: false,
+        submitError: null,
+      },
+      readiness: {
+        status: 'idle',
+        result: null,
+        error: null,
+      },
     })
 
     mod.closeProvisioning()
-    expect(mod.getSnapshot().provisioning.router).toBeNull()
+    expect(mod.getSnapshot().wizard.open).toBe(false)
+    expect(mod.getSnapshot().wizard.router).toBeNull()
 
     mod.openEditModal(routerA)
     mod.setFormField('name', 'Nairobi Updated')
     await mod.submitForm()
-    expect(mod.getSnapshot().provisioning.router).toBeNull()
+    expect(mod.getSnapshot().wizard.open).toBe(false)
+    expect(mod.getSnapshot().wizard.router).toBeNull()
     expect(harness.provisionCalls).toEqual(['router-2'])
   })
 
@@ -725,15 +864,19 @@ describe('routerFleetModule', () => {
     const mod = createTestModule(harness.transport)
 
     const staleOpen = mod.openProvisioning(routerA)
-    expect(mod.getSnapshot().provisioning.loading).toBe(true)
-    expect(mod.getSnapshot().provisioning.router?.id).toBe('router-1')
+    expect(mod.getSnapshot().wizard.open).toBe(true)
+    expect(mod.getSnapshot().wizard.step).toBe('provision')
+    expect(mod.getSnapshot().wizard.loading).toBe(true)
+    expect(mod.getSnapshot().wizard.router?.id).toBe('router-1')
 
     const failedOpen = mod.openProvisioning(routerB)
     resolveFirst({ script: 'stale script', oneLiner: 'stale one-liner' })
     await staleOpen
     await failedOpen
 
-    expect(mod.getSnapshot().provisioning).toEqual({
+    expect(mod.getSnapshot().wizard).toMatchObject({
+      open: true,
+      step: 'provision',
       router: { id: 'router-2', name: 'Mombasa Branch', location: 'Coast Hub' },
       script: '',
       oneLiner: '',
@@ -748,8 +891,8 @@ describe('routerFleetModule', () => {
       script: '/interface wireguard add name=wg-router-2',
       oneLiner: '/tool fetch url="https://api.majal.test/router-2.rsc"',
     })
-    expect(mod.getSnapshot().provisioning.error).toBeNull()
-    expect(mod.getSnapshot().provisioning.script).toBe('/interface wireguard add name=wg-router-2')
+    expect(mod.getSnapshot().wizard.error).toBeNull()
+    expect(mod.getSnapshot().wizard.script).toBe('/interface wireguard add name=wg-router-2')
 
     let resolveBeforeClose!: (value: ProvisioningScriptPayload) => void
     const closeRaceHarness = createMemoryTransport({
@@ -763,11 +906,12 @@ describe('routerFleetModule', () => {
     closeRaceMod.closeProvisioning()
     resolveBeforeClose({ script: 'should-be-ignored', oneLiner: 'ignored' })
     await pendingBeforeClose
-    expect(closeRaceMod.getSnapshot().provisioning.router).toBeNull()
-    expect(closeRaceMod.getSnapshot().provisioning.script).toBe('')
+    expect(closeRaceMod.getSnapshot().wizard.open).toBe(false)
+    expect(closeRaceMod.getSnapshot().wizard.router).toBeNull()
+    expect(closeRaceMod.getSnapshot().wizard.script).toBe('')
   })
 
-  it('copies one-liner and script, resets copiedTarget after 2500ms, and cancels pending timers on re-copy, close, and dispose', async () => {
+  it('copies one-liner and script, resets copiedTarget after 2500ms, and cancels copy timers independently of check-in poll', async () => {
     const harness = createMemoryTransport({ routers: [routerA] })
     const fakeClipboard = createFakeClipboard()
     const fakeClock = createFakeClock()
@@ -778,36 +922,35 @@ describe('routerFleetModule', () => {
     })
 
     await mod.openProvisioning(routerA)
+    expect(fakeClock.getPendingTimers().map((t) => t.ms)).toEqual([3000])
 
     const cmdResult = await mod.copyProvisioning('command')
     expect(cmdResult).toEqual({ ok: true, target: 'command' })
     expect(fakeClipboard.writes[0]).toBe('/tool fetch url="https://api.majal.test/router-1.rsc"')
-    expect(mod.getSnapshot().provisioning.copiedTarget).toBe('command')
-    expect(fakeClock.getPendingTimers()).toHaveLength(1)
-    expect(fakeClock.getPendingTimers()[0].ms).toBe(2500)
+    expect(mod.getSnapshot().wizard.copiedTarget).toBe('command')
+    expect(fakeClock.getPendingTimers().map((t) => t.ms)).toEqual([3000, 2500])
 
     const scriptResult = await mod.copyProvisioning('script')
     expect(scriptResult).toEqual({ ok: true, target: 'script' })
     expect(fakeClipboard.writes[1]).toBe('/interface wireguard add name=wg-router-1')
-    expect(mod.getSnapshot().provisioning.copiedTarget).toBe('script')
-    expect(fakeClock.getCancelledIds()).toEqual([1])
-    expect(fakeClock.getPendingTimers()).toHaveLength(1)
+    expect(mod.getSnapshot().wizard.copiedTarget).toBe('script')
+    expect(fakeClock.getCancelledIds()).toEqual([2])
+    expect(fakeClock.getPendingTimers().map((t) => t.ms)).toEqual([3000, 2500])
 
     fakeClock.runLatestTimer()
-    expect(mod.getSnapshot().provisioning.copiedTarget).toBeNull()
+    expect(mod.getSnapshot().wizard.copiedTarget).toBeNull()
+    expect(fakeClock.getPendingTimers().map((t) => t.ms)).toEqual([3000])
 
     await mod.copyProvisioning('command')
-    expect(mod.getSnapshot().provisioning.copiedTarget).toBe('command')
-    expect(fakeClock.getPendingTimers()).toHaveLength(1)
+    expect(mod.getSnapshot().wizard.copiedTarget).toBe('command')
+    expect(fakeClock.getPendingTimers()).toHaveLength(2)
     mod.closeProvisioning()
-    expect(fakeClock.getCancelledIds()).toEqual([1, 3])
     expect(fakeClock.getPendingTimers()).toHaveLength(0)
 
     await mod.openProvisioning(routerA)
     await mod.copyProvisioning('script')
-    expect(fakeClock.getPendingTimers()).toHaveLength(1)
+    expect(fakeClock.getPendingTimers()).toHaveLength(2)
     mod.dispose()
-    expect(fakeClock.getCancelledIds()).toEqual([1, 3, 4])
     expect(fakeClock.getPendingTimers()).toHaveLength(0)
 
     const failingClipboard = createFakeClipboard(new Error('Permission denied'))
@@ -823,6 +966,687 @@ describe('routerFleetModule', () => {
       target: 'script',
       error: 'Permission denied',
     })
-    expect(failingMod.getSnapshot().provisioning.copiedTarget).toBeNull()
+    expect(failingMod.getSnapshot().wizard.copiedTarget).toBeNull()
+  })
+
+  it('polls router check-in every 3 seconds via clock, unlocks Continue when tunnel and API pass even if unconfigured, and cancels polling on close or dispose', async () => {
+    let pollAttempt = 0
+    const harness = createMemoryTransport({
+      routers: [routerB],
+      checkRouterReadiness: async () => {
+        pollAttempt += 1
+        if (pollAttempt === 1) {
+          return {
+            status: 'tunnel_offline',
+            message: 'WireGuard tunnel offline (no recent handshake from router)',
+          }
+        }
+        if (pollAttempt === 2) {
+          return {
+            status: 'auth_failed',
+            message: 'cannot log in: invalid user name or password',
+          }
+        }
+        return {
+          status: 'unconfigured',
+          ready: false,
+          boardModel: 'RB750Gr3',
+          routerOsVersion: '7.16.2 (stable)',
+          message: 'Hotspot not configured',
+          checks: {
+            tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+            api: {
+              passed: true,
+              detail: 'Connected to RB750Gr3 (RouterOS 7.16.2 (stable))',
+              boardModel: 'RB750Gr3',
+              routerOsVersion: '7.16.2 (stable)',
+            },
+            hotspot: { passed: false, detail: 'Hotspot server not configured' },
+            redirect: { passed: false, detail: 'Walled garden missing' },
+            loginPage: { passed: false, detail: 'login.html missing' },
+          },
+        }
+      },
+    })
+    const fakeClock = createFakeClock()
+    const mod = createTestModule(harness.transport, { clock: fakeClock.clock })
+
+    await mod.openProvisioning(routerB)
+    expect(harness.testCalls).toEqual([])
+    expect(mod.getSnapshot().wizard.checkIn).toEqual({
+      status: 'waiting',
+      diagnosticStatus: null,
+      message: null,
+    })
+    expect(mod.continueWizard()).toBe(false)
+    expect(mod.getSnapshot().wizard.step).toBe('provision')
+    expect(fakeClock.getPendingTimers()).toHaveLength(1)
+    expect(fakeClock.getPendingTimers()[0].ms).toBe(3000)
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve()
+      }
+    }
+
+    fakeClock.runLatestTimer()
+    await flushMicrotasks()
+    expect(harness.testCalls).toEqual(['router-2'])
+    expect(mod.getSnapshot().wizard.checkIn).toEqual({
+      status: 'waiting',
+      diagnosticStatus: 'tunnel_offline',
+      message: 'WireGuard tunnel offline (no recent handshake from router)',
+    })
+    expect(mod.continueWizard()).toBe(false)
+    expect(fakeClock.getPendingTimers()).toHaveLength(1)
+
+    fakeClock.runLatestTimer()
+    await flushMicrotasks()
+    expect(harness.testCalls).toEqual(['router-2', 'router-2'])
+    expect(mod.getSnapshot().wizard.checkIn).toEqual({
+      status: 'waiting',
+      diagnosticStatus: 'auth_failed',
+      message: 'cannot log in: invalid user name or password',
+    })
+    expect(fakeClock.getPendingTimers()).toHaveLength(1)
+
+    fakeClock.runLatestTimer()
+    await flushMicrotasks()
+    expect(harness.testCalls).toEqual(['router-2', 'router-2', 'router-2'])
+    expect(mod.getSnapshot().wizard.checkIn).toEqual({
+      status: 'connected',
+      diagnosticStatus: 'unconfigured',
+      message: 'Hotspot not configured',
+    })
+    expect(fakeClock.getPendingTimers()).toHaveLength(0)
+
+    expect(mod.continueWizard()).toBe(true)
+    expect(mod.getSnapshot().wizard.step).toBe('configure')
+    expect(mod.continueWizard()).toBe(false)
+    expect(mod.getSnapshot().wizard.step).toBe('configure')
+
+    let resolveInFlightPoll!: (result: RouterReadinessResult) => void
+    const latePollHarness = createMemoryTransport({
+      routers: [routerB],
+      checkRouterReadiness: () =>
+        new Promise((resolve) => {
+          resolveInFlightPoll = resolve
+        }),
+    })
+    const lateClock = createFakeClock()
+    const lateMod = createTestModule(latePollHarness.transport, { clock: lateClock.clock })
+    await lateMod.openProvisioning(routerB)
+    lateClock.runLatestTimer()
+    expect(lateMod.getSnapshot().wizard.checkIn.status).toBe('checking')
+    lateMod.closeProvisioning()
+    resolveInFlightPoll({ status: 'online', message: 'Late online' })
+    await flushMicrotasks()
+    expect(lateMod.getSnapshot().wizard.open).toBe(false)
+    expect(lateClock.getPendingTimers()).toHaveLength(0)
+
+    const disposeClock = createFakeClock()
+    const disposeMod = createTestModule(harness.transport, { clock: disposeClock.clock })
+    await disposeMod.openProvisioning(routerB)
+    expect(disposeClock.getPendingTimers()).toHaveLength(1)
+    disposeMod.dispose()
+    expect(disposeClock.getPendingTimers()).toHaveLength(0)
+  })
+
+  it('auto-fetches interfaces on Step 3, blocks WAN port selection, retries interface errors, and submits Hotspot configuration to advance to Step 4', async () => {
+    let ifaceAttempt = 0
+    let failConfigureOnce = true
+    const harness = createMemoryTransport({
+      routers: [routerB],
+      checkRouterReadiness: async () => ({ status: 'online', message: 'Connected', ready: true }),
+      getRouterInterfaces: async () => {
+        ifaceAttempt += 1
+        if (ifaceAttempt === 1) {
+          throw new Error('RouterOS API timed out')
+        }
+        return [
+          { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+          { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+          { name: 'wlan1', type: 'wlan', running: true, isWan: false, currentBridge: null },
+        ]
+      },
+      configureHotspot: async (id, payload) => {
+        if (failConfigureOnce) {
+          failConfigureOnce = false
+          throw new Error('Bridge update failed')
+        }
+        return {
+          ...routerB,
+          id,
+          hotspotPorts: payload.ports,
+          antiShare: payload.antiShare,
+          configuredAt: '2026-12-05T12:00:00.000Z',
+        }
+      },
+    })
+    const fakeClock = createFakeClock()
+    const mod = createTestModule(harness.transport, { clock: fakeClock.clock })
+    await mod.loadRouters()
+    await mod.openProvisioning(routerB)
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve()
+      }
+    }
+
+    fakeClock.runLatestTimer()
+    await flushMicrotasks()
+    expect(mod.getSnapshot().wizard.checkIn.status).toBe('connected')
+
+    expect(mod.continueWizard()).toBe(true)
+    expect(mod.getSnapshot().wizard.step).toBe('configure')
+    await flushMicrotasks()
+
+    expect(harness.interfaceCalls).toEqual(['router-2'])
+    expect(mod.getSnapshot().wizard.configure.interfacesLoading).toBe(false)
+    expect(mod.getSnapshot().wizard.configure.interfacesError).toBe('RouterOS API timed out')
+
+    const retryResult = await mod.loadWizardInterfaces()
+    expect(retryResult.ok).toBe(true)
+    expect(mod.getSnapshot().wizard.configure.interfacesError).toBeNull()
+    expect(mod.getSnapshot().wizard.configure.interfaces).toHaveLength(3)
+
+    mod.toggleHotspotPort('ether1')
+    expect(mod.getSnapshot().wizard.configure.selectedPorts).toEqual([])
+
+    const emptySubmit = await mod.submitHotspotConfiguration()
+    expect(emptySubmit).toEqual({
+      ok: false,
+      error: 'Select at least one user-facing port',
+    })
+    expect(mod.getSnapshot().wizard.configure.submitError).toBe(
+      'Select at least one user-facing port'
+    )
+
+    mod.toggleHotspotPort('ether2')
+    mod.toggleHotspotPort('wlan1')
+    mod.setWizardAntiShare(true)
+    expect(mod.getSnapshot().wizard.configure.selectedPorts).toEqual(['ether2', 'wlan1'])
+    expect(mod.getSnapshot().wizard.configure.antiShare).toBe(true)
+
+    const failedSubmit = await mod.submitHotspotConfiguration()
+    expect(failedSubmit).toEqual({ ok: false, error: 'Bridge update failed' })
+    expect(mod.getSnapshot().wizard.step).toBe('configure')
+    expect(mod.getSnapshot().wizard.configure.submitError).toBe('Bridge update failed')
+
+    const okSubmit = await mod.submitHotspotConfiguration()
+    expect(okSubmit.ok).toBe(true)
+    expect(harness.configureCalls).toEqual([
+      { id: 'router-2', payload: { ports: ['ether2', 'wlan1'], antiShare: true } },
+      { id: 'router-2', payload: { ports: ['ether2', 'wlan1'], antiShare: true } },
+    ])
+    expect(mod.getSnapshot().wizard.step).toBe('done')
+    expect(mod.getSnapshot().routers[0].hotspotPorts).toEqual(['ether2', 'wlan1'])
+    expect(mod.getSnapshot().routers[0].antiShare).toBe(true)
+  })
+
+  it('auto-runs 5-check Router Readiness on entering Step 4, supports Run again, Add another, and Go to router', async () => {
+    let readinessAttempt = 0
+    const harness = createMemoryTransport({
+      routers: [routerB],
+      checkRouterReadiness: async () => {
+        readinessAttempt += 1
+        if (readinessAttempt === 1) {
+          return {
+            status: 'unconfigured',
+            ready: false,
+            boardModel: 'hAP ax^2',
+            routerOsVersion: '7.16.2 (stable)',
+            message: 'Hotspot not configured',
+            checks: {
+              tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+              api: {
+                passed: true,
+                detail: 'Connected to hAP ax^2 (RouterOS 7.16.2 (stable))',
+                boardModel: 'hAP ax^2',
+                routerOsVersion: '7.16.2 (stable)',
+              },
+              hotspot: { passed: false, detail: 'Hotspot server missing' },
+              redirect: { passed: false, detail: 'Walled garden missing' },
+              loginPage: { passed: false, detail: 'login.html missing' },
+            },
+          }
+        }
+        if (readinessAttempt === 2) {
+          return {
+            status: 'unconfigured',
+            ready: false,
+            boardModel: 'hAP ax^2',
+            routerOsVersion: '7.16.2 (stable)',
+            message: 'login.html mismatch',
+            checks: {
+              tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+              api: {
+                passed: true,
+                detail: 'Connected to hAP ax^2 (RouterOS 7.16.2 (stable))',
+                boardModel: 'hAP ax^2',
+                routerOsVersion: '7.16.2 (stable)',
+              },
+              hotspot: { passed: true, detail: 'majal-hotspot active' },
+              redirect: { passed: true, detail: 'Walled garden allows portal' },
+              loginPage: { passed: false, detail: 'login.html mismatch' },
+            },
+          }
+        }
+        return {
+          status: 'online',
+          ready: true,
+          boardModel: 'hAP ax^2',
+          routerOsVersion: '7.16.2 (stable)',
+          message: 'All 5 router readiness checks passed',
+          checks: {
+            tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+            api: {
+              passed: true,
+              detail: 'Connected to hAP ax^2 (RouterOS 7.16.2 (stable))',
+              boardModel: 'hAP ax^2',
+              routerOsVersion: '7.16.2 (stable)',
+            },
+            hotspot: { passed: true, detail: 'majal-hotspot active' },
+            redirect: { passed: true, detail: 'Walled garden allows portal' },
+            loginPage: { passed: true, detail: 'login.html matches' },
+          },
+        }
+      },
+    })
+
+    const fakeClock = createFakeClock()
+    const mod = createTestModule(harness.transport, { clock: fakeClock.clock })
+    await mod.loadRouters()
+    await mod.openProvisioning(routerB)
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve()
+      }
+    }
+
+    fakeClock.runLatestTimer()
+    await flushMicrotasks()
+    expect(mod.continueWizard()).toBe(true)
+    await flushMicrotasks()
+
+    mod.toggleHotspotPort('ether2')
+    await mod.submitHotspotConfiguration()
+    await flushMicrotasks()
+
+    expect(mod.getSnapshot().wizard.step).toBe('done')
+    expect(mod.getSnapshot().wizard.readiness.status).toBe('done')
+    expect(mod.getSnapshot().wizard.readiness.result?.status).toBe('unconfigured')
+    expect(mod.getSnapshot().wizard.readiness.result?.checks?.loginPage.passed).toBe(false)
+
+    await mod.runWizardReadiness()
+    expect(mod.getSnapshot().wizard.readiness.result?.status).toBe('online')
+    expect(mod.getSnapshot().wizard.readiness.result?.ready).toBe(true)
+    expect(mod.getSnapshot().wizard.readiness.result?.boardModel).toBe('hAP ax^2')
+
+    const goResult = await mod.goToRouter()
+    expect(goResult.ok).toBe(true)
+    expect(mod.getSnapshot().wizard.open).toBe(false)
+    expect(mod.getSnapshot().highlightedRouterId).toBe('router-2')
+
+    await mod.openProvisioning(routerB)
+    fakeClock.runLatestTimer()
+    await flushMicrotasks()
+    mod.continueWizard()
+    await flushMicrotasks()
+    mod.toggleHotspotPort('ether2')
+    await mod.submitHotspotConfiguration()
+    await flushMicrotasks()
+
+    mod.addAnotherRouter()
+    expect(mod.getSnapshot().wizard.open).toBe(true)
+    expect(mod.getSnapshot().wizard.step).toBe('identify')
+    expect(mod.getSnapshot().wizard.router).toBeNull()
+    expect(mod.getSnapshot().wizard.readiness.status).toBe('idle')
+  })
+
+  it('derives captive portal URLs from portalBaseUrl or window.location.origin and manages portalQrRouter and copyPortalUrl timers', async () => {
+    const harness = createMemoryTransport({ routers: [routerA, routerB] })
+    const fakeClock = createFakeClock()
+    const fakeClipboard = createFakeClipboard()
+    const mod = createRouterFleetModule({
+      transport: harness.transport,
+      clipboard: fakeClipboard.clipboard,
+      clock: fakeClock.clock,
+      portalBaseUrl: 'wifi.majal.example.com/',
+    })
+
+    expect(mod.getPortalUrl('router-1')).toBe('https://wifi.majal.example.com/?routerId=router-1')
+
+    const httpsMod = createRouterFleetModule({
+      transport: harness.transport,
+      clipboard: fakeClipboard.clipboard,
+      clock: fakeClock.clock,
+      portalBaseUrl: 'https://portal.majal.test/',
+    })
+    expect(httpsMod.getPortalUrl('router 2')).toBe('https://portal.majal.test/?routerId=router%202')
+
+    const originMod = createTestModule(harness.transport, {
+      clipboard: fakeClipboard.clipboard,
+      clock: fakeClock.clock,
+    })
+    const expectedOrigin =
+      typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+        ? window.location.origin
+        : ''
+    expect(originMod.getPortalUrl('router-1')).toBe(`${expectedOrigin}/?routerId=router-1`)
+
+    const routerWithPortalUrl: Router = {
+      ...routerA,
+      id: 'router-env',
+      portalUrl: 'https://backend-portal.majal.test/?routerId=router-env',
+    }
+    const portalOverrideHarness = createMemoryTransport({
+      routers: [routerWithPortalUrl],
+    })
+    const portalOverrideMod = createRouterFleetModule({
+      transport: portalOverrideHarness.transport,
+      clipboard: fakeClipboard.clipboard,
+      clock: fakeClock.clock,
+      portalBaseUrl: 'https://fallback.majal.test',
+    })
+    await portalOverrideMod.loadRouters()
+    expect(portalOverrideMod.getPortalUrl(routerWithPortalUrl)).toBe(
+      'https://backend-portal.majal.test/?routerId=router-env'
+    )
+    expect(portalOverrideMod.getPortalUrl('router-env')).toBe(
+      'https://backend-portal.majal.test/?routerId=router-env'
+    )
+    expect(portalOverrideMod.getPortalUrl({ id: 'router-no-url' })).toBe(
+      'https://fallback.majal.test/?routerId=router-no-url'
+    )
+
+    expect(mod.getSnapshot().portalQrRouter).toBeNull()
+    expect(mod.getSnapshot().portalCopiedSource).toBeNull()
+
+    mod.openPortalQr(routerA)
+    expect(mod.getSnapshot().portalQrRouter).toEqual({
+      id: 'router-1',
+      name: 'Nairobi Main',
+      location: 'HQ Server Room',
+    })
+
+    const fleetCopy = await mod.copyPortalUrl('https://wifi.majal.example.com/?routerId=router-1', 'fleet')
+    expect(fleetCopy).toEqual({
+      ok: true,
+      url: 'https://wifi.majal.example.com/?routerId=router-1',
+      source: 'fleet',
+    })
+    expect(fakeClipboard.writes).toEqual(['https://wifi.majal.example.com/?routerId=router-1'])
+    expect(mod.getSnapshot().portalCopiedSource).toBe('fleet')
+    expect(fakeClock.getPendingTimers().map((t) => t.ms)).toEqual([2500])
+
+    await mod.openProvisioning(routerB)
+    const wizardCopy = await mod.copyPortalUrl('https://wifi.majal.example.com/?routerId=router-2', 'wizard')
+    expect(wizardCopy).toEqual({
+      ok: true,
+      url: 'https://wifi.majal.example.com/?routerId=router-2',
+      source: 'wizard',
+    })
+    expect(mod.getSnapshot().portalCopiedSource).toBe('wizard')
+    expect(fakeClock.getCancelledIds()).toContain(1)
+    expect(fakeClock.getPendingTimers().map((t) => t.ms)).toEqual([3000, 2500])
+
+    fakeClock.runLatestTimer()
+    expect(mod.getSnapshot().portalCopiedSource).toBeNull()
+
+    await mod.copyPortalUrl('https://wifi.majal.example.com/?routerId=router-2', 'fleet')
+    expect(mod.getSnapshot().portalCopiedSource).toBe('fleet')
+    mod.closePortalQr()
+    expect(mod.getSnapshot().portalQrRouter).toBeNull()
+    expect(mod.getSnapshot().portalCopiedSource).toBeNull()
+
+    await mod.copyPortalUrl('https://wifi.majal.example.com/?routerId=router-2', 'wizard')
+    expect(mod.getSnapshot().portalCopiedSource).toBe('wizard')
+    mod.closeProvisioning()
+    expect(mod.getSnapshot().portalCopiedSource).toBeNull()
+
+    mod.openPortalQr(routerA)
+    await mod.copyPortalUrl('https://wifi.majal.example.com/?routerId=router-1', 'fleet')
+    expect(fakeClock.getPendingTimers()).toHaveLength(1)
+    mod.dispose()
+    expect(fakeClock.getPendingTimers()).toHaveLength(0)
+
+    const failingClipboard = createFakeClipboard(new Error('Clipboard blocked'))
+    const failingMod = createRouterFleetModule({
+      transport: harness.transport,
+      clipboard: failingClipboard.clipboard,
+      clock: fakeClock.clock,
+      portalBaseUrl: 'wifi.majal.example.com',
+    })
+    failingMod.openPortalQr(routerA)
+    const failedCopy = await failingMod.copyPortalUrl(failingMod.getPortalUrl('router-1'), 'fleet')
+    expect(failedCopy).toEqual({
+      ok: false,
+      url: 'https://wifi.majal.example.com/?routerId=router-1',
+      source: 'fleet',
+      error: 'Clipboard blocked',
+    })
+    expect(failingMod.getSnapshot().portalCopiedSource).toBeNull()
+  })
+
+  it('derives unconfigured lifecycle state from provisioningStatus, router fields, and readiness checks', async () => {
+    const unconfiguredByStatus: Router = {
+      ...routerB,
+      id: 'router-u1',
+      provisioningStatus: 'unconfigured',
+      tunnelConnected: true,
+      configuredAt: null,
+    }
+    const unconfiguredByFields: Router = {
+      ...routerB,
+      id: 'router-u2',
+      provisioningStatus: undefined,
+      isActive: true,
+      tunnelConnected: true,
+      configuredAt: null,
+    }
+    const onlineByFields: Router = {
+      ...routerA,
+      id: 'router-o1',
+      provisioningStatus: undefined,
+      isActive: true,
+      tunnelConnected: true,
+      configuredAt: '2026-12-05T10:00:00.000Z',
+    }
+    const offlineByFields: Router = {
+      ...routerA,
+      id: 'router-off1',
+      provisioningStatus: undefined,
+      isActive: true,
+      tunnelConnected: false,
+      lastHandshakeAt: '2026-12-05T09:00:00.000Z',
+    }
+    const pendingByFields: Router = {
+      ...routerB,
+      id: 'router-p1',
+      provisioningStatus: undefined,
+      isActive: true,
+      tunnelConnected: false,
+      lastHandshakeAt: null,
+    }
+
+    const harness = createMemoryTransport({
+      routers: [
+        unconfiguredByStatus,
+        unconfiguredByFields,
+        onlineByFields,
+        offlineByFields,
+        pendingByFields,
+      ],
+      checkRouterReadiness: async () => ({
+        status: 'unconfigured',
+        ready: false,
+        message: 'Hotspot not configured',
+      }),
+    })
+    const mod = createTestModule(harness.transport)
+    await mod.loadRouters()
+
+    expect(mod.getSnapshot().rows.map((r) => r.unifiedStatus)).toEqual([
+      'unconfigured',
+      'unconfigured',
+      'online',
+      'offline',
+      'pending',
+    ])
+
+    await mod.checkRouterReadiness('router-o1')
+    expect(mod.getSnapshot().rows[2].unifiedStatus).toBe('unconfigured')
+  })
+
+  it('resumes setup at Step 2 for pending routers and at Step 3 for unconfigured routers', async () => {
+    const unconfiguredRouter: Router = {
+      ...routerB,
+      id: 'router-unconf',
+      name: 'Kisumu Edge',
+      location: 'Kisumu',
+      provisioningStatus: 'unconfigured',
+      tunnelConnected: true,
+      hotspotPorts: ['ether2'],
+      antiShare: true,
+      configuredAt: null,
+    }
+    const harness = createMemoryTransport({
+      routers: [routerB, unconfiguredRouter],
+    })
+    const fakeClock = createFakeClock()
+    const mod = createTestModule(harness.transport, { clock: fakeClock.clock })
+    await mod.loadRouters()
+
+    const pendingResume = await mod.resumeSetup(routerB)
+    expect(pendingResume.ok).toBe(true)
+    expect(mod.getSnapshot().wizard.open).toBe(true)
+    expect(mod.getSnapshot().wizard.mode).toBe('resume')
+    expect(mod.getSnapshot().wizard.step).toBe('provision')
+    expect(mod.getSnapshot().wizard.router?.id).toBe('router-2')
+    expect(harness.provisionCalls).toEqual(['router-2'])
+    expect(fakeClock.getPendingTimers().map((t) => t.ms)).toEqual([3000])
+
+    mod.closeProvisioning()
+    expect(fakeClock.getPendingTimers()).toEqual([])
+
+    const unconfiguredResume = await mod.resumeSetup(unconfiguredRouter)
+    expect(unconfiguredResume.ok).toBe(true)
+    expect(mod.getSnapshot().wizard.open).toBe(true)
+    expect(mod.getSnapshot().wizard.mode).toBe('resume')
+    expect(mod.getSnapshot().wizard.step).toBe('configure')
+    expect(mod.getSnapshot().wizard.router?.id).toBe('router-unconf')
+    expect(harness.provisionCalls).toEqual(['router-2'])
+    expect(harness.interfaceCalls).toEqual(['router-unconf'])
+    expect(mod.getSnapshot().wizard.configure.selectedPorts).toEqual(['ether2'])
+    expect(mod.getSnapshot().wizard.configure.antiShare).toBe(true)
+    expect(mod.getSnapshot().wizard.configure.interfaces).toHaveLength(3)
+    expect(fakeClock.getPendingTimers()).toEqual([])
+  })
+
+  it('reconfigures a configured router directly at Step 3 pre-filled with saved ports and antiShare', async () => {
+    const configuredRouter: Router = {
+      ...routerA,
+      id: 'router-cfg',
+      name: 'Eldoret Hub',
+      location: 'Eldoret',
+      provisioningStatus: 'online',
+      hotspotPorts: ['ether2', 'ether1'],
+      antiShare: true,
+      configuredAt: '2026-12-01T10:00:00.000Z',
+    }
+    const harness = createMemoryTransport({
+      routers: [configuredRouter],
+      getRouterInterfaces: async () => [
+        { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+        { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge-majal-hotspot' },
+        { name: 'wlan1', type: 'wlan', running: true, isWan: false, currentBridge: null },
+      ],
+    })
+    const fakeClock = createFakeClock()
+    const mod = createTestModule(harness.transport, { clock: fakeClock.clock })
+    await mod.loadRouters()
+
+    const reconfigResult = await mod.reconfigureRouter(configuredRouter)
+    expect(reconfigResult.ok).toBe(true)
+    expect(mod.getSnapshot().wizard.open).toBe(true)
+    expect(mod.getSnapshot().wizard.mode).toBe('reconfigure')
+    expect(mod.getSnapshot().wizard.step).toBe('configure')
+    expect(mod.getSnapshot().wizard.router).toEqual({
+      id: 'router-cfg',
+      name: 'Eldoret Hub',
+      location: 'Eldoret',
+    })
+    expect(harness.interfaceCalls).toEqual(['router-cfg'])
+    expect(harness.provisionCalls).toEqual([])
+    expect(mod.getSnapshot().wizard.configure.selectedPorts).toEqual(['ether2'])
+    expect(mod.getSnapshot().wizard.configure.antiShare).toBe(true)
+    expect(fakeClock.getPendingTimers()).toEqual([])
+
+    mod.toggleHotspotPort('wlan1')
+    mod.setWizardAntiShare(false)
+    const submitResult = await mod.submitHotspotConfiguration()
+    expect(submitResult.ok).toBe(true)
+    expect(harness.configureCalls).toEqual([
+      { id: 'router-cfg', payload: { ports: ['ether2', 'wlan1'], antiShare: false } },
+    ])
+    expect(mod.getSnapshot().wizard.step).toBe('done')
+    expect(mod.getSnapshot().routers[0].hotspotPorts).toEqual(['ether2', 'wlan1'])
+    expect(mod.getSnapshot().routers[0].antiShare).toBe(false)
+  })
+
+  it('clears stale fleet diagnostics immediately when configureHotspot succeeds before Step 4 early close', async () => {
+    const unconfiguredRouter: Router = {
+      ...routerB,
+      id: 'router-2',
+      provisioningStatus: 'unconfigured',
+      tunnelConnected: true,
+      configuredAt: null,
+    }
+    let resolveStep4Readiness!: (res: RouterReadinessResult) => void
+    let readinessCalls = 0
+    const harness = createMemoryTransport({
+      routers: [unconfiguredRouter],
+      checkRouterReadiness: () => {
+        readinessCalls += 1
+        if (readinessCalls === 1) {
+          return Promise.resolve({
+            status: 'unconfigured',
+            ready: false,
+            message: 'Hotspot not configured yet',
+          })
+        }
+        return new Promise((resolve) => {
+          resolveStep4Readiness = resolve
+        })
+      },
+    })
+    const mod = createTestModule(harness.transport)
+    await mod.loadRouters()
+
+    await mod.checkRouterReadiness('router-2')
+    expect(mod.getSnapshot().diagnostics['router-2']).toEqual({
+      status: 'unconfigured',
+      ready: false,
+      message: 'Hotspot not configured yet',
+    })
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('unconfigured')
+
+    await mod.resumeSetup(unconfiguredRouter)
+    mod.toggleHotspotPort('ether2')
+    await mod.submitHotspotConfiguration()
+
+    expect(mod.getSnapshot().diagnostics['router-2']).toBeUndefined()
+    expect(mod.getSnapshot().rows[0].diagnostic).toEqual({ status: 'idle' })
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('online')
+
+    mod.closeProvisioning()
+    resolveStep4Readiness({ status: 'online', ready: true, message: 'All 5 checks passed' })
+    await Promise.resolve()
+
+    expect(mod.getSnapshot().diagnostics['router-2']).toBeUndefined()
+    expect(mod.getSnapshot().rows[0].unifiedStatus).toBe('online')
   })
 })

@@ -102,24 +102,10 @@ function escapeRouterOsString(value: string): string {
     .replace(/\$/g, '\\$');
 }
 
-function normalizeHost(raw: string): string {
-  return raw
-    .trim()
-    .replace(/^https?:\/\//i, '')
-    .replace(/\/.*$/, '')
-    .replace(/:\d+$/, '');
-}
-
 export function generateProvisioningScript(
   router: ProvisioningRouterInfo,
   options?: ProvisioningScriptOptions
 ): string {
-  const portalDomain = normalizeHost(
-    options?.portalDomain || 'wifi.majal.example.com'
-  );
-
-  const apiDomain = normalizeHost(options?.apiDomain || '');
-
   const rawServerEndpoint =
     options?.serverEndpoint || 'vpn.majal.example.com:51820';
 
@@ -147,22 +133,6 @@ export function generateProvisioningScript(
   const safeEndpointAddress = escapeRouterOsString(endpointAddress);
   const safeServerPublicKey = escapeRouterOsString(serverPublicKey);
   const safeWgPrivateKey = escapeRouterOsString(wgPrivateKey);
-
-  const htmlContent = `<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0; url=https://${portalDomain}/?routerId=${router.id}&router=$(identity)&mac=$(mac)&ip=$(ip)"><script>window.location.href='https://${portalDomain}/?routerId=${router.id}&router=$(identity)&mac=$(mac)&ip=$(ip)';</script></head><body>Redirecting to portal...</body></html>`;
-  const escapedHtmlContent = escapeRouterOsString(htmlContent);
-
-  const walledGardenHosts = [portalDomain];
-  if (apiDomain && apiDomain !== portalDomain) {
-    walledGardenHosts.push(apiDomain);
-  }
-  walledGardenHosts.push('*bachs.io*');
-
-  const walledGardenBlock = walledGardenHosts
-    .map((host) => {
-      const safeHost = escapeRouterOsString(host);
-      return `:if ([:len [/ip/hotspot/walled-garden find dst-host="${safeHost}"]] = 0) do={\n    /ip/hotspot/walled-garden add dst-host="${safeHost}" action=allow\n}`;
-    })
-    .join('\n');
 
   return `# --------------------------------------------------
 # Majal WiFi Billing System - RouterOS v7 Provisioning Script
@@ -211,24 +181,6 @@ export function generateProvisioningScript(
     /user add name="${safeUsername}" group="billing-api" password="${safePassword}"
 } else={
     /user set [find name="${safeUsername}"] group="billing-api" password="${safePassword}"
-}
-
-# 6. Hotspot Walled Garden (Portal, API & Bachs)
-${walledGardenBlock}
-
-# 7. Hotspot Profile & Captive Portal Redirect
-{
-    :local hsDir "hotspot"
-    :if ([:len [/file find name="flash/hotspot"]] > 0) do={
-        :set hsDir "flash/hotspot"
-    }
-    :local loginFile ($hsDir . "/login.html")
-    /ip/hotspot/profile set [find default=yes] html-directory=$hsDir
-    :if ([:len [/file find name=$loginFile]] > 0) do={
-        /file set [find name=$loginFile] contents="${escapedHtmlContent}"
-    } else={
-        /file add name=$loginFile contents="${escapedHtmlContent}"
-    }
 }
 
 :put "MAJAL provisioning completed successfully!"

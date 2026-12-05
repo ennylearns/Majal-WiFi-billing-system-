@@ -4,7 +4,11 @@ import { prisma as defaultPrisma } from '../database/db';
 import { createAuthenticateToken, requireRole, AuthRequest } from '../middleware/auth';
 import { body, validationResult } from 'express-validator';
 import defaultSessionService, { SessionNotFoundError, SessionService } from '../services/sessionService';
-import defaultRouterService, { RouterNotFoundError, RouterService } from '../services/routerService';
+import defaultRouterService, {
+  HotspotValidationError,
+  RouterNotFoundError,
+  RouterService,
+} from '../services/routerService';
 import defaultPaymentService, { PaymentService } from '../services/paymentService';
 import defaultHealthService, { HealthService } from '../services/healthService';
 import defaultUserAuthService, {
@@ -365,6 +369,70 @@ router.get('/routers/:id/status', async (req: AuthRequest, res: Response) => {
   }
 });
 
+router.get('/routers/:id/interfaces', async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    try {
+      const data = await routerService.getRouterInterfaces(id);
+      res.json({
+        success: true,
+        data,
+      });
+    } catch (err: any) {
+      if (err instanceof RouterNotFoundError) {
+        return res.status(404).json({ success: false, error: 'Router not found' });
+      }
+      return res.status(502).json({
+        success: false,
+        error: err?.message || 'Failed to inspect router interfaces',
+      });
+    }
+  } catch (error) {
+    res.status(500).json({ success: false, error: 'Failed to inspect router interfaces' });
+  }
+});
+
+router.post('/routers/:id/configure-hotspot', [
+  body('ports').isArray({ min: 1 }).withMessage('At least one Hotspot port must be selected'),
+  body('antiShare').optional().isBoolean().withMessage('antiShare must be a boolean'),
+], async (req: AuthRequest, res: Response) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      const firstMsg = errors.array()[0]?.msg || 'Invalid hotspot configuration';
+      return res.status(400).json({ success: false, error: firstMsg, errors: errors.array() });
+    }
+
+    const { id } = req.params;
+    const { ports, antiShare } = req.body;
+
+    try {
+      const updated = await routerService.configureHotspot(id, {
+        ports,
+        antiShare: Boolean(antiShare),
+      });
+      res.json({
+        success: true,
+        data: updated,
+      });
+    } catch (err: any) {
+      if (err instanceof RouterNotFoundError) {
+        return res.status(404).json({ success: false, error: 'Router not found' });
+      }
+      if (err instanceof HotspotValidationError) {
+        return res.status(400).json({ success: false, error: err.message });
+      }
+      return res.status(502).json({
+        success: false,
+        error: err?.message || 'Failed to configure hotspot on router',
+      });
+    }
+  } catch (error) {
+    res.status(500).json({ success: false, error: 'Failed to configure hotspot on router' });
+  }
+});
+
 router.get('/routers', async (req: AuthRequest, res: Response) => {
   try {
     const routers = await routerService.listRouters();
@@ -510,22 +578,39 @@ router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Respon
   }
 });
 
-router.post('/routers/:id/test-connection', async (req: AuthRequest, res: Response) => {
+async function handleRouterReadinessCheck(
+  routerService: RouterService,
+  id: string,
+  res: Response,
+  mode: 'readiness' | 'connection'
+) {
   try {
-    const { id } = req.params;
-
-    try {
-      const result = await routerService.testConnection(id);
-      res.json(result);
-    } catch (err: any) {
-      if (err instanceof RouterNotFoundError) {
-        return res.status(404).json({ success: false, error: 'Router not found' });
-      }
-      throw err;
+    const result =
+      mode === 'readiness'
+        ? await routerService.checkReadiness(id)
+        : await routerService.testConnection(id);
+    return res.json(result);
+  } catch (err: any) {
+    if (err instanceof RouterNotFoundError) {
+      return res.status(404).json({ success: false, error: 'Router not found' });
     }
-  } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to test router connection' });
+    return res.status(500).json({
+      success: false,
+      error: mode === 'readiness' ? 'Failed to check router readiness' : 'Failed to test router connection',
+    });
   }
+}
+
+router.post('/routers/:id/readiness', async (req: AuthRequest, res: Response) => {
+  await handleRouterReadinessCheck(routerService, req.params.id, res, 'readiness');
+});
+
+router.post('/routers/:id/test', async (req: AuthRequest, res: Response) => {
+  await handleRouterReadinessCheck(routerService, req.params.id, res, 'readiness');
+});
+
+router.post('/routers/:id/test-connection', async (req: AuthRequest, res: Response) => {
+  await handleRouterReadinessCheck(routerService, req.params.id, res, 'connection');
 });
 
   return router;

@@ -76,48 +76,19 @@ describe('ProvisioningScriptService - generateProvisioningScript', () => {
     assert.ok(script.includes('/user add name="api_user_downtown" group="billing-api" password="secure_password_999"'));
   });
 
-  test('configures Walled Garden entries for portal domain, API domain, and Bachs', () => {
+  test('excludes Hotspot walled garden and login.html from Stage 1 provisioning script', () => {
     const script = generateProvisioningScript(baseRouter, {
       portalDomain: 'isp.majalhq.com',
       apiDomain: 'mvisp.tech'
     });
-    assert.ok(script.includes('/ip/hotspot/walled-garden add dst-host="isp.majalhq.com" action=allow'));
-    assert.ok(script.includes('/ip/hotspot/walled-garden add dst-host="mvisp.tech" action=allow'));
-    assert.ok(script.includes('/ip/hotspot/walled-garden add dst-host="*bachs.io*" action=allow'));
-    assert.ok(!script.includes('paystack'));
-  });
-
-  test('escapes quotes and hotspot tokens in login.html and handles flash/hotspot', () => {
-    const script = generateProvisioningScript(baseRouter, {
-      portalDomain: 'isp.majalhq.com'
-    });
-    assert.ok(script.includes(':if ([:len [/file find name="flash/hotspot"]] > 0)'));
-    assert.ok(script.includes('/ip/hotspot/profile set [find default=yes] html-directory=$hsDir'));
-    assert.ok(script.includes('/file set [find name=$loginFile] contents="'));
-    const escapedUrl =
-      'https://isp.majalhq.com/?routerId=router-uuid-1234&router=\\$(identity)&mac=\\$(mac)&ip=\\$(ip)';
-    assert.ok(
-      script.includes(`<meta http-equiv=\\"refresh\\" content=\\"0; url=${escapedUrl}\\">`),
-      'meta refresh redirect should escape quotes and hotspot tokens for RouterOS'
-    );
-    assert.ok(
-      script.includes(`window.location.href='${escapedUrl}';`),
-      'javascript redirect should escape hotspot tokens for RouterOS'
-    );
-  });
-
-  test('wraps section 7 local variables in a scope block for Winbox terminal paste', () => {
-    const script = generateProvisioningScript(baseRouter, {
-      portalDomain: 'isp.majalhq.com'
-    });
-    const afterSection7 = script.split('# 7. Hotspot Profile & Captive Portal Redirect')[1]?.trim() || '';
-    const blockEnd = afterSection7.indexOf('\n}\n');
-    assert.ok(afterSection7.startsWith('{'), 'section 7 must open a { } block to keep :local vars in scope');
-    assert.ok(blockEnd > 0, 'section 7 must close its { } block');
-    const block = afterSection7.slice(0, blockEnd + 2);
-    assert.ok(block.includes(':local hsDir "hotspot"'));
-    assert.ok(block.includes(':local loginFile ($hsDir . "/login.html")'));
-    assert.ok(block.includes('/file add name=$loginFile contents="'));
+    assert.ok(!script.includes('/ip/hotspot'));
+    assert.ok(!script.includes('walled-garden'));
+    assert.ok(!script.includes('login.html'));
+    assert.ok(!script.includes('flash/hotspot'));
+    assert.ok(!script.includes('html-directory'));
+    assert.ok(!script.includes('bachs.io'));
+    assert.ok(!script.includes('isp.majalhq.com'));
+    assert.ok(!script.includes('mvisp.tech'));
     assert.ok(script.trimEnd().endsWith(':put "MAJAL provisioning completed successfully!"'));
   });
 
@@ -125,7 +96,7 @@ describe('ProvisioningScriptService - generateProvisioningScript', () => {
     const script = generateProvisioningScript(baseRouter);
     assert.ok(!script.includes('add name="wg-majal"\n'));
     assert.ok(script.includes(':if ([:len [/ip/firewall/filter find comment="majal-wg-api"]] = 0)'));
-    assert.ok(script.includes(':if ([:len [/file find name=$loginFile]] > 0)'));
+    assert.ok(script.includes(':if ([:len [/user find name="api_user_downtown"]] = 0)'));
   });
 });
 

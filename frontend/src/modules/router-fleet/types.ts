@@ -1,4 +1,11 @@
-import type { CreateRouterData, Router, RouterDiagnosticStatus } from '../../types'
+import type {
+  ConfigureHotspotPayload,
+  CreateRouterData,
+  Router,
+  RouterInterface,
+  RouterReadinessChecks,
+  RouterReadinessStatus,
+} from '../../types'
 
 export type RouterModalMode = 'create' | 'edit'
 
@@ -7,25 +14,30 @@ export type DeleteRouterOutcome = 'deleted' | 'deactivated'
 export type UnifiedRouterStatus =
   | 'online'
   | 'pending'
+  | 'unconfigured'
   | 'offline'
   | 'inactive'
   | 'auth_failed'
   | 'unreachable'
 
-export type TunnelDiagnosticResult = {
-  status: RouterDiagnosticStatus
+export type RouterReadinessResult = {
+  status: RouterReadinessStatus
   message: string
+  ready?: boolean
+  boardModel?: string | null
+  routerOsVersion?: string | null
+  checks?: RouterReadinessChecks
 }
 
-export type TunnelDiagnosticState =
+export type RouterReadinessState =
   | { status: 'idle' }
   | { status: 'testing' }
-  | TunnelDiagnosticResult
+  | RouterReadinessResult
 
 export type RouterFleetRow = {
   router: Router
   unifiedStatus: UnifiedRouterStatus
-  diagnostic: TunnelDiagnosticState
+  diagnostic: RouterReadinessState
 }
 
 export type RouterFormValues = {
@@ -49,8 +61,10 @@ export interface RouterFleetTransport {
   createRouter(data: CreateRouterData): Promise<Router>
   updateRouter(id: string, data: UpdateRouterData): Promise<Router>
   deleteRouter(id: string): Promise<DeleteRouterOutcome>
-  testRouterConnection(id: string): Promise<TunnelDiagnosticResult>
+  checkRouterReadiness(id: string): Promise<RouterReadinessResult>
   getProvisionScript(id: string): Promise<ProvisioningScriptPayload>
+  getRouterInterfaces(id: string): Promise<RouterInterface[]>
+  configureHotspot(id: string, payload: ConfigureHotspotPayload): Promise<Router>
 }
 
 export interface RouterFleetClipboard {
@@ -78,18 +92,66 @@ export type ProvisioningRouterTarget = {
   id: string
   name: string
   location?: string
+  portalUrl?: string
 }
 
 export type ProvisioningCopyTarget = 'command' | 'script'
 
-export type ProvisioningState = {
+export type PortalCopySource = 'wizard' | 'fleet'
+
+export type PortalCopyResult =
+  | { ok: true; url: string; source: PortalCopySource }
+  | { ok: false; url: string; source: PortalCopySource; error: string }
+
+export type ProvisioningWizardStep = 'identify' | 'provision' | 'configure' | 'done'
+
+export type ProvisioningWizardMode = 'onboarding' | 'resume' | 'reconfigure'
+
+export type WizardCheckInState = {
+  status: 'waiting' | 'checking' | 'connected'
+  diagnosticStatus: RouterReadinessStatus | null
+  message: string | null
+}
+
+export type WizardConfigureState = {
+  interfaces: RouterInterface[]
+  interfacesLoading: boolean
+  interfacesError: string | null
+  selectedPorts: string[]
+  antiShare: boolean
+  submitting: boolean
+  submitError: string | null
+}
+
+export type WizardReadinessState = {
+  status: 'idle' | 'checking' | 'done'
+  result: RouterReadinessResult | null
+  error: string | null
+}
+
+export type ProvisioningWizardState = {
+  open: boolean
+  mode?: ProvisioningWizardMode
+  step: ProvisioningWizardStep
   router: ProvisioningRouterTarget | null
   script: string
   oneLiner: string
   loading: boolean
   error: string | null
+  submitError: string | null
   copiedTarget: ProvisioningCopyTarget | null
+  checkIn: WizardCheckInState
+  configure: WizardConfigureState
+  readiness: WizardReadinessState
 }
+
+export type LoadInterfacesResult =
+  | { ok: true; interfaces: RouterInterface[] }
+  | { ok: false; error: string }
+
+export type ConfigureHotspotResult =
+  | { ok: true; router: Router }
+  | { ok: false; error: string }
 
 export type LoadProvisioningResult =
   | { ok: true; script: string; oneLiner: string }
@@ -102,7 +164,8 @@ export type CopyProvisioningResult =
 export type RouterFleetSnapshot = {
   routers: Router[]
   rows: RouterFleetRow[]
-  diagnostics: Record<string, TunnelDiagnosticState>
+  diagnostics: Record<string, RouterReadinessState>
+  highlightedRouterId: string | null
   loading: boolean
   refreshing: boolean
   modalOpen: boolean
@@ -111,7 +174,9 @@ export type RouterFleetSnapshot = {
   formValues: RouterFormValues
   showAdvancedSettings: boolean
   submitting: boolean
-  provisioning: ProvisioningState
+  wizard: ProvisioningWizardState
+  portalQrRouter: ProvisioningRouterTarget | null
+  portalCopiedSource: PortalCopySource | null
 }
 
 export interface RouterFleetModule {
@@ -127,9 +192,23 @@ export interface RouterFleetModule {
   toggleAdvancedSettings(): void
   submitForm(): Promise<SubmitRouterResult>
   deleteRouter(routerId: string): Promise<DeleteRouterResult>
-  testRouterConnection(routerId: string): Promise<TunnelDiagnosticResult>
+  checkRouterReadiness(routerId: string): Promise<RouterReadinessResult>
   openProvisioning(router: ProvisioningRouterTarget): Promise<LoadProvisioningResult>
+  resumeSetup(router: Router): Promise<LoadProvisioningResult | LoadInterfacesResult>
+  reconfigureRouter(router: Router): Promise<LoadInterfacesResult>
   closeProvisioning(): void
   retryProvisioning(): Promise<LoadProvisioningResult>
   copyProvisioning(target: ProvisioningCopyTarget): Promise<CopyProvisioningResult>
+  continueWizard(): boolean
+  loadWizardInterfaces(): Promise<LoadInterfacesResult>
+  toggleHotspotPort(portName: string): void
+  setWizardAntiShare(enabled: boolean): void
+  submitHotspotConfiguration(): Promise<ConfigureHotspotResult>
+  runWizardReadiness(): Promise<RouterReadinessResult>
+  addAnotherRouter(): void
+  goToRouter(): Promise<LoadRoutersResult>
+  getPortalUrl(routerOrId: string | { id: string; portalUrl?: string }): string
+  openPortalQr(router: ProvisioningRouterTarget): void
+  closePortalQr(): void
+  copyPortalUrl(url: string, source: PortalCopySource): Promise<PortalCopyResult>
 }

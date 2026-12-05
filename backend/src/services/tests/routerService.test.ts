@@ -41,14 +41,15 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     assert.ok(defaultRouterService instanceof RouterService);
   });
 
-  test('listRouters returns routers sorted by createdAt descending with provisioning status', async () => {
+  test('listRouters returns routers sorted by createdAt descending with all 5 provisioning lifecycle states', async () => {
     const recentHandshake = new Date(Date.now() - 30_000);
     const staleHandshake = new Date(Date.now() - 10 * 60_000);
     const mockRouters = [
-      { id: 'r1', name: 'Online Router', isActive: true, wgPublicKey: 'pk-online', createdAt: new Date() },
-      { id: 'r2', name: 'Pending Router', isActive: true, wgPublicKey: 'pk-pending', createdAt: new Date() },
-      { id: 'r3', name: 'Offline Router', isActive: true, wgPublicKey: 'pk-offline', createdAt: new Date() },
-      { id: 'r4', name: 'Inactive Router', isActive: false, wgPublicKey: 'pk-inactive', createdAt: new Date() },
+      { id: 'r1', name: 'Online Router', isActive: true, wgPublicKey: 'pk-online', configuredAt: new Date(), createdAt: new Date() },
+      { id: 'r2', name: 'Unconfigured Router', isActive: true, wgPublicKey: 'pk-unconfigured', configuredAt: null, createdAt: new Date() },
+      { id: 'r3', name: 'Pending Router', isActive: true, wgPublicKey: 'pk-pending', configuredAt: null, createdAt: new Date() },
+      { id: 'r4', name: 'Offline Router', isActive: true, wgPublicKey: 'pk-offline', configuredAt: new Date(), createdAt: new Date() },
+      { id: 'r5', name: 'Inactive Router', isActive: false, wgPublicKey: 'pk-inactive', configuredAt: new Date(), createdAt: new Date() },
     ];
     let queryArgs: any;
     mockPrisma.router.findMany = async (args: any) => {
@@ -57,6 +58,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     };
 
     fakeWireguard.setHandshake('pk-online', recentHandshake);
+    fakeWireguard.setHandshake('pk-unconfigured', recentHandshake);
     fakeWireguard.setHandshake('pk-pending', null);
     fakeWireguard.setHandshake('pk-offline', staleHandshake);
 
@@ -64,11 +66,29 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     assert.deepEqual(queryArgs, { orderBy: { createdAt: 'desc' } });
     assert.equal(result[0].provisioningStatus, 'online');
     assert.equal(result[0].tunnelConnected, true);
-    assert.equal(result[1].provisioningStatus, 'pending');
-    assert.equal(result[1].tunnelConnected, false);
-    assert.equal(result[2].provisioningStatus, 'offline');
-    assert.equal(result[2].lastHandshakeAt, staleHandshake.toISOString());
-    assert.equal(result[3].provisioningStatus, 'inactive');
+    assert.equal(result[1].provisioningStatus, 'unconfigured');
+    assert.equal(result[1].tunnelConnected, true);
+    assert.equal(result[1].lastHandshakeAt, recentHandshake.toISOString());
+    assert.equal(result[2].provisioningStatus, 'pending');
+    assert.equal(result[2].tunnelConnected, false);
+    assert.equal(result[3].provisioningStatus, 'offline');
+    assert.equal(result[3].lastHandshakeAt, staleHandshake.toISOString());
+    assert.equal(result[4].provisioningStatus, 'inactive');
+    assert.equal(result[0].portalUrl, undefined);
+  });
+
+  test('listRouters exposes normalized portalUrl when provisioningConfig.portalDomain is configured', async () => {
+    mockPrisma.router.findMany = async () => [
+      { id: 'r1', name: 'Portal Router', isActive: true, wgPublicKey: 'pk-1', configuredAt: new Date(), createdAt: new Date() },
+    ];
+    fakeWireguard.setHandshake('pk-1', new Date());
+
+    const configuredService = new RouterService(mockPrisma, fakeWireguard, undefined, undefined, {
+      portalDomain: 'https://wifi.majal.test/',
+    });
+
+    const result = await configuredService.listRouters();
+    assert.equal(result[0].portalUrl, 'https://wifi.majal.test/?routerId=r1');
   });
 
   test('listRouters degrades gracefully when WireGuard handshake lookup fails', async () => {
@@ -592,8 +612,8 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         assert.ok(script.includes('public-key="injectedServerPubKey="'));
         assert.ok(script.includes('allowed-address="10.99.0.0/24"'));
         assert.ok(script.includes('address="10.99.0.1/32"'));
-        assert.ok(script.includes('dst-host="portal.injected.test"'));
-        assert.ok(script.includes('dst-host="api.injected.test"'));
+        assert.ok(!script.includes('/ip/hotspot'));
+        assert.ok(!script.includes('login.html'));
         assert.ok(!script.includes('env-portal.example.com'));
         assert.ok(!script.includes('env-api.example.com'));
         assert.ok(!script.includes('env-vpn.example.com'));
@@ -655,8 +675,8 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       assert.ok(bundle.script.includes('/system/identity set name="Bundle Router"'));
       assert.ok(bundle.script.includes('endpoint-address="vpn.bundle.test"'));
       assert.ok(bundle.script.includes('public-key="bundleServerPubKey="'));
-      assert.ok(bundle.script.includes('dst-host="portal.bundle.test"'));
-      assert.ok(bundle.script.includes('dst-host="api.bundle.test"'));
+      assert.ok(!bundle.script.includes('/ip/hotspot'));
+      assert.ok(!bundle.script.includes('login.html'));
       const match = bundle.oneLiner.match(/\/api\/public\/provision\/([^"]+)"/);
       assert.ok(match && match[1]);
       assert.equal(
@@ -825,6 +845,269 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         async () => configuredService.redeemProvisioningToken(token),
         (err: unknown) => err instanceof RouterInactiveError
       );
+    });
+  });
+
+  describe('getRouterInterfaces', () => {
+    test('throws Router not found when router is missing', async () => {
+      mockPrisma.router.findUnique = async () => null;
+      await assert.rejects(
+        async () => service.getRouterInterfaces('missing-id'),
+        { message: 'Router not found' }
+      );
+    });
+
+    test('returns live interfaces from HotspotClient with isWan flag', async () => {
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-ifaces',
+        host: '10.250.0.10',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+      });
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.seedInterfaces([
+        { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+        { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+        { name: 'wlan1', type: 'wlan', running: false, isWan: false, currentBridge: null },
+      ]);
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot);
+
+      const interfaces = await customService.getRouterInterfaces('r-ifaces');
+      assert.deepEqual(interfaces, [
+        { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+        { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+        { name: 'wlan1', type: 'wlan', running: false, isWan: false, currentBridge: null },
+      ]);
+    });
+  });
+
+  describe('configureHotspot', () => {
+    test('rejects empty ports, unknown ports, and WAN port without persisting', async () => {
+      let updateCalled = false;
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-cfg',
+        host: '10.250.0.10',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+      });
+      mockPrisma.router.update = async () => {
+        updateCalled = true;
+        return {};
+      };
+
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.seedInterfaces([
+        { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+        { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+      ]);
+
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot, undefined, {
+        portalDomain: 'portal.majal.test',
+        apiDomain: 'api.majal.test',
+      });
+
+      await assert.rejects(
+        async () => customService.configureHotspot('r-cfg', { ports: [], antiShare: false }),
+        /at least one/i
+      );
+
+      await assert.rejects(
+        async () => customService.configureHotspot('r-cfg', { ports: ['ether1', 'ether2'], antiShare: false }),
+        /WAN/i
+      );
+
+      await assert.rejects(
+        async () => customService.configureHotspot('r-cfg', { ports: ['ether99'], antiShare: false }),
+        /Unknown/i
+      );
+
+      assert.equal(updateCalled, false);
+      assert.equal(fakeHotspot.configureHotspotCalls.length, 0);
+    });
+
+    test('executes hotspot build with injected domains and persists hotspotPorts, antiShare, and configuredAt', async () => {
+      let persistedPatch: any;
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-cfg-ok',
+        name: 'Gateway 1',
+        location: 'HQ',
+        host: '10.250.0.11',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        hotspotPorts: [],
+        antiShare: false,
+        configuredAt: null,
+      });
+      mockPrisma.router.update = async ({ data }: any) => {
+        persistedPatch = data;
+        return {
+          id: 'r-cfg-ok',
+          name: 'Gateway 1',
+          location: 'HQ',
+          host: '10.250.0.11',
+          port: 8728,
+          username: 'admin',
+          password: 'pw',
+          ...data,
+        };
+      };
+
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.seedInterfaces([
+        { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+        { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+        { name: 'wlan1', type: 'wlan', running: true, isWan: false, currentBridge: null },
+      ]);
+
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot, undefined, {
+        portalDomain: 'portal.majal.test',
+        apiDomain: 'api.majal.test',
+      });
+
+      const updated = await customService.configureHotspot('r-cfg-ok', {
+        ports: ['ether2', 'wlan1', 'ether2'],
+        antiShare: true,
+      });
+
+      assert.deepEqual(fakeHotspot.configureHotspotCalls, [
+        {
+          routerId: 'r-cfg-ok',
+          ports: ['ether2', 'wlan1'],
+          antiShare: true,
+          portalDomain: 'portal.majal.test',
+          apiDomain: 'api.majal.test',
+        },
+      ]);
+      assert.deepEqual(persistedPatch.hotspotPorts, ['ether2', 'wlan1']);
+      assert.equal(persistedPatch.antiShare, true);
+      assert.ok(persistedPatch.configuredAt instanceof Date);
+      assert.deepEqual(updated.hotspotPorts, ['ether2', 'wlan1']);
+      assert.equal(updated.antiShare, true);
+      assert.equal(updated.portalUrl, 'https://portal.majal.test/?routerId=r-cfg-ok');
+    });
+  });
+
+  describe('checkReadiness', () => {
+    test('throws RouterNotFoundError when router does not exist', async () => {
+      mockPrisma.router.findUnique = async () => null;
+      await assert.rejects(
+        async () => service.checkReadiness('missing-id'),
+        { message: 'Router not found' }
+      );
+    });
+
+    test('fails tunnel check and skips API/Hotspot/redirect/loginPage checks when WireGuard handshake is inactive', async () => {
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-wg-down',
+        wgPublicKey: 'wgDownKey=',
+        host: '10.250.0.10',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        hotspotPorts: ['ether2'],
+      });
+      fakeWireguard.setHandshake('wgDownKey=', null);
+
+      const result = await service.checkReadiness('r-wg-down');
+      assert.equal(result.success, false);
+      assert.equal(result.ready, false);
+      assert.equal(result.status, 'tunnel_offline');
+      assert.equal(result.checks.tunnel.passed, false);
+      assert.equal(result.checks.api.passed, false);
+      assert.equal(result.checks.hotspot.passed, false);
+      assert.equal(result.checks.redirect.passed, false);
+      assert.equal(result.checks.loginPage.passed, false);
+      assert.equal(result.boardModel, null);
+      assert.equal(result.routerOsVersion, null);
+    });
+
+    test('fails api check with auth_failed or unreachable when RouterOS API fails', async () => {
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-api-fail',
+        wgPublicKey: 'wgUpKey=',
+        host: '10.250.0.11',
+        port: 8728,
+        username: 'admin',
+        password: 'bad',
+        hotspotPorts: ['ether2'],
+      });
+      fakeWireguard.setHandshake('wgUpKey=', new Date());
+
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.setConnectError(new Error('cannot log in: invalid user name or password'));
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot);
+
+      const authRes = await customService.checkReadiness('r-api-fail');
+      assert.equal(authRes.success, false);
+      assert.equal(authRes.ready, false);
+      assert.equal(authRes.status, 'auth_failed');
+      assert.equal(authRes.checks.tunnel.passed, true);
+      assert.equal(authRes.checks.api.passed, false);
+      assert.equal(authRes.checks.hotspot.passed, false);
+
+      fakeHotspot.setConnectError(new Error('connect ETIMEDOUT 10.250.0.11:8728'));
+      const unreachRes = await customService.checkReadiness('r-api-fail');
+      assert.equal(unreachRes.success, false);
+      assert.equal(unreachRes.status, 'unreachable');
+      assert.equal(unreachRes.checks.tunnel.passed, true);
+      assert.equal(unreachRes.checks.api.passed, false);
+    });
+
+    test('returns unconfigured when tunnel + API pass but Hotspot, redirect, or loginPage fail, and online when all 5 pass', async () => {
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-ready',
+        wgPublicKey: 'wgReadyKey=',
+        host: '10.250.0.12',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        hotspotPorts: ['ether2', 'wlan1'],
+      });
+      fakeWireguard.setHandshake('wgReadyKey=', new Date());
+
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.setSystemResource('hAP ax^2', '7.16.2 (stable)');
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot, undefined, {
+        portalDomain: 'portal.majal.test',
+        apiDomain: 'api.majal.test',
+      });
+
+      const unconfigured = await customService.checkReadiness('r-ready');
+      assert.equal(unconfigured.success, false);
+      assert.equal(unconfigured.ready, false);
+      assert.equal(unconfigured.status, 'unconfigured');
+      assert.equal(unconfigured.boardModel, 'hAP ax^2');
+      assert.equal(unconfigured.routerOsVersion, '7.16.2 (stable)');
+      assert.equal(unconfigured.checks.tunnel.passed, true);
+      assert.equal(unconfigured.checks.api.passed, true);
+      assert.equal(unconfigured.checks.api.boardModel, 'hAP ax^2');
+      assert.equal(unconfigured.checks.api.routerOsVersion, '7.16.2 (stable)');
+      assert.equal(unconfigured.checks.hotspot.passed, false);
+      assert.equal(unconfigured.checks.redirect.passed, false);
+      assert.equal(unconfigured.checks.loginPage.passed, false);
+
+      await fakeHotspot.configureHotspot({
+        routerId: 'r-ready',
+        ports: ['ether2', 'wlan1'],
+        antiShare: true,
+        portalDomain: 'portal.majal.test',
+        apiDomain: 'api.majal.test',
+      });
+
+      const ready = await customService.checkReadiness('r-ready');
+      assert.equal(ready.success, true);
+      assert.equal(ready.ready, true);
+      assert.equal(ready.status, 'online');
+      assert.equal(ready.boardModel, 'hAP ax^2');
+      assert.equal(ready.routerOsVersion, '7.16.2 (stable)');
+      assert.equal(ready.checks.tunnel.passed, true);
+      assert.equal(ready.checks.api.passed, true);
+      assert.equal(ready.checks.hotspot.passed, true);
+      assert.equal(ready.checks.redirect.passed, true);
+      assert.equal(ready.checks.loginPage.passed, true);
     });
   });
 });
