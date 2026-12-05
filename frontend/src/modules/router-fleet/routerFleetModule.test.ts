@@ -48,7 +48,7 @@ function createMemoryTransport(overrides?: {
   createRouter?: (data: CreateRouterData) => Promise<Router>
   updateRouter?: (id: string, data: UpdateRouterData) => Promise<Router>
   deleteRouter?: (id: string) => Promise<DeleteRouterOutcome>
-  testRouterConnection?: (id: string) => Promise<TunnelDiagnosticResult>
+  checkRouterReadiness?: (id: string) => Promise<TunnelDiagnosticResult>
   getProvisionScript?: (id: string) => Promise<ProvisioningScriptPayload>
   getRouterInterfaces?: (id: string) => Promise<RouterInterface[]>
   configureHotspot?: (id: string, payload: ConfigureHotspotPayload) => Promise<Router>
@@ -109,12 +109,30 @@ function createMemoryTransport(overrides?: {
       storedRouters = storedRouters.filter((r) => r.id !== id)
       return 'deleted'
     },
-    async testRouterConnection(id) {
+    async checkRouterReadiness(id) {
       testCalls.push(id)
-      if (overrides?.testRouterConnection) {
-        return overrides.testRouterConnection(id)
+      if (overrides?.checkRouterReadiness) {
+        return overrides.checkRouterReadiness(id)
       }
-      return { status: 'online', message: 'Router online' }
+      return {
+        status: 'online',
+        message: 'All 5 router readiness checks passed',
+        ready: true,
+        boardModel: 'RB750Gr3',
+        routerOsVersion: '7.16.2 (stable)',
+        checks: {
+          tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+          api: {
+            passed: true,
+            detail: 'Connected to RB750Gr3 (RouterOS 7.16.2 (stable))',
+            boardModel: 'RB750Gr3',
+            routerOsVersion: '7.16.2 (stable)',
+          },
+          hotspot: { passed: true, detail: 'majal-hotspot active' },
+          redirect: { passed: true, detail: 'Walled garden configured' },
+          loginPage: { passed: true, detail: 'login.html matches' },
+        },
+      }
     },
     async getProvisionScript(id) {
       provisionCalls.push(id)
@@ -562,7 +580,7 @@ describe('routerFleetModule', () => {
     let callIndex = 0
     const harness = createMemoryTransport({
       routers: [routerA, routerB, routerOfflineWithHandshake, routerInactiveFallback],
-      testRouterConnection: async (id) => {
+      checkRouterReadiness: async (id) => {
         callIndex += 1
         if (callIndex === 1) {
           return new Promise((resolve) => {
@@ -656,7 +674,7 @@ describe('routerFleetModule', () => {
 
     const harness = createMemoryTransport({
       routers: [routerNoHandshake, routerB],
-      testRouterConnection: async (id) => {
+      checkRouterReadiness: async (id) => {
         testCallCount += 1
         if (testCallCount === 1) {
           return { status: 'tunnel_offline', message: 'WireGuard tunnel offline' }
@@ -777,6 +795,11 @@ describe('routerFleetModule', () => {
         antiShare: false,
         submitting: false,
         submitError: null,
+      },
+      readiness: {
+        status: 'idle',
+        result: null,
+        error: null,
       },
     })
 
@@ -921,11 +944,11 @@ describe('routerFleetModule', () => {
     expect(failingMod.getSnapshot().wizard.copiedTarget).toBeNull()
   })
 
-  it('polls router check-in every 3 seconds via clock, unlocks Continue only when online, and cancels polling on close or dispose', async () => {
+  it('polls router check-in every 3 seconds via clock, unlocks Continue when tunnel and API pass even if unconfigured, and cancels polling on close or dispose', async () => {
     let pollAttempt = 0
     const harness = createMemoryTransport({
       routers: [routerB],
-      testRouterConnection: async () => {
+      checkRouterReadiness: async () => {
         pollAttempt += 1
         if (pollAttempt === 1) {
           return {
@@ -940,8 +963,23 @@ describe('routerFleetModule', () => {
           }
         }
         return {
-          status: 'online',
-          message: 'Router connected successfully',
+          status: 'unconfigured',
+          ready: false,
+          boardModel: 'RB750Gr3',
+          routerOsVersion: '7.16.2 (stable)',
+          message: 'Hotspot not configured',
+          checks: {
+            tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+            api: {
+              passed: true,
+              detail: 'Connected to RB750Gr3 (RouterOS 7.16.2 (stable))',
+              boardModel: 'RB750Gr3',
+              routerOsVersion: '7.16.2 (stable)',
+            },
+            hotspot: { passed: false, detail: 'Hotspot server not configured' },
+            redirect: { passed: false, detail: 'Walled garden missing' },
+            loginPage: { passed: false, detail: 'login.html missing' },
+          },
         }
       },
     })
@@ -992,8 +1030,8 @@ describe('routerFleetModule', () => {
     expect(harness.testCalls).toEqual(['router-2', 'router-2', 'router-2'])
     expect(mod.getSnapshot().wizard.checkIn).toEqual({
       status: 'connected',
-      diagnosticStatus: 'online',
-      message: 'Router connected successfully',
+      diagnosticStatus: 'unconfigured',
+      message: 'Hotspot not configured',
     })
     expect(fakeClock.getPendingTimers()).toHaveLength(0)
 
@@ -1005,7 +1043,7 @@ describe('routerFleetModule', () => {
     let resolveInFlightPoll!: (result: TunnelDiagnosticResult) => void
     const latePollHarness = createMemoryTransport({
       routers: [routerB],
-      testRouterConnection: () =>
+      checkRouterReadiness: () =>
         new Promise((resolve) => {
           resolveInFlightPoll = resolve
         }),
@@ -1034,7 +1072,7 @@ describe('routerFleetModule', () => {
     let failConfigureOnce = true
     const harness = createMemoryTransport({
       routers: [routerB],
-      testRouterConnection: async () => ({ status: 'online', message: 'Connected' }),
+      checkRouterReadiness: async () => ({ status: 'online', message: 'Connected', ready: true }),
       getRouterInterfaces: async () => {
         ifaceAttempt += 1
         if (ifaceAttempt === 1) {
@@ -1120,5 +1158,126 @@ describe('routerFleetModule', () => {
     expect(mod.getSnapshot().wizard.step).toBe('done')
     expect(mod.getSnapshot().routers[0].hotspotPorts).toEqual(['ether2', 'wlan1'])
     expect(mod.getSnapshot().routers[0].antiShare).toBe(true)
+  })
+
+  it('auto-runs 5-check Router Readiness on entering Step 4, supports Run again, Add another, and Go to router', async () => {
+    let readinessAttempt = 0
+    const harness = createMemoryTransport({
+      routers: [routerB],
+      checkRouterReadiness: async () => {
+        readinessAttempt += 1
+        if (readinessAttempt === 1) {
+          return {
+            status: 'unconfigured',
+            ready: false,
+            boardModel: 'hAP ax^2',
+            routerOsVersion: '7.16.2 (stable)',
+            message: 'Hotspot not configured',
+            checks: {
+              tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+              api: {
+                passed: true,
+                detail: 'Connected to hAP ax^2 (RouterOS 7.16.2 (stable))',
+                boardModel: 'hAP ax^2',
+                routerOsVersion: '7.16.2 (stable)',
+              },
+              hotspot: { passed: false, detail: 'Hotspot server missing' },
+              redirect: { passed: false, detail: 'Walled garden missing' },
+              loginPage: { passed: false, detail: 'login.html missing' },
+            },
+          }
+        }
+        if (readinessAttempt === 2) {
+          return {
+            status: 'unconfigured',
+            ready: false,
+            boardModel: 'hAP ax^2',
+            routerOsVersion: '7.16.2 (stable)',
+            message: 'login.html mismatch',
+            checks: {
+              tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+              api: {
+                passed: true,
+                detail: 'Connected to hAP ax^2 (RouterOS 7.16.2 (stable))',
+                boardModel: 'hAP ax^2',
+                routerOsVersion: '7.16.2 (stable)',
+              },
+              hotspot: { passed: true, detail: 'majal-hotspot active' },
+              redirect: { passed: true, detail: 'Walled garden allows portal' },
+              loginPage: { passed: false, detail: 'login.html mismatch' },
+            },
+          }
+        }
+        return {
+          status: 'online',
+          ready: true,
+          boardModel: 'hAP ax^2',
+          routerOsVersion: '7.16.2 (stable)',
+          message: 'All 5 router readiness checks passed',
+          checks: {
+            tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+            api: {
+              passed: true,
+              detail: 'Connected to hAP ax^2 (RouterOS 7.16.2 (stable))',
+              boardModel: 'hAP ax^2',
+              routerOsVersion: '7.16.2 (stable)',
+            },
+            hotspot: { passed: true, detail: 'majal-hotspot active' },
+            redirect: { passed: true, detail: 'Walled garden allows portal' },
+            loginPage: { passed: true, detail: 'login.html matches' },
+          },
+        }
+      },
+    })
+
+    const fakeClock = createFakeClock()
+    const mod = createTestModule(harness.transport, { clock: fakeClock.clock })
+    await mod.loadRouters()
+    await mod.openProvisioning(routerB)
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve()
+      }
+    }
+
+    fakeClock.runLatestTimer()
+    await flushMicrotasks()
+    expect(mod.continueWizard()).toBe(true)
+    await flushMicrotasks()
+
+    mod.toggleHotspotPort('ether2')
+    await mod.submitHotspotConfiguration()
+    await flushMicrotasks()
+
+    expect(mod.getSnapshot().wizard.step).toBe('done')
+    expect(mod.getSnapshot().wizard.readiness.status).toBe('done')
+    expect(mod.getSnapshot().wizard.readiness.result?.status).toBe('unconfigured')
+    expect(mod.getSnapshot().wizard.readiness.result?.checks?.loginPage.passed).toBe(false)
+
+    await mod.runWizardReadiness()
+    expect(mod.getSnapshot().wizard.readiness.result?.status).toBe('online')
+    expect(mod.getSnapshot().wizard.readiness.result?.ready).toBe(true)
+    expect(mod.getSnapshot().wizard.readiness.result?.boardModel).toBe('hAP ax^2')
+
+    const goResult = await mod.goToRouter()
+    expect(goResult.ok).toBe(true)
+    expect(mod.getSnapshot().wizard.open).toBe(false)
+    expect(mod.getSnapshot().highlightedRouterId).toBe('router-2')
+
+    await mod.openProvisioning(routerB)
+    fakeClock.runLatestTimer()
+    await flushMicrotasks()
+    mod.continueWizard()
+    await flushMicrotasks()
+    mod.toggleHotspotPort('ether2')
+    await mod.submitHotspotConfiguration()
+    await flushMicrotasks()
+
+    mod.addAnotherRouter()
+    expect(mod.getSnapshot().wizard.open).toBe(true)
+    expect(mod.getSnapshot().wizard.step).toBe('identify')
+    expect(mod.getSnapshot().wizard.router).toBeNull()
+    expect(mod.getSnapshot().wizard.readiness.status).toBe('idle')
   })
 })

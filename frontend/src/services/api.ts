@@ -16,6 +16,7 @@ import type {
   ConfigureHotspotPayload,
   PublicRouter,
   CreateRouterData,
+  RouterReadinessResponse,
   TestConnectionResponse,
   ProvisionScriptResponse,
   TrialStatus,
@@ -161,6 +162,9 @@ export const adminAPI = {
 
   getProvisionScript: (id: string): Promise<ProvisionScriptResponse> =>
     privateApi.get(`/admin/routers/${id}/provision-script`).then(res => res.data),
+
+  checkRouterReadiness: (id: string): Promise<RouterReadinessResponse> =>
+    privateApi.post(`/admin/routers/${id}/readiness`).then(res => res.data),
 
   testRouterConnection: (id: string): Promise<TestConnectionResponse> =>
     privateApi.post(`/admin/routers/${id}/test-connection`).then(res => res.data),

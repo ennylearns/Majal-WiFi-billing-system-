@@ -31,4 +31,5 @@ export type {
   UpdateRouterData,
   WizardCheckInState,
   WizardConfigureState,
+  WizardReadinessState,
 } from './types'

@@ -29,6 +29,26 @@ function createMockApi(
       status: 'online',
       message: 'Router connected successfully',
     }),
+    checkRouterReadiness: vi.fn().mockResolvedValue({
+      success: true,
+      ready: true,
+      status: 'online',
+      boardModel: 'RB750Gr3',
+      routerOsVersion: '7.16.2 (stable)',
+      message: 'All 5 router readiness checks passed',
+      checks: {
+        tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+        api: {
+          passed: true,
+          detail: 'Connected to RB750Gr3 (RouterOS 7.16.2 (stable))',
+          boardModel: 'RB750Gr3',
+          routerOsVersion: '7.16.2 (stable)',
+        },
+        hotspot: { passed: true, detail: 'majal-hotspot active on bridge-majal-hotspot (ether2)' },
+        redirect: { passed: true, detail: 'Walled garden configured' },
+        loginPage: { passed: true, detail: 'login.html matches' },
+      },
+    }),
     getProvisionScript: vi.fn().mockResolvedValue({
       success: true,
       script: '/interface wireguard add name=wg-majal',
@@ -140,74 +160,116 @@ describe('httpTransport', () => {
     await expect(transport.deleteRouter('err')).rejects.toThrow('Delete failed')
   })
 
-  it('normalizes testRouterConnection responses and unexpected errors into TunnelDiagnosticResult', async () => {
+  it('normalizes checkRouterReadiness responses with 5 checks, boardModel, routerOsVersion, and unexpected errors into TunnelDiagnosticResult', async () => {
+    const fullChecks = {
+      tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+      api: {
+        passed: true,
+        detail: 'Connected to hAP ax^2 (RouterOS 7.16.2 (stable))',
+        boardModel: 'hAP ax^2',
+        routerOsVersion: '7.16.2 (stable)',
+      },
+      hotspot: { passed: true, detail: 'majal-hotspot active on bridge-majal-hotspot' },
+      redirect: { passed: true, detail: 'Walled garden allows portal.majal.test' },
+      loginPage: { passed: true, detail: 'login.html matches' },
+    }
+    const partialChecks = {
+      ...fullChecks,
+      hotspot: { passed: false, detail: 'Hotspot server majal-hotspot not found' },
+    }
+
     const api = createMockApi({
-      testRouterConnection: vi
+      checkRouterReadiness: vi
         .fn()
         .mockResolvedValueOnce({
           success: true,
+          ready: true,
           status: 'online',
-          message: 'Router connected successfully',
-        })
-        .mockResolvedValueOnce({
-          success: true,
+          boardModel: 'hAP ax^2',
+          routerOsVersion: '7.16.2 (stable)',
+          message: 'All 5 router readiness checks passed',
+          checks: fullChecks,
         })
         .mockResolvedValueOnce({
           success: false,
+          ready: false,
+          status: 'unconfigured',
+          boardModel: 'hAP ax^2',
+          routerOsVersion: '7.16.2 (stable)',
+          error: 'Hotspot server majal-hotspot not found',
+          checks: partialChecks,
+        })
+        .mockResolvedValueOnce({
+          success: false,
+          ready: false,
           status: 'tunnel_offline',
           error: 'WireGuard tunnel offline (no recent handshake from router)',
         })
         .mockResolvedValueOnce({
           success: false,
+          ready: false,
           status: 'auth_failed',
           error: 'Invalid credentials',
         })
         .mockResolvedValueOnce({
           success: false,
+          ready: false,
           status: 'unreachable',
           error: 'Timed out',
         })
-        .mockResolvedValueOnce({
-          success: false,
-        })
         .mockRejectedValueOnce({
-          response: { data: { error: 'Failed to test router connection' } },
+          response: { data: { error: 'Failed to check router readiness' } },
         })
         .mockRejectedValueOnce(new Error('Network Error')),
     })
     const transport = createHttpRouterFleetTransport(api)
 
-    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+    await expect(transport.checkRouterReadiness('router-1')).resolves.toEqual({
       status: 'online',
-      message: 'Router connected successfully',
+      message: 'All 5 router readiness checks passed',
+      ready: true,
+      boardModel: 'hAP ax^2',
+      routerOsVersion: '7.16.2 (stable)',
+      checks: fullChecks,
     })
-    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
-      status: 'online',
-      message: 'Router online',
+    await expect(transport.checkRouterReadiness('router-1')).resolves.toEqual({
+      status: 'unconfigured',
+      message: 'Hotspot server majal-hotspot not found',
+      ready: false,
+      boardModel: 'hAP ax^2',
+      routerOsVersion: '7.16.2 (stable)',
+      checks: partialChecks,
     })
-    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+    await expect(transport.checkRouterReadiness('router-1')).resolves.toEqual({
       status: 'tunnel_offline',
       message: 'WireGuard tunnel offline (no recent handshake from router)',
+      ready: false,
+      boardModel: null,
+      routerOsVersion: null,
     })
-    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+    await expect(transport.checkRouterReadiness('router-1')).resolves.toEqual({
       status: 'auth_failed',
       message: 'Invalid credentials',
+      ready: false,
+      boardModel: null,
+      routerOsVersion: null,
     })
-    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+    await expect(transport.checkRouterReadiness('router-1')).resolves.toEqual({
       status: 'unreachable',
       message: 'Timed out',
+      ready: false,
+      boardModel: null,
+      routerOsVersion: null,
     })
-    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+    await expect(transport.checkRouterReadiness('router-1')).resolves.toEqual({
       status: 'unreachable',
-      message: 'Connection failed',
+      message: 'Failed to check router readiness',
+      ready: false,
     })
-    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
-      status: 'unreachable',
-      message: 'Failed to test router connection',
-    })
-    await expect(transport.testRouterConnection('router-1')).resolves.toEqual({
+    await expect(transport.checkRouterReadiness('router-1')).resolves.toEqual({
       status: 'unreachable',
       message: 'Network Error',
+      ready: false,
     })
   })
 

@@ -29,7 +29,12 @@ export type DeleteRouterResult =
   | { outcome: 'deactivated'; router: Router }
   | { outcome: 'deleted' };
 
-export type TestConnectionStatus = 'online' | 'tunnel_offline' | 'auth_failed' | 'unreachable';
+export type TestConnectionStatus =
+  | 'online'
+  | 'unconfigured'
+  | 'tunnel_offline'
+  | 'auth_failed'
+  | 'unreachable';
 
 export type RouterProvisioningStatus = 'online' | 'pending' | 'offline' | 'inactive';
 
@@ -39,12 +44,36 @@ export type RouterWithStatus = Router & {
   provisioningStatus: RouterProvisioningStatus;
 };
 
-export interface TestConnectionResult {
+export interface ReadinessCheckItem {
+  passed: boolean;
+  detail: string;
+}
+
+export interface ReadinessApiCheckItem extends ReadinessCheckItem {
+  boardModel: string | null;
+  routerOsVersion: string | null;
+}
+
+export interface RouterReadinessChecks {
+  tunnel: ReadinessCheckItem;
+  api: ReadinessApiCheckItem;
+  hotspot: ReadinessCheckItem;
+  redirect: ReadinessCheckItem;
+  loginPage: ReadinessCheckItem;
+}
+
+export interface RouterReadinessResult {
   success: boolean;
+  ready: boolean;
   status: TestConnectionStatus;
+  boardModel: string | null;
+  routerOsVersion: string | null;
+  checks: RouterReadinessChecks;
   message?: string;
   error?: string;
 }
+
+export type TestConnectionResult = RouterReadinessResult;
 
 export interface RouterStatusResult {
   activeUsers: number;
@@ -308,35 +337,111 @@ export class RouterService {
     return { outcome: 'deleted' };
   }
 
-  async testConnection(id: string): Promise<TestConnectionResult> {
+  async checkReadiness(id: string): Promise<RouterReadinessResult> {
     const routerRecord = await this.requireRouter(id);
+
+    let tunnelCheck: ReadinessCheckItem = {
+      passed: true,
+      detail: 'Direct management connection (no WireGuard key configured)',
+    };
 
     if (routerRecord.wgPublicKey) {
       let isConnected = false;
+      let lastHandshakeTime: Date | null = null;
       try {
         const handshake = await this.wireguard.getPeerHandshake(routerRecord.wgPublicKey);
         isConnected = handshake.isConnected;
+        lastHandshakeTime = handshake.lastHandshakeTime;
       } catch {
         isConnected = false;
       }
       if (!isConnected) {
+        const errorMessage = 'WireGuard tunnel offline (no recent handshake from router)';
         return {
           success: false,
+          ready: false,
           status: 'tunnel_offline',
-          error: 'WireGuard tunnel offline (no recent handshake from router)',
+          boardModel: null,
+          routerOsVersion: null,
+          error: errorMessage,
+          checks: {
+            tunnel: { passed: false, detail: errorMessage },
+            api: {
+              passed: false,
+              detail: 'Skipped: WireGuard tunnel offline',
+              boardModel: null,
+              routerOsVersion: null,
+            },
+            hotspot: { passed: false, detail: 'Skipped: WireGuard tunnel offline' },
+            redirect: { passed: false, detail: 'Skipped: WireGuard tunnel offline' },
+            loginPage: { passed: false, detail: 'Skipped: WireGuard tunnel offline' },
+          },
         };
       }
+      tunnelCheck = {
+        passed: true,
+        detail: lastHandshakeTime
+          ? `WireGuard tunnel active (last handshake ${lastHandshakeTime.toISOString()})`
+          : 'WireGuard tunnel active',
+      };
     }
 
     const hotspot = this.hotspotClientFactory(toHotspotCredentials(routerRecord));
+    const portalDomain = this.provisioningConfig.portalDomain || 'wifi.majal.example.com';
+    const expectedPorts =
+      Array.isArray(routerRecord.hotspotPorts) && routerRecord.hotspotPorts.length > 0
+        ? routerRecord.hotspotPorts
+        : undefined;
 
     try {
-      await hotspot.connect();
-      await hotspot.disconnect();
+      const inspection = await hotspot.inspectReadiness({
+        routerId: routerRecord.id,
+        portalDomain,
+        apiDomain: this.provisioningConfig.apiDomain,
+        expectedPorts,
+      });
+
+      const apiDetail =
+        inspection.boardModel && inspection.routerOsVersion
+          ? `Connected to ${inspection.boardModel} (RouterOS ${inspection.routerOsVersion})`
+          : inspection.boardModel
+            ? `Connected to ${inspection.boardModel}`
+            : 'RouterOS API login succeeded';
+
+      const checks: RouterReadinessChecks = {
+        tunnel: tunnelCheck,
+        api: {
+          passed: true,
+          detail: apiDetail,
+          boardModel: inspection.boardModel,
+          routerOsVersion: inspection.routerOsVersion,
+        },
+        hotspot: inspection.hotspot,
+        redirect: inspection.redirect,
+        loginPage: inspection.loginPage,
+      };
+
+      const allPassed =
+        checks.tunnel.passed &&
+        checks.api.passed &&
+        checks.hotspot.passed &&
+        checks.redirect.passed &&
+        checks.loginPage.passed;
+
+      const failedDetails = [checks.hotspot, checks.redirect, checks.loginPage]
+        .filter((check) => !check.passed)
+        .map((check) => check.detail);
+
       return {
-        success: true,
-        status: 'online',
-        message: 'Router connected successfully',
+        success: allPassed,
+        ready: allPassed,
+        status: allPassed ? 'online' : 'unconfigured',
+        boardModel: inspection.boardModel,
+        routerOsVersion: inspection.routerOsVersion,
+        checks,
+        ...(allPassed
+          ? { message: 'All 5 router readiness checks passed' }
+          : { error: failedDetails.join('; ') || 'Router readiness checks failed' }),
       };
     } catch (connErr: any) {
       const message = connErr?.message || '';
@@ -348,12 +453,44 @@ export class RouterService {
         message.toLowerCase().includes('wrong password') ||
         message.toLowerCase().includes('access denied');
 
+      const errorMessage =
+        message || (isAuthError ? 'Authentication failed' : 'Router unreachable');
+
       return {
         success: false,
+        ready: false,
         status: isAuthError ? 'auth_failed' : 'unreachable',
-        error: message || (isAuthError ? 'Authentication failed' : 'Router unreachable'),
+        boardModel: null,
+        routerOsVersion: null,
+        error: errorMessage,
+        checks: {
+          tunnel: tunnelCheck,
+          api: {
+            passed: false,
+            detail: errorMessage,
+            boardModel: null,
+            routerOsVersion: null,
+          },
+          hotspot: { passed: false, detail: 'Skipped: RouterOS API unavailable' },
+          redirect: { passed: false, detail: 'Skipped: RouterOS API unavailable' },
+          loginPage: { passed: false, detail: 'Skipped: RouterOS API unavailable' },
+        },
       };
     }
+  }
+
+  async testConnection(id: string): Promise<TestConnectionResult> {
+    const readiness = await this.checkReadiness(id);
+    if (readiness.checks.tunnel.passed && readiness.checks.api.passed) {
+      return {
+        ...readiness,
+        success: true,
+        status: 'online',
+        message: 'Router connected successfully',
+        error: undefined,
+      };
+    }
+    return readiness;
   }
 
   async getActiveUsers(id: string): Promise<UserSession[]> {

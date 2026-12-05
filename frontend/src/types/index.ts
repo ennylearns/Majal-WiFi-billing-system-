@@ -146,7 +146,7 @@ export interface ConnectionRequest {
   sessionToken: string
 }
 
-export type RouterProvisioningStatus = 'online' | 'pending' | 'offline' | 'inactive'
+export type RouterProvisioningStatus = 'online' | 'pending' | 'unconfigured' | 'offline' | 'inactive'
 
 export interface Router {
   id: string
@@ -180,14 +180,43 @@ export interface ConfigureHotspotPayload {
   antiShare: boolean
 }
 
-export type RouterDiagnosticStatus = 'online' | 'tunnel_offline' | 'auth_failed' | 'unreachable'
+export type RouterDiagnosticStatus =
+  | 'online'
+  | 'unconfigured'
+  | 'tunnel_offline'
+  | 'auth_failed'
+  | 'unreachable'
 
-export interface TestConnectionResponse {
+export interface ReadinessCheckItem {
+  passed: boolean
+  detail: string
+}
+
+export interface ReadinessApiCheckItem extends ReadinessCheckItem {
+  boardModel: string | null
+  routerOsVersion: string | null
+}
+
+export interface RouterReadinessChecks {
+  tunnel: ReadinessCheckItem
+  api: ReadinessApiCheckItem
+  hotspot: ReadinessCheckItem
+  redirect: ReadinessCheckItem
+  loginPage: ReadinessCheckItem
+}
+
+export interface RouterReadinessResponse {
   success: boolean
+  ready?: boolean
   status?: RouterDiagnosticStatus
+  boardModel?: string | null
+  routerOsVersion?: string | null
+  checks?: RouterReadinessChecks
   message?: string
   error?: string
 }
+
+export type TestConnectionResponse = RouterReadinessResponse
 
 export interface ProvisionScriptResponse {
   success: boolean

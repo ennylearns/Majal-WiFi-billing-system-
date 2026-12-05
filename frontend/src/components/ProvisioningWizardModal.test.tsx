@@ -37,6 +37,11 @@ describe('ProvisioningWizardModal', () => {
       submitting: false,
       submitError: null,
     },
+    readiness: {
+      status: 'idle',
+      result: null,
+      error: null,
+    },
   }
 
   const mockRouter = {
@@ -67,6 +72,9 @@ describe('ProvisioningWizardModal', () => {
     onTogglePort: vi.fn(),
     onToggleAntiShare: vi.fn(),
     onFinishSetup: vi.fn(),
+    onRerunReadiness: vi.fn(),
+    onAddAnother: vi.fn(),
+    onGoToRouter: vi.fn(),
   }
 
   it('does not render when wizard is closed', () => {
@@ -360,6 +368,10 @@ describe('ProvisioningWizardModal', () => {
     fireEvent.click(finishBtn)
     expect(onFinishSetup).toHaveBeenCalledTimes(1)
 
+    const onRerunReadiness = vi.fn()
+    const onAddAnother = vi.fn()
+    const onGoToRouter = vi.fn()
+
     rerender(
       <ProvisioningWizardModal
         {...baseProps}
@@ -368,13 +380,80 @@ describe('ProvisioningWizardModal', () => {
           step: 'done',
           router: mockRouter,
           checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
+          readiness: {
+            status: 'checking',
+            result: null,
+            error: null,
+          },
         }}
+        onRerunReadiness={onRerunReadiness}
+        onAddAnother={onAddAnother}
+        onGoToRouter={onGoToRouter}
         onClose={onClose}
       />
     )
 
-    expect(screen.getByRole('heading', { name: /router ready/i })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^done$/i }))
-    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(/running router readiness checks/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /run again/i })).toBeDisabled()
+
+    rerender(
+      <ProvisioningWizardModal
+        {...baseProps}
+        wizard={{
+          ...baseWizard,
+          step: 'done',
+          router: mockRouter,
+          checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
+          readiness: {
+            status: 'done',
+            error: null,
+            result: {
+              status: 'unconfigured',
+              ready: false,
+              boardModel: 'hAP ax^2',
+              routerOsVersion: '7.16.2 (stable)',
+              message: 'login.html does not match',
+              checks: {
+                tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+                api: {
+                  passed: true,
+                  detail: 'Connected to hAP ax^2 (RouterOS 7.16.2 (stable))',
+                  boardModel: 'hAP ax^2',
+                  routerOsVersion: '7.16.2 (stable)',
+                },
+                hotspot: { passed: true, detail: 'majal-hotspot active on bridge-majal-hotspot' },
+                redirect: { passed: true, detail: 'Walled garden configured' },
+                loginPage: { passed: false, detail: 'login.html does not match' },
+              },
+            },
+          },
+        }}
+        onRerunReadiness={onRerunReadiness}
+        onAddAnother={onAddAnother}
+        onGoToRouter={onGoToRouter}
+        onClose={onClose}
+      />
+    )
+
+    expect(screen.getByText('WireGuard Tunnel')).toBeInTheDocument()
+    expect(screen.getByText('RouterOS API')).toBeInTheDocument()
+    expect(screen.getByText('Hotspot')).toBeInTheDocument()
+    expect(screen.getByText('Captive Portal Redirect')).toBeInTheDocument()
+    expect(screen.getByText('Login Page')).toBeInTheDocument()
+    expect(screen.getAllByText(/hAP ax\^2/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText(/7\.16\.2 \(stable\)/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Pass')).toHaveLength(4)
+    expect(screen.getAllByText('Fail')).toHaveLength(1)
+
+    const rerunBtn = screen.getByRole('button', { name: /run again/i })
+    expect(rerunBtn).toBeEnabled()
+    fireEvent.click(rerunBtn)
+    expect(onRerunReadiness).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /add another/i }))
+    expect(onAddAnother).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /go to router/i }))
+    expect(onGoToRouter).toHaveBeenCalledTimes(1)
   })
 })

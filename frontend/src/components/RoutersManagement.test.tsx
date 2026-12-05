@@ -60,6 +60,7 @@ function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet
       makeRow(sampleRouters[1], 'inactive'),
     ],
     diagnostics: {},
+    highlightedRouterId: null,
     loading: false,
     refreshing: false,
     modalOpen: false,
@@ -99,6 +100,11 @@ function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet
         submitting: false,
         submitError: null,
       },
+      readiness: {
+        status: 'idle' as const,
+        result: null,
+        error: null,
+      },
     },
     loadRouters: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
     refreshRouters: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
@@ -109,6 +115,7 @@ function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet
     toggleAdvancedSettings: vi.fn(),
     submitForm: vi.fn().mockResolvedValue({ ok: true, mode: 'create', router: sampleRouters[0] }),
     deleteRouter: vi.fn().mockResolvedValue({ ok: true, outcome: 'deleted', routerId: 'router-1' }),
+    checkRouterReadiness: vi.fn().mockResolvedValue({ status: 'online', message: 'Router online' }),
     testRouterConnection: vi.fn().mockResolvedValue({ status: 'online', message: 'Router online' }),
     openProvisioning: vi.fn().mockResolvedValue({ ok: true, script: '/ip', oneLiner: '/tool' }),
     closeProvisioning: vi.fn(),
@@ -119,6 +126,9 @@ function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet
     toggleHotspotPort: vi.fn(),
     setWizardAntiShare: vi.fn(),
     submitHotspotConfiguration: vi.fn().mockResolvedValue({ ok: true, router: sampleRouters[0] }),
+    runWizardReadiness: vi.fn().mockResolvedValue({ status: 'online', message: 'All 5 checks passed', ready: true }),
+    addAnotherRouter: vi.fn(),
+    goToRouter: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
     ...overrides,
   }
 }
@@ -175,7 +185,7 @@ describe('RoutersManagement Component', () => {
     expect(within(authRow).queryByText('Online')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /test connection for online router/i }))
-    expect(fleet.testRouterConnection).toHaveBeenCalledWith('r-online')
+    expect(fleet.checkRouterReadiness).toHaveBeenCalledWith('r-online')
 
     fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
     expect(fleet.refreshRouters).toHaveBeenCalledTimes(1)
@@ -212,6 +222,11 @@ describe('RoutersManagement Component', () => {
           antiShare: false,
           submitting: false,
           submitError: null,
+        },
+        readiness: {
+          status: 'idle' as const,
+          result: null,
+          error: null,
         },
       },
     })
@@ -344,6 +359,11 @@ describe('RoutersManagement Component', () => {
           submitting: false,
           submitError: null,
         },
+        readiness: {
+          status: 'idle' as const,
+          result: null,
+          error: null,
+        },
       },
     })
     vi.mocked(useRouterFleet).mockReturnValue(fleet)
@@ -414,6 +434,11 @@ describe('RoutersManagement Component', () => {
           submitting: false,
           submitError: null,
         },
+        readiness: {
+          status: 'idle' as const,
+          result: null,
+          error: null,
+        },
       },
     })
     vi.mocked(useRouterFleet).mockReturnValue(fleet)
@@ -431,5 +456,49 @@ describe('RoutersManagement Component', () => {
       expect(submitHotspotConfiguration).toHaveBeenCalledTimes(1)
       expect(toast.success).toHaveBeenCalledWith('Hotspot configured on router')
     })
+  })
+
+  it('displays structured 5-check Router Readiness feedback and highlighted row in the fleet table', () => {
+    const fleet = createMockFleetHook({
+      highlightedRouterId: 'router-1',
+      rows: [
+        makeRow(sampleRouters[0], 'unconfigured', {
+          status: 'unconfigured',
+          ready: false,
+          boardModel: 'RB750Gr3',
+          routerOsVersion: '7.16.2 (stable)',
+          message: 'login.html missing',
+          checks: {
+            tunnel: { passed: true, detail: 'WireGuard tunnel active' },
+            api: {
+              passed: true,
+              detail: 'Connected to RB750Gr3 (RouterOS 7.16.2 (stable))',
+              boardModel: 'RB750Gr3',
+              routerOsVersion: '7.16.2 (stable)',
+            },
+            hotspot: { passed: true, detail: 'majal-hotspot active' },
+            redirect: { passed: true, detail: 'Walled garden allows portal' },
+            loginPage: { passed: false, detail: 'login.html missing' },
+          },
+        }),
+        makeRow(sampleRouters[1], 'inactive'),
+      ],
+    })
+    vi.mocked(useRouterFleet).mockReturnValue(fleet)
+
+    render(<RoutersManagement />)
+
+    const table = screen.getByRole('table')
+    expect(within(table).getByText('Unconfigured')).toBeInTheDocument()
+    expect(within(table).getByText('WireGuard Tunnel')).toBeInTheDocument()
+    expect(within(table).getByText('RouterOS API')).toBeInTheDocument()
+    expect(within(table).getByText('Hotspot')).toBeInTheDocument()
+    expect(within(table).getByText('Captive Portal Redirect')).toBeInTheDocument()
+    expect(within(table).getByText('Login Page')).toBeInTheDocument()
+    expect(within(table).getAllByText('Pass')).toHaveLength(4)
+    expect(within(table).getAllByText('Fail')).toHaveLength(1)
+
+    const highlightedRow = screen.getByText('Nairobi Main').closest('tr')!
+    expect(highlightedRow).toHaveAttribute('data-highlighted', 'true')
   })
 })

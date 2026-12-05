@@ -968,4 +968,125 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       assert.equal(updated.antiShare, true);
     });
   });
+
+  describe('checkReadiness', () => {
+    test('throws RouterNotFoundError when router does not exist', async () => {
+      mockPrisma.router.findUnique = async () => null;
+      await assert.rejects(
+        async () => service.checkReadiness('missing-id'),
+        { message: 'Router not found' }
+      );
+    });
+
+    test('fails tunnel check and skips API/Hotspot/redirect/loginPage checks when WireGuard handshake is inactive', async () => {
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-wg-down',
+        wgPublicKey: 'wgDownKey=',
+        host: '10.250.0.10',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        hotspotPorts: ['ether2'],
+      });
+      fakeWireguard.setHandshake('wgDownKey=', null);
+
+      const result = await service.checkReadiness('r-wg-down');
+      assert.equal(result.success, false);
+      assert.equal(result.ready, false);
+      assert.equal(result.status, 'tunnel_offline');
+      assert.equal(result.checks.tunnel.passed, false);
+      assert.equal(result.checks.api.passed, false);
+      assert.equal(result.checks.hotspot.passed, false);
+      assert.equal(result.checks.redirect.passed, false);
+      assert.equal(result.checks.loginPage.passed, false);
+      assert.equal(result.boardModel, null);
+      assert.equal(result.routerOsVersion, null);
+    });
+
+    test('fails api check with auth_failed or unreachable when RouterOS API fails', async () => {
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-api-fail',
+        wgPublicKey: 'wgUpKey=',
+        host: '10.250.0.11',
+        port: 8728,
+        username: 'admin',
+        password: 'bad',
+        hotspotPorts: ['ether2'],
+      });
+      fakeWireguard.setHandshake('wgUpKey=', new Date());
+
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.setConnectError(new Error('cannot log in: invalid user name or password'));
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot);
+
+      const authRes = await customService.checkReadiness('r-api-fail');
+      assert.equal(authRes.success, false);
+      assert.equal(authRes.ready, false);
+      assert.equal(authRes.status, 'auth_failed');
+      assert.equal(authRes.checks.tunnel.passed, true);
+      assert.equal(authRes.checks.api.passed, false);
+      assert.equal(authRes.checks.hotspot.passed, false);
+
+      fakeHotspot.setConnectError(new Error('connect ETIMEDOUT 10.250.0.11:8728'));
+      const unreachRes = await customService.checkReadiness('r-api-fail');
+      assert.equal(unreachRes.success, false);
+      assert.equal(unreachRes.status, 'unreachable');
+      assert.equal(unreachRes.checks.tunnel.passed, true);
+      assert.equal(unreachRes.checks.api.passed, false);
+    });
+
+    test('returns unconfigured when tunnel + API pass but Hotspot, redirect, or loginPage fail, and online when all 5 pass', async () => {
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-ready',
+        wgPublicKey: 'wgReadyKey=',
+        host: '10.250.0.12',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        hotspotPorts: ['ether2', 'wlan1'],
+      });
+      fakeWireguard.setHandshake('wgReadyKey=', new Date());
+
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.setSystemResource('hAP ax^2', '7.16.2 (stable)');
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot, undefined, {
+        portalDomain: 'portal.majal.test',
+        apiDomain: 'api.majal.test',
+      });
+
+      const unconfigured = await customService.checkReadiness('r-ready');
+      assert.equal(unconfigured.success, false);
+      assert.equal(unconfigured.ready, false);
+      assert.equal(unconfigured.status, 'unconfigured');
+      assert.equal(unconfigured.boardModel, 'hAP ax^2');
+      assert.equal(unconfigured.routerOsVersion, '7.16.2 (stable)');
+      assert.equal(unconfigured.checks.tunnel.passed, true);
+      assert.equal(unconfigured.checks.api.passed, true);
+      assert.equal(unconfigured.checks.api.boardModel, 'hAP ax^2');
+      assert.equal(unconfigured.checks.api.routerOsVersion, '7.16.2 (stable)');
+      assert.equal(unconfigured.checks.hotspot.passed, false);
+      assert.equal(unconfigured.checks.redirect.passed, false);
+      assert.equal(unconfigured.checks.loginPage.passed, false);
+
+      await fakeHotspot.configureHotspot({
+        routerId: 'r-ready',
+        ports: ['ether2', 'wlan1'],
+        antiShare: true,
+        portalDomain: 'portal.majal.test',
+        apiDomain: 'api.majal.test',
+      });
+
+      const ready = await customService.checkReadiness('r-ready');
+      assert.equal(ready.success, true);
+      assert.equal(ready.ready, true);
+      assert.equal(ready.status, 'online');
+      assert.equal(ready.boardModel, 'hAP ax^2');
+      assert.equal(ready.routerOsVersion, '7.16.2 (stable)');
+      assert.equal(ready.checks.tunnel.passed, true);
+      assert.equal(ready.checks.api.passed, true);
+      assert.equal(ready.checks.hotspot.passed, true);
+      assert.equal(ready.checks.redirect.passed, true);
+      assert.equal(ready.checks.loginPage.passed, true);
+    });
+  });
 });

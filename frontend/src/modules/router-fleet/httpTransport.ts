@@ -6,7 +6,7 @@ import type {
   ProvisionScriptResponse,
   Router,
   RouterInterface,
-  TestConnectionResponse,
+  RouterReadinessResponse,
 } from '../../types'
 import type {
   DeleteRouterOutcome,
@@ -23,7 +23,7 @@ export type RouterFleetAdminApi = {
   deleteRouter: (
     id: string
   ) => Promise<ApiResponse<unknown> & { message?: unknown }>
-  testRouterConnection: (id: string) => Promise<TestConnectionResponse>
+  checkRouterReadiness: (id: string) => Promise<RouterReadinessResponse>
   getProvisionScript: (id: string) => Promise<ProvisionScriptResponse>
   getRouterInterfaces: (id: string) => Promise<ApiResponse<RouterInterface[]> | RouterInterface[]>
   configureHotspot: (
@@ -121,6 +121,7 @@ function nonEmptyText(value: unknown): string | undefined {
 }
 
 const DIAGNOSTIC_ERROR_FALLBACKS = {
+  unconfigured: 'Hotspot or Captive Portal setup incomplete',
   tunnel_offline: 'WireGuard tunnel offline (pending setup script execution)',
   auth_failed: 'Authentication failed',
   unreachable: 'Router unreachable',
@@ -128,11 +129,19 @@ const DIAGNOSTIC_ERROR_FALLBACKS = {
 
 type DiagnosticErrorStatus = keyof typeof DIAGNOSTIC_ERROR_FALLBACKS
 
-function normalizeDiagnosticResponse(response: TestConnectionResponse): TunnelDiagnosticResult {
+function normalizeDiagnosticResponse(response: RouterReadinessResponse): TunnelDiagnosticResult {
+  const boardModel = response.boardModel ?? null
+  const routerOsVersion = response.routerOsVersion ?? null
+  const checksPatch = response.checks !== undefined ? { checks: response.checks } : {}
+
   if (response.status === 'online' || (response.success && !response.status)) {
     return {
       status: 'online',
       message: nonEmptyText(response.message) ?? 'Router online',
+      ready: response.ready ?? true,
+      boardModel,
+      routerOsVersion,
+      ...checksPatch,
     }
   }
   const errorMessage = nonEmptyText(response.error) ?? nonEmptyText(response.message)
@@ -141,11 +150,19 @@ function normalizeDiagnosticResponse(response: TestConnectionResponse): TunnelDi
     return {
       status,
       message: errorMessage ?? DIAGNOSTIC_ERROR_FALLBACKS[status],
+      ready: response.ready ?? false,
+      boardModel,
+      routerOsVersion,
+      ...checksPatch,
     }
   }
   return {
     status: 'unreachable',
     message: errorMessage ?? 'Connection failed',
+    ready: response.ready ?? false,
+    boardModel,
+    routerOsVersion,
+    ...checksPatch,
   }
 }
 
@@ -192,14 +209,15 @@ export function createHttpRouterFleetTransport(
       }
     },
 
-    async testRouterConnection(id: string): Promise<TunnelDiagnosticResult> {
+    async checkRouterReadiness(id: string): Promise<TunnelDiagnosticResult> {
       try {
-        const response = await api.testRouterConnection(id)
+        const response = await api.checkRouterReadiness(id)
         return normalizeDiagnosticResponse(response)
       } catch (error) {
         return {
           status: 'unreachable',
           message: extractError(error, 'Network error').message,
+          ready: false,
         }
       }
     },
