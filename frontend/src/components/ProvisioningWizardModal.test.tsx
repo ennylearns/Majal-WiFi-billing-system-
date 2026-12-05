@@ -28,6 +28,15 @@ describe('ProvisioningWizardModal', () => {
       diagnosticStatus: null,
       message: null,
     },
+    configure: {
+      interfaces: [],
+      interfacesLoading: false,
+      interfacesError: null,
+      selectedPorts: [],
+      antiShare: false,
+      submitting: false,
+      submitError: null,
+    },
   }
 
   const mockRouter = {
@@ -54,6 +63,10 @@ describe('ProvisioningWizardModal', () => {
     onRetry: vi.fn(),
     onCopy: vi.fn(),
     onContinue: vi.fn(),
+    onRetryInterfaces: vi.fn(),
+    onTogglePort: vi.fn(),
+    onToggleAntiShare: vi.fn(),
+    onFinishSetup: vi.fn(),
   }
 
   it('does not render when wizard is closed', () => {
@@ -220,9 +233,13 @@ describe('ProvisioningWizardModal', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('renders clean placeholders for Step 3 Configure and Step 4 Done', () => {
-    const onContinue = vi.fn()
+  it('renders Step 3 Configure with interface discovery, WAN lockout guard, overwrite warning, Anti-Share switch, and Finish setup gating, plus Step 4 placeholder', () => {
+    const onRetryInterfaces = vi.fn()
+    const onTogglePort = vi.fn()
+    const onToggleAntiShare = vi.fn()
+    const onFinishSetup = vi.fn()
     const onClose = vi.fn()
+
     const { rerender } = render(
       <ProvisioningWizardModal
         {...baseProps}
@@ -231,15 +248,117 @@ describe('ProvisioningWizardModal', () => {
           step: 'configure',
           router: mockRouter,
           checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
+          configure: {
+            ...baseWizard.configure,
+            interfacesLoading: true,
+          },
         }}
-        onContinue={onContinue}
+        onRetryInterfaces={onRetryInterfaces}
         onClose={onClose}
       />
     )
 
     expect(screen.getByRole('heading', { name: /configure hotspot/i })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
-    expect(onContinue).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(/inspecting live router interfaces/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /finish setup/i })).toBeDisabled()
+
+    rerender(
+      <ProvisioningWizardModal
+        {...baseProps}
+        wizard={{
+          ...baseWizard,
+          step: 'configure',
+          router: mockRouter,
+          checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
+          configure: {
+            ...baseWizard.configure,
+            interfacesError: 'RouterOS API unreachable',
+          },
+        }}
+        onRetryInterfaces={onRetryInterfaces}
+        onClose={onClose}
+      />
+    )
+
+    expect(screen.getByText('RouterOS API unreachable')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    expect(onRetryInterfaces).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <ProvisioningWizardModal
+        {...baseProps}
+        wizard={{
+          ...baseWizard,
+          step: 'configure',
+          router: mockRouter,
+          checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
+          configure: {
+            ...baseWizard.configure,
+            interfaces: [
+              { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+              { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+              { name: 'wlan1', type: 'wlan', running: false, isWan: false, currentBridge: null },
+            ],
+            selectedPorts: [],
+            antiShare: false,
+          },
+        }}
+        onTogglePort={onTogglePort}
+        onToggleAntiShare={onToggleAntiShare}
+        onFinishSetup={onFinishSetup}
+        onClose={onClose}
+      />
+    )
+
+    expect(screen.getByText(/overwrites prior/i)).toBeInTheDocument()
+    expect(screen.getByText('WAN')).toBeInTheDocument()
+    expect(screen.getAllByText('Up').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('Down')).toBeInTheDocument()
+
+    const wanCheckbox = screen.getByRole('checkbox', { name: /ether1/i })
+    expect(wanCheckbox).toBeDisabled()
+
+    const ether2Checkbox = screen.getByRole('checkbox', { name: /ether2/i })
+    expect(ether2Checkbox).toBeEnabled()
+    fireEvent.click(ether2Checkbox)
+    expect(onTogglePort).toHaveBeenCalledWith('ether2')
+
+    const antiShareSwitch = screen.getByRole('switch', { name: /anti-share/i })
+    expect(antiShareSwitch).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(antiShareSwitch)
+    expect(onToggleAntiShare).toHaveBeenCalledWith(true)
+
+    expect(screen.getByRole('button', { name: /finish setup/i })).toBeDisabled()
+
+    rerender(
+      <ProvisioningWizardModal
+        {...baseProps}
+        wizard={{
+          ...baseWizard,
+          step: 'configure',
+          router: mockRouter,
+          checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
+          configure: {
+            ...baseWizard.configure,
+            interfaces: [
+              { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+              { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+            ],
+            selectedPorts: ['ether2'],
+            antiShare: true,
+          },
+        }}
+        onTogglePort={onTogglePort}
+        onToggleAntiShare={onToggleAntiShare}
+        onFinishSetup={onFinishSetup}
+        onClose={onClose}
+      />
+    )
+
+    const finishBtn = screen.getByRole('button', { name: /finish setup/i })
+    expect(finishBtn).toBeEnabled()
+    fireEvent.click(finishBtn)
+    expect(onFinishSetup).toHaveBeenCalledTimes(1)
 
     rerender(
       <ProvisioningWizardModal
@@ -250,7 +369,6 @@ describe('ProvisioningWizardModal', () => {
           router: mockRouter,
           checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
         }}
-        onContinue={onContinue}
         onClose={onClose}
       />
     )

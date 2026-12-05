@@ -160,8 +160,24 @@ export interface Router {
   tunnelConnected?: boolean
   lastHandshakeAt?: string | null
   provisioningStatus?: RouterProvisioningStatus
+  hotspotPorts?: string[]
+  antiShare?: boolean
+  configuredAt?: string | null
   createdAt: string
   updatedAt: string
+}
+
+export interface RouterInterface {
+  name: string
+  type: string
+  running: boolean
+  isWan: boolean
+  currentBridge: string | null
+}
+
+export interface ConfigureHotspotPayload {
+  ports: string[]
+  antiShare: boolean
 }
 
 export type RouterDiagnosticStatus = 'online' | 'tunnel_offline' | 'auth_failed' | 'unreachable'

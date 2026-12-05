@@ -38,8 +38,11 @@ model Router {
   wgPublicKey  String?
   wgPrivateKey String?
   wgTunnelIp   String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  hotspotPorts String[]  @default([])
+  antiShare    Boolean   @default(false)
+  configuredAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   plans       Plan[]
   sessions    Session[]

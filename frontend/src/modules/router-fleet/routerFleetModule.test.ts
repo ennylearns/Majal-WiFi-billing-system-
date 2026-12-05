@@ -9,7 +9,12 @@ import type {
   TunnelDiagnosticResult,
   UpdateRouterData,
 } from './types'
-import type { CreateRouterData, Router } from '../../types'
+import type {
+  ConfigureHotspotPayload,
+  CreateRouterData,
+  Router,
+  RouterInterface,
+} from '../../types'
 
 const routerA: Router = {
   id: 'router-1',
@@ -45,6 +50,8 @@ function createMemoryTransport(overrides?: {
   deleteRouter?: (id: string) => Promise<DeleteRouterOutcome>
   testRouterConnection?: (id: string) => Promise<TunnelDiagnosticResult>
   getProvisionScript?: (id: string) => Promise<ProvisioningScriptPayload>
+  getRouterInterfaces?: (id: string) => Promise<RouterInterface[]>
+  configureHotspot?: (id: string, payload: ConfigureHotspotPayload) => Promise<Router>
 }) {
   let storedRouters = [...(overrides?.routers ?? [routerA, routerB])]
   const createCalls: CreateRouterData[] = []
@@ -52,6 +59,8 @@ function createMemoryTransport(overrides?: {
   const deleteCalls: string[] = []
   const testCalls: string[] = []
   const provisionCalls: string[] = []
+  const interfaceCalls: string[] = []
+  const configureCalls: Array<{ id: string; payload: ConfigureHotspotPayload }> = []
   let getCalls = 0
 
   const transport: RouterFleetTransport = {
@@ -117,6 +126,35 @@ function createMemoryTransport(overrides?: {
         oneLiner: `/tool fetch url="https://api.majal.test/${id}.rsc"`,
       }
     },
+    async getRouterInterfaces(id) {
+      interfaceCalls.push(id)
+      if (overrides?.getRouterInterfaces) {
+        return overrides.getRouterInterfaces(id)
+      }
+      return [
+        { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+        { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+        { name: 'wlan1', type: 'wlan', running: false, isWan: false, currentBridge: null },
+      ]
+    },
+    async configureHotspot(id, payload) {
+      configureCalls.push({ id, payload })
+      if (overrides?.configureHotspot) {
+        const updated = await overrides.configureHotspot(id, payload)
+        storedRouters = storedRouters.map((r) => (r.id === id ? updated : r))
+        return updated
+      }
+      const existing = storedRouters.find((r) => r.id === id) ?? routerA
+      const updated: Router = {
+        ...existing,
+        id,
+        hotspotPorts: [...payload.ports],
+        antiShare: payload.antiShare,
+        configuredAt: '2026-12-05T12:00:00.000Z',
+      }
+      storedRouters = storedRouters.map((r) => (r.id === id ? updated : r))
+      return updated
+    },
   }
 
   return {
@@ -126,6 +164,8 @@ function createMemoryTransport(overrides?: {
     deleteCalls,
     testCalls,
     provisionCalls,
+    interfaceCalls,
+    configureCalls,
     getGetCalls: () => getCalls,
     setStoredRouters: (next: Router[]) => {
       storedRouters = next
@@ -729,6 +769,15 @@ describe('routerFleetModule', () => {
         diagnosticStatus: null,
         message: null,
       },
+      configure: {
+        interfaces: [],
+        interfacesLoading: false,
+        interfacesError: null,
+        selectedPorts: [],
+        antiShare: false,
+        submitting: false,
+        submitError: null,
+      },
     })
 
     mod.closeProvisioning()
@@ -978,5 +1027,98 @@ describe('routerFleetModule', () => {
     expect(disposeClock.getPendingTimers()).toHaveLength(1)
     disposeMod.dispose()
     expect(disposeClock.getPendingTimers()).toHaveLength(0)
+  })
+
+  it('auto-fetches interfaces on Step 3, blocks WAN port selection, retries interface errors, and submits Hotspot configuration to advance to Step 4', async () => {
+    let ifaceAttempt = 0
+    let failConfigureOnce = true
+    const harness = createMemoryTransport({
+      routers: [routerB],
+      testRouterConnection: async () => ({ status: 'online', message: 'Connected' }),
+      getRouterInterfaces: async () => {
+        ifaceAttempt += 1
+        if (ifaceAttempt === 1) {
+          throw new Error('RouterOS API timed out')
+        }
+        return [
+          { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+          { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+          { name: 'wlan1', type: 'wlan', running: true, isWan: false, currentBridge: null },
+        ]
+      },
+      configureHotspot: async (id, payload) => {
+        if (failConfigureOnce) {
+          failConfigureOnce = false
+          throw new Error('Bridge update failed')
+        }
+        return {
+          ...routerB,
+          id,
+          hotspotPorts: payload.ports,
+          antiShare: payload.antiShare,
+          configuredAt: '2026-12-05T12:00:00.000Z',
+        }
+      },
+    })
+    const fakeClock = createFakeClock()
+    const mod = createTestModule(harness.transport, { clock: fakeClock.clock })
+    await mod.loadRouters()
+    await mod.openProvisioning(routerB)
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve()
+      }
+    }
+
+    fakeClock.runLatestTimer()
+    await flushMicrotasks()
+    expect(mod.getSnapshot().wizard.checkIn.status).toBe('connected')
+
+    expect(mod.continueWizard()).toBe(true)
+    expect(mod.getSnapshot().wizard.step).toBe('configure')
+    await flushMicrotasks()
+
+    expect(harness.interfaceCalls).toEqual(['router-2'])
+    expect(mod.getSnapshot().wizard.configure.interfacesLoading).toBe(false)
+    expect(mod.getSnapshot().wizard.configure.interfacesError).toBe('RouterOS API timed out')
+
+    const retryResult = await mod.loadWizardInterfaces()
+    expect(retryResult.ok).toBe(true)
+    expect(mod.getSnapshot().wizard.configure.interfacesError).toBeNull()
+    expect(mod.getSnapshot().wizard.configure.interfaces).toHaveLength(3)
+
+    mod.toggleHotspotPort('ether1')
+    expect(mod.getSnapshot().wizard.configure.selectedPorts).toEqual([])
+
+    const emptySubmit = await mod.submitHotspotConfiguration()
+    expect(emptySubmit).toEqual({
+      ok: false,
+      error: 'Select at least one customer-facing port',
+    })
+    expect(mod.getSnapshot().wizard.configure.submitError).toBe(
+      'Select at least one customer-facing port'
+    )
+
+    mod.toggleHotspotPort('ether2')
+    mod.toggleHotspotPort('wlan1')
+    mod.setWizardAntiShare(true)
+    expect(mod.getSnapshot().wizard.configure.selectedPorts).toEqual(['ether2', 'wlan1'])
+    expect(mod.getSnapshot().wizard.configure.antiShare).toBe(true)
+
+    const failedSubmit = await mod.submitHotspotConfiguration()
+    expect(failedSubmit).toEqual({ ok: false, error: 'Bridge update failed' })
+    expect(mod.getSnapshot().wizard.step).toBe('configure')
+    expect(mod.getSnapshot().wizard.configure.submitError).toBe('Bridge update failed')
+
+    const okSubmit = await mod.submitHotspotConfiguration()
+    expect(okSubmit.ok).toBe(true)
+    expect(harness.configureCalls).toEqual([
+      { id: 'router-2', payload: { ports: ['ether2', 'wlan1'], antiShare: true } },
+      { id: 'router-2', payload: { ports: ['ether2', 'wlan1'], antiShare: true } },
+    ])
+    expect(mod.getSnapshot().wizard.step).toBe('done')
+    expect(mod.getSnapshot().routers[0].hotspotPorts).toEqual(['ether2', 'wlan1'])
+    expect(mod.getSnapshot().routers[0].antiShare).toBe(true)
   })
 })

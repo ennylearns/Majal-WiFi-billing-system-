@@ -135,6 +135,10 @@ const RoutersManagement: React.FC = () => {
     retryProvisioning,
     copyProvisioning,
     continueWizard,
+    loadWizardInterfaces,
+    toggleHotspotPort,
+    setWizardAntiShare,
+    submitHotspotConfiguration,
   } = useRouterFleet({ onLoadError: handleLoadError })
 
   const handleOpenCreate = () => {
@@ -187,6 +191,15 @@ const RoutersManagement: React.FC = () => {
         ? 'Quick setup command copied to clipboard'
         : 'Provisioning script copied to clipboard'
     )
+  }
+
+  const handleFinishHotspotSetup = async () => {
+    const result = await submitHotspotConfiguration()
+    if (!result.ok) {
+      toast.error(result.error)
+      return
+    }
+    toast.success('Hotspot configured on router')
   }
 
   const handleDelete = async (router: Router) => {
@@ -458,6 +471,10 @@ const RoutersManagement: React.FC = () => {
         onRetry={() => void handleRetryProvisioning()}
         onCopy={(target) => void handleCopyProvisioning(target)}
         onContinue={() => void continueWizard()}
+        onRetryInterfaces={() => void loadWizardInterfaces()}
+        onTogglePort={toggleHotspotPort}
+        onToggleAntiShare={setWizardAntiShare}
+        onFinishSetup={() => void handleFinishHotspotSetup()}
       />
     </div>
   )

@@ -1,7 +1,9 @@
 import type { CreateRouterData, Router } from '../../types'
 import type {
+  ConfigureHotspotResult,
   CopyProvisioningResult,
   DeleteRouterResult,
+  LoadInterfacesResult,
   LoadProvisioningResult,
   LoadRoutersResult,
   ProvisioningCopyTarget,
@@ -20,6 +22,7 @@ import type {
   UnifiedRouterStatus,
   UpdateRouterData,
   WizardCheckInState,
+  WizardConfigureState,
 } from './types'
 
 export interface RouterFleetModuleDeps {
@@ -48,6 +51,16 @@ const INITIAL_CHECKIN: WizardCheckInState = {
   message: null,
 }
 
+const INITIAL_CONFIGURE: WizardConfigureState = {
+  interfaces: [],
+  interfacesLoading: false,
+  interfacesError: null,
+  selectedPorts: [],
+  antiShare: false,
+  submitting: false,
+  submitError: null,
+}
+
 const INITIAL_WIZARD: ProvisioningWizardState = {
   open: false,
   step: 'identify',
@@ -59,6 +72,7 @@ const INITIAL_WIZARD: ProvisioningWizardState = {
   submitError: null,
   copiedTarget: null,
   checkIn: INITIAL_CHECKIN,
+  configure: INITIAL_CONFIGURE,
 }
 
 const INITIAL_SNAPSHOT: RouterFleetSnapshot = {
@@ -224,6 +238,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
   let copyResetCancel: (() => void) | null = null
   let checkInPollCancel: (() => void) | null = null
   let provisioningRequestId = 0
+  let interfacesRequestId = 0
   let checkInPollSessionId = 0
 
   function bumpRouterTestVersion(routerId: string): number {
@@ -367,6 +382,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
     cancelCopyResetTimer()
     stopCheckInPolling()
     provisioningRequestId += 1
+    interfacesRequestId += 1
     const requestId = provisioningRequestId
     const pollSessionId = checkInPollSessionId
     const target = toProvisioningTarget(router)
@@ -386,6 +402,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
         submitError: null,
         copiedTarget: null,
         checkIn: INITIAL_CHECKIN,
+        configure: INITIAL_CONFIGURE,
       },
     })
     try {
@@ -457,6 +474,77 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
     }
   }
 
+  async function loadInterfacesForTarget(routerId: string): Promise<LoadInterfacesResult> {
+    if (disposed) {
+      return { ok: false, error: 'Module disposed' }
+    }
+    interfacesRequestId += 1
+    const requestId = interfacesRequestId
+    commit({
+      wizard: {
+        ...snapshot.wizard,
+        configure: {
+          ...snapshot.wizard.configure,
+          interfacesLoading: true,
+          interfacesError: null,
+        },
+      },
+    })
+    try {
+      const interfaces = await deps.transport.getRouterInterfaces(routerId)
+      if (
+        disposed ||
+        requestId !== interfacesRequestId ||
+        !snapshot.wizard.open ||
+        snapshot.wizard.step !== 'configure' ||
+        snapshot.wizard.router?.id !== routerId
+      ) {
+        return { ok: false, error: 'Interface discovery cancelled' }
+      }
+      const allowedNames = new Set(
+        interfaces.filter((iface) => !iface.isWan).map((iface) => iface.name)
+      )
+      const filteredSelected = snapshot.wizard.configure.selectedPorts.filter((port) =>
+        allowedNames.has(port)
+      )
+      commit({
+        wizard: {
+          ...snapshot.wizard,
+          configure: {
+            ...snapshot.wizard.configure,
+            interfaces,
+            interfacesLoading: false,
+            interfacesError: null,
+            selectedPorts: filteredSelected,
+          },
+        },
+      })
+      return { ok: true, interfaces }
+    } catch (error) {
+      if (
+        disposed ||
+        requestId !== interfacesRequestId ||
+        !snapshot.wizard.open ||
+        snapshot.wizard.step !== 'configure' ||
+        snapshot.wizard.router?.id !== routerId
+      ) {
+        return { ok: false, error: 'Interface discovery cancelled' }
+      }
+      const message = getErrorMessage(error, 'Failed to inspect router interfaces')
+      commit({
+        wizard: {
+          ...snapshot.wizard,
+          configure: {
+            ...snapshot.wizard.configure,
+            interfacesLoading: false,
+            interfacesError: message,
+          },
+        },
+      })
+      return { ok: false, error: message }
+    }
+  }
+
   return {
     getSnapshot() {
       return snapshot
@@ -472,6 +560,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
     dispose() {
       disposed = true
       provisioningRequestId += 1
+      interfacesRequestId += 1
       cancelCopyResetTimer()
       stopCheckInPolling()
       listeners.clear()
@@ -492,6 +581,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       cancelCopyResetTimer()
       stopCheckInPolling()
       provisioningRequestId += 1
+      interfacesRequestId += 1
       commit({
         modalOpen: false,
         modalMode: 'create',
@@ -723,6 +813,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
         return
       }
       provisioningRequestId += 1
+      interfacesRequestId += 1
       cancelCopyResetTimer()
       stopCheckInPolling()
       commit({
@@ -791,12 +882,24 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
           return false
         }
         stopCheckInPolling()
+        const routerId = snapshot.wizard.router?.id
+        const matchedRouter = routerId
+          ? snapshot.routers.find((r) => r.id === routerId)
+          : undefined
         commit({
           wizard: {
             ...snapshot.wizard,
             step: 'configure',
+            configure: {
+              ...INITIAL_CONFIGURE,
+              selectedPorts: matchedRouter?.hotspotPorts ? [...matchedRouter.hotspotPorts] : [],
+              antiShare: Boolean(matchedRouter?.antiShare),
+            },
           },
         })
+        if (routerId) {
+          void loadInterfacesForTarget(routerId)
+        }
         return true
       }
       if (snapshot.wizard.step === 'configure') {
@@ -809,6 +912,157 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
         return true
       }
       return false
+    },
+
+    loadWizardInterfaces() {
+      const routerId = snapshot.wizard.router?.id
+      if (disposed || !snapshot.wizard.open || !routerId) {
+        return Promise.resolve({ ok: false, error: 'No router selected for configuration' })
+      }
+      return loadInterfacesForTarget(routerId)
+    },
+
+    toggleHotspotPort(portName: string) {
+      if (
+        disposed ||
+        !snapshot.wizard.open ||
+        snapshot.wizard.step !== 'configure' ||
+        snapshot.wizard.configure.submitting
+      ) {
+        return
+      }
+      const targetIface = snapshot.wizard.configure.interfaces.find(
+        (iface) => iface.name === portName
+      )
+      if (targetIface?.isWan) {
+        return
+      }
+      const current = snapshot.wizard.configure.selectedPorts
+      const next = current.includes(portName)
+        ? current.filter((port) => port !== portName)
+        : [...current, portName]
+      commit({
+        wizard: {
+          ...snapshot.wizard,
+          configure: {
+            ...snapshot.wizard.configure,
+            selectedPorts: next,
+            submitError: null,
+          },
+        },
+      })
+    },
+
+    setWizardAntiShare(enabled: boolean) {
+      if (
+        disposed ||
+        !snapshot.wizard.open ||
+        snapshot.wizard.step !== 'configure' ||
+        snapshot.wizard.configure.submitting
+      ) {
+        return
+      }
+      commit({
+        wizard: {
+          ...snapshot.wizard,
+          configure: {
+            ...snapshot.wizard.configure,
+            antiShare: enabled,
+            submitError: null,
+          },
+        },
+      })
+    },
+
+    async submitHotspotConfiguration(): Promise<ConfigureHotspotResult> {
+      const routerId = snapshot.wizard.router?.id
+      if (
+        disposed ||
+        !snapshot.wizard.open ||
+        snapshot.wizard.step !== 'configure' ||
+        !routerId ||
+        snapshot.wizard.configure.submitting
+      ) {
+        return { ok: false, error: 'Hotspot configuration unavailable' }
+      }
+      const wanPorts = new Set(
+        snapshot.wizard.configure.interfaces
+          .filter((iface) => iface.isWan)
+          .map((iface) => iface.name)
+      )
+      const validPorts = snapshot.wizard.configure.selectedPorts.filter(
+        (port) => !wanPorts.has(port)
+      )
+      if (validPorts.length === 0) {
+        const message = 'Select at least one customer-facing port'
+        commit({
+          wizard: {
+            ...snapshot.wizard,
+            configure: {
+              ...snapshot.wizard.configure,
+              submitError: message,
+            },
+          },
+        })
+        return { ok: false, error: message }
+      }
+
+      const antiShare = snapshot.wizard.configure.antiShare
+      commit({
+        wizard: {
+          ...snapshot.wizard,
+          configure: {
+            ...snapshot.wizard.configure,
+            submitting: true,
+            submitError: null,
+          },
+        },
+      })
+
+      try {
+        const updated = await deps.transport.configureHotspot(routerId, {
+          ports: validPorts,
+          antiShare,
+        })
+        if (disposed || !snapshot.wizard.open || snapshot.wizard.router?.id !== routerId) {
+          return { ok: false, error: 'Configuration cancelled' }
+        }
+        const nextRouters = snapshot.routers.map((item) =>
+          item.id === routerId ? updated : item
+        )
+        commit({
+          routers: nextRouters,
+          wizard: {
+            ...snapshot.wizard,
+            step: 'done',
+            configure: {
+              ...snapshot.wizard.configure,
+              selectedPorts: updated.hotspotPorts ? [...updated.hotspotPorts] : validPorts,
+              antiShare: Boolean(updated.antiShare ?? antiShare),
+              submitting: false,
+              submitError: null,
+            },
+          },
+        })
+        await syncFleetAfterMutation(nextRouters)
+        return { ok: true, router: updated }
+      } catch (error) {
+        if (disposed || !snapshot.wizard.open || snapshot.wizard.router?.id !== routerId) {
+          return { ok: false, error: 'Configuration cancelled' }
+        }
+        const message = getErrorMessage(error, 'Failed to configure hotspot')
+        commit({
+          wizard: {
+            ...snapshot.wizard,
+            configure: {
+              ...snapshot.wizard.configure,
+              submitting: false,
+              submitError: message,
+            },
+          },
+        })
+        return { ok: false, error: message }
+      }
     },
   }
 }

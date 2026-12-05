@@ -244,6 +244,234 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     assert.equal(client.formatSpeedLimit('2M', '5M'), '2M/5M');
     assert.equal(client.formatSessionTimeout(0.5), '1800s');
   });
+
+  test('listInterfaces returns Ethernet and wireless interfaces with running state, bridge membership, and auto-detected WAN', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set('/interface/print', [
+      { '.id': '*1', name: 'ether1', type: 'ether', running: 'true' },
+      { '.id': '*2', name: 'ether2', type: 'ether', running: 'true' },
+      { '.id': '*3', name: 'ether3', type: 'ether', running: 'false' },
+      { '.id': '*4', name: 'wlan1', type: 'wlan', running: 'true' },
+      { '.id': '*5', name: 'bridge-local', type: 'bridge', running: 'true' },
+      { '.id': '*6', name: 'wg-majal', type: 'wg', running: 'true' },
+    ]);
+    transport.responses.set('/interface/bridge/port/print', [
+      { '.id': '*B1', interface: 'ether2', bridge: 'bridge-local' },
+      { '.id': '*B2', interface: 'ether3', bridge: 'bridge-wan' },
+    ]);
+    transport.responses.set('/ip/route/print', [
+      { '.id': '*R1', 'dst-address': '0.0.0.0/0', gateway: '192.168.1.1', 'immediate-gw': '192.168.1.1%ether1', disabled: 'false' },
+      { '.id': '*R2', 'dst-address': '10.0.0.0/24', gateway: 'ether2', disabled: 'false' },
+    ]);
+    transport.responses.set('/ip/dhcp-client/print', [
+      { '.id': '*D1', interface: 'bridge-wan', status: 'bound', disabled: 'false' },
+    ]);
+
+    const client = new MikrotikHotspot(credentials, transport);
+    const interfaces = await client.listInterfaces();
+
+    assert.deepEqual(interfaces, [
+      { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+      { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge-local' },
+      { name: 'ether3', type: 'ether', running: false, isWan: true, currentBridge: 'bridge-wan' },
+      { name: 'wlan1', type: 'wlan', running: true, isWan: false, currentBridge: null },
+    ]);
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+  });
+
+  test('configureHotspot builds bridge, IP, DHCP, NAT, hotspot, walled garden, login.html, and Anti-Share from scratch', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set('/interface/bridge/port/print', [
+      { '.id': '*BP2', interface: 'ether2', bridge: 'bridge-old' },
+    ]);
+    transport.responses.set('/file/print', [
+      { '.id': '*F0', name: 'flash/hotspot', type: 'directory' },
+    ]);
+    transport.responses.set('/ip/hotspot/user/profile/print', [
+      { '.id': '*UP0', name: 'default', 'shared-users': 'unlimited' },
+    ]);
+
+    const client = new MikrotikHotspot(credentials, transport);
+    const result = await client.configureHotspot({
+      routerId: 'r-123',
+      ports: ['ether2', 'wlan1'],
+      antiShare: true,
+      portalDomain: 'https://wifi.majal.test/',
+      apiDomain: 'https://api.majal.test',
+    });
+
+    assert.deepEqual(result, {
+      bridgeName: 'bridge-majal-hotspot',
+      subnet: '10.5.50.0/24',
+      ports: ['ether2', 'wlan1'],
+      antiShare: true,
+    });
+
+    const findCmds = (cmd: string) => transport.commands.filter((c) => c.command === cmd);
+
+    assert.equal(findCmds('/interface/bridge/add').length, 1);
+    assert.deepEqual(findCmds('/interface/bridge/add')[0].params, [
+      '=name=bridge-majal-hotspot',
+      '=comment=majal-hotspot',
+    ]);
+    assert.deepEqual(findCmds('/interface/bridge/port/remove').map((c) => c.params), [
+      ['=.id=*BP2'],
+    ]);
+    assert.deepEqual(findCmds('/interface/bridge/port/add').map((c) => c.params), [
+      ['=bridge=bridge-majal-hotspot', '=interface=ether2', '=comment=majal-hotspot'],
+      ['=bridge=bridge-majal-hotspot', '=interface=wlan1', '=comment=majal-hotspot'],
+    ]);
+    assert.deepEqual(findCmds('/ip/address/add')[0].params, [
+      '=address=10.5.50.1/24',
+      '=interface=bridge-majal-hotspot',
+      '=network=10.5.50.0',
+      '=comment=majal-hotspot',
+    ]);
+    assert.deepEqual(findCmds('/ip/pool/add')[0].params, [
+      '=name=majal-hotspot-pool',
+      '=ranges=10.5.50.2-10.5.50.254',
+    ]);
+    assert.deepEqual(findCmds('/ip/dhcp-server/network/add')[0].params, [
+      '=address=10.5.50.0/24',
+      '=gateway=10.5.50.1',
+      '=dns-server=10.5.50.1,8.8.8.8',
+      '=comment=majal-hotspot',
+    ]);
+    assert.deepEqual(findCmds('/ip/dhcp-server/add')[0].params, [
+      '=name=majal-hotspot-dhcp',
+      '=interface=bridge-majal-hotspot',
+      '=address-pool=majal-hotspot-pool',
+      '=disabled=no',
+    ]);
+    assert.deepEqual(findCmds('/ip/firewall/nat/add')[0].params, [
+      '=chain=srcnat',
+      '=src-address=10.5.50.0/24',
+      '=action=masquerade',
+      '=comment=majal-hotspot-nat',
+    ]);
+    assert.deepEqual(findCmds('/ip/hotspot/profile/add')[0].params, [
+      '=name=majal-hotspot',
+      '=hotspot-address=10.5.50.1',
+      '=html-directory=flash/hotspot',
+      '=login-by=http-chap,http-pap',
+    ]);
+    assert.deepEqual(findCmds('/ip/hotspot/add')[0].params, [
+      '=name=majal-hotspot',
+      '=interface=bridge-majal-hotspot',
+      '=address-pool=majal-hotspot-pool',
+      '=profile=majal-hotspot',
+      '=disabled=no',
+    ]);
+    assert.deepEqual(
+      findCmds('/ip/hotspot/walled-garden/add').map((c) => c.params),
+      [
+        ['=dst-host=wifi.majal.test', '=action=allow', '=comment=majal-hotspot'],
+        ['=dst-host=api.majal.test', '=action=allow', '=comment=majal-hotspot'],
+        ['=dst-host=*bachs.io*', '=action=allow', '=comment=majal-hotspot'],
+      ]
+    );
+    const fileAdd = findCmds('/file/add')[0];
+    assert.ok(fileAdd);
+    assert.equal(fileAdd.params?.[0], '=name=flash/hotspot/login.html');
+    assert.ok(
+      fileAdd.params?.[1].includes(
+        'https://wifi.majal.test/?routerId=r-123&router=$(identity)&mac=$(mac)&ip=$(ip)'
+      )
+    );
+    assert.deepEqual(findCmds('/ip/hotspot/user/profile/set')[0].params, [
+      '=.id=*UP0',
+      '=shared-users=1',
+    ]);
+    assert.deepEqual(findCmds('/ip/firewall/mangle/add')[0].params, [
+      '=chain=postrouting',
+      '=out-interface=bridge-majal-hotspot',
+      '=action=change-ttl',
+      '=new-ttl=set:1',
+      '=passthrough=yes',
+      '=comment=majal-anti-share-ttl',
+    ]);
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+  });
+
+  test('configureHotspot is idempotent on re-run, detaches unchecked ports, and removes mangle rule when Anti-Share is disabled', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set('/interface/bridge/print', [
+      { '.id': '*BR1', name: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/interface/bridge/port/print', [
+      { '.id': '*BP2', interface: 'ether2', bridge: 'bridge-majal-hotspot' },
+      { '.id': '*BP4', interface: 'wlan1', bridge: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/ip/address/print', [
+      { '.id': '*IP1', address: '10.5.50.1/24', interface: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/ip/pool/print', [
+      { '.id': '*PL1', name: 'majal-hotspot-pool', ranges: '10.5.50.2-10.5.50.254' },
+    ]);
+    transport.responses.set('/ip/dhcp-server/network/print', [
+      { '.id': '*DN1', address: '10.5.50.0/24', gateway: '10.5.50.1', 'dns-server': '10.5.50.1,8.8.8.8' },
+    ]);
+    transport.responses.set('/ip/dhcp-server/print', [
+      { '.id': '*DS1', name: 'majal-hotspot-dhcp', interface: 'bridge-majal-hotspot', 'address-pool': 'majal-hotspot-pool', disabled: 'false' },
+    ]);
+    transport.responses.set('/ip/firewall/nat/print', [
+      { '.id': '*NAT1', chain: 'srcnat', 'src-address': '10.5.50.0/24', action: 'masquerade', comment: 'majal-hotspot-nat' },
+    ]);
+    transport.responses.set('/ip/hotspot/profile/print', [
+      { '.id': '*HP1', name: 'majal-hotspot', 'hotspot-address': '10.5.50.1', 'html-directory': 'hotspot', 'login-by': 'http-chap,http-pap' },
+    ]);
+    transport.responses.set('/ip/hotspot/print', [
+      { '.id': '*HS1', name: 'majal-hotspot', interface: 'bridge-majal-hotspot', 'address-pool': 'majal-hotspot-pool', profile: 'majal-hotspot', disabled: 'false' },
+    ]);
+    transport.responses.set('/ip/hotspot/walled-garden/print', [
+      { '.id': '*WG1', 'dst-host': 'wifi.majal.test', action: 'allow' },
+      { '.id': '*WG2', 'dst-host': '*bachs.io*', action: 'allow' },
+    ]);
+    transport.responses.set('/file/print', [
+      { '.id': '*F1', name: 'hotspot/login.html', contents: 'old' },
+    ]);
+    transport.responses.set('/ip/firewall/mangle/print', [
+      { '.id': '*M1', chain: 'postrouting', 'out-interface': 'bridge-majal-hotspot', action: 'change-ttl', 'new-ttl': 'set:1', comment: 'majal-anti-share-ttl' },
+    ]);
+
+    const client = new MikrotikHotspot(credentials, transport);
+    await client.configureHotspot({
+      routerId: 'r-123',
+      ports: ['wlan1'],
+      antiShare: false,
+      portalDomain: 'wifi.majal.test',
+      apiDomain: 'wifi.majal.test',
+    });
+
+    const cmds = transport.commands.map((c) => c.command);
+    assert.ok(!cmds.includes('/interface/bridge/add'));
+    assert.ok(!cmds.includes('/interface/bridge/port/add'));
+    assert.ok(!cmds.includes('/ip/address/add'));
+    assert.ok(!cmds.includes('/ip/pool/add'));
+    assert.ok(!cmds.includes('/ip/dhcp-server/network/add'));
+    assert.ok(!cmds.includes('/ip/dhcp-server/add'));
+    assert.ok(!cmds.includes('/ip/firewall/nat/add'));
+    assert.ok(!cmds.includes('/ip/hotspot/profile/add'));
+    assert.ok(!cmds.includes('/ip/hotspot/add'));
+    assert.ok(!cmds.includes('/ip/hotspot/walled-garden/add'));
+    assert.ok(!cmds.includes('/ip/firewall/mangle/add'));
+    assert.ok(!cmds.includes('/file/add'));
+
+    assert.deepEqual(
+      transport.commands.filter((c) => c.command === '/interface/bridge/port/remove').map((c) => c.params),
+      [['=.id=*BP2']]
+    );
+    assert.deepEqual(
+      transport.commands.filter((c) => c.command === '/ip/firewall/mangle/remove').map((c) => c.params),
+      [['=.id=*M1']]
+    );
+    const fileSet = transport.commands.find((c) => c.command === '/file/set');
+    assert.ok(fileSet);
+    assert.equal(fileSet?.params?.[0], '=.id=*F1');
+    assert.ok(fileSet?.params?.[1].includes('https://wifi.majal.test/?routerId=r-123'));
+  });
 });
 
 describe('FakeHotspot - In-Memory Hotspot Behavior', () => {

@@ -1,9 +1,11 @@
 import { adminAPI } from '../../services/api'
 import type {
   ApiResponse,
+  ConfigureHotspotPayload,
   CreateRouterData,
   ProvisionScriptResponse,
   Router,
+  RouterInterface,
   TestConnectionResponse,
 } from '../../types'
 import type {
@@ -23,6 +25,11 @@ export type RouterFleetAdminApi = {
   ) => Promise<ApiResponse<unknown> & { message?: unknown }>
   testRouterConnection: (id: string) => Promise<TestConnectionResponse>
   getProvisionScript: (id: string) => Promise<ProvisionScriptResponse>
+  getRouterInterfaces: (id: string) => Promise<ApiResponse<RouterInterface[]> | RouterInterface[]>
+  configureHotspot: (
+    id: string,
+    payload: ConfigureHotspotPayload
+  ) => Promise<ApiResponse<Router> | Router>
 }
 
 function getAxiosResponse(error: unknown): { status?: number; data?: unknown } | null {
@@ -213,6 +220,24 @@ export function createHttpRouterFleetTransport(
         return { script, oneLiner }
       } catch (error) {
         throw extractError(error, 'Failed to load provisioning script')
+      }
+    },
+
+    async getRouterInterfaces(id: string): Promise<RouterInterface[]> {
+      try {
+        const response = await api.getRouterInterfaces(id)
+        return unwrapListEnvelope(response, 'Failed to inspect router interfaces')
+      } catch (error) {
+        throw extractError(error, 'Failed to inspect router interfaces')
+      }
+    },
+
+    async configureHotspot(id: string, payload: ConfigureHotspotPayload): Promise<Router> {
+      try {
+        const response = await api.configureHotspot(id, payload)
+        return unwrapObjectEnvelope(response, 'Failed to configure hotspot')
+      } catch (error) {
+        throw extractError(error, 'Failed to configure hotspot')
       }
     },
   }

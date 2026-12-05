@@ -12,6 +12,8 @@ import type {
   PaginatedResponse,
   PaymentInitiateData,
   Router,
+  RouterInterface,
+  ConfigureHotspotPayload,
   PublicRouter,
   CreateRouterData,
   TestConnectionResponse,
@@ -162,6 +164,12 @@ export const adminAPI = {
 
   testRouterConnection: (id: string): Promise<TestConnectionResponse> =>
     privateApi.post(`/admin/routers/${id}/test-connection`).then(res => res.data),
+
+  getRouterInterfaces: (id: string): Promise<ApiResponse<RouterInterface[]>> =>
+    privateApi.get(`/admin/routers/${id}/interfaces`).then(res => res.data),
+
+  configureHotspot: (id: string, payload: ConfigureHotspotPayload): Promise<ApiResponse<Router>> =>
+    privateApi.post(`/admin/routers/${id}/configure-hotspot`, payload).then(res => res.data),
 
   getHealth: (): Promise<HealthCheckResponse> =>
     privateApi.get('/admin/health').then(res => res.data),

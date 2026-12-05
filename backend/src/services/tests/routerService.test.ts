@@ -827,4 +827,145 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       );
     });
   });
+
+  describe('getRouterInterfaces', () => {
+    test('throws Router not found when router is missing', async () => {
+      mockPrisma.router.findUnique = async () => null;
+      await assert.rejects(
+        async () => service.getRouterInterfaces('missing-id'),
+        { message: 'Router not found' }
+      );
+    });
+
+    test('returns live interfaces from HotspotClient with isWan flag', async () => {
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-ifaces',
+        host: '10.250.0.10',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+      });
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.seedInterfaces([
+        { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+        { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+        { name: 'wlan1', type: 'wlan', running: false, isWan: false, currentBridge: null },
+      ]);
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot);
+
+      const interfaces = await customService.getRouterInterfaces('r-ifaces');
+      assert.deepEqual(interfaces, [
+        { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+        { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+        { name: 'wlan1', type: 'wlan', running: false, isWan: false, currentBridge: null },
+      ]);
+    });
+  });
+
+  describe('configureHotspot', () => {
+    test('rejects empty ports, unknown ports, and WAN port without persisting', async () => {
+      let updateCalled = false;
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-cfg',
+        host: '10.250.0.10',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+      });
+      mockPrisma.router.update = async () => {
+        updateCalled = true;
+        return {};
+      };
+
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.seedInterfaces([
+        { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+        { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+      ]);
+
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot, undefined, {
+        portalDomain: 'portal.majal.test',
+        apiDomain: 'api.majal.test',
+      });
+
+      await assert.rejects(
+        async () => customService.configureHotspot('r-cfg', { ports: [], antiShare: false }),
+        /at least one/i
+      );
+
+      await assert.rejects(
+        async () => customService.configureHotspot('r-cfg', { ports: ['ether1', 'ether2'], antiShare: false }),
+        /WAN/i
+      );
+
+      await assert.rejects(
+        async () => customService.configureHotspot('r-cfg', { ports: ['ether99'], antiShare: false }),
+        /Unknown/i
+      );
+
+      assert.equal(updateCalled, false);
+      assert.equal(fakeHotspot.configureHotspotCalls.length, 0);
+    });
+
+    test('executes hotspot build with injected domains and persists hotspotPorts, antiShare, and configuredAt', async () => {
+      let persistedPatch: any;
+      mockPrisma.router.findUnique = async () => ({
+        id: 'r-cfg-ok',
+        name: 'Gateway 1',
+        location: 'HQ',
+        host: '10.250.0.11',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        hotspotPorts: [],
+        antiShare: false,
+        configuredAt: null,
+      });
+      mockPrisma.router.update = async ({ data }: any) => {
+        persistedPatch = data;
+        return {
+          id: 'r-cfg-ok',
+          name: 'Gateway 1',
+          location: 'HQ',
+          host: '10.250.0.11',
+          port: 8728,
+          username: 'admin',
+          password: 'pw',
+          ...data,
+        };
+      };
+
+      const fakeHotspot = new FakeHotspot();
+      fakeHotspot.seedInterfaces([
+        { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+        { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+        { name: 'wlan1', type: 'wlan', running: true, isWan: false, currentBridge: null },
+      ]);
+
+      const customService = new RouterService(mockPrisma, fakeWireguard, () => fakeHotspot, undefined, {
+        portalDomain: 'portal.majal.test',
+        apiDomain: 'api.majal.test',
+      });
+
+      const updated = await customService.configureHotspot('r-cfg-ok', {
+        ports: ['ether2', 'wlan1', 'ether2'],
+        antiShare: true,
+      });
+
+      assert.deepEqual(fakeHotspot.configureHotspotCalls, [
+        {
+          routerId: 'r-cfg-ok',
+          ports: ['ether2', 'wlan1'],
+          antiShare: true,
+          portalDomain: 'portal.majal.test',
+          apiDomain: 'api.majal.test',
+        },
+      ]);
+      assert.deepEqual(persistedPatch.hotspotPorts, ['ether2', 'wlan1']);
+      assert.equal(persistedPatch.antiShare, true);
+      assert.ok(persistedPatch.configuredAt instanceof Date);
+      assert.deepEqual(updated.hotspotPorts, ['ether2', 'wlan1']);
+      assert.equal(updated.antiShare, true);
+    });
+  });
 });

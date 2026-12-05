@@ -8,7 +8,9 @@ import {
   ChevronRight,
   Copy,
   Loader2,
+  Lock,
   RefreshCw,
+  Shield,
   Terminal,
   Wifi,
   X,
@@ -35,6 +37,10 @@ interface ProvisioningWizardModalProps {
   onRetry: () => void
   onCopy: (target: ProvisioningCopyTarget) => void
   onContinue: () => void
+  onRetryInterfaces: () => void
+  onTogglePort: (portName: string) => void
+  onToggleAntiShare: (enabled: boolean) => void
+  onFinishSetup: () => void
 }
 
 const WIZARD_STEPS: Array<{ key: ProvisioningWizardStep; number: number; label: string }> = [
@@ -102,9 +108,24 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
   onRetry,
   onCopy,
   onContinue,
+  onRetryInterfaces,
+  onTogglePort,
+  onToggleAntiShare,
+  onFinishSetup,
 }) => {
-  const { open, step, router, script, oneLiner, loading, error, submitError, copiedTarget, checkIn } =
-    wizard
+  const {
+    open,
+    step,
+    router,
+    script,
+    oneLiner,
+    loading,
+    error,
+    submitError,
+    copiedTarget,
+    checkIn,
+    configure,
+  } = wizard
   const [fallbackExpanded, setFallbackExpanded] = useState(!oneLiner)
 
   useEffect(() => {
@@ -449,31 +470,222 @@ const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
 
         {step === 'configure' && (
           <>
-            <div className="px-5 py-8 flex-1 space-y-3">
-              <h3 className="font-display text-sm font-semibold text-admin-text">
-                Configure Hotspot
-              </h3>
-              <p className="text-xs text-admin-text-secondary leading-relaxed">
-                Tunnel and RouterOS API check-in succeeded for{' '}
-                <span className="font-medium text-admin-text">{router?.name}</span>. Port selection,
-                WAN lockout guard, and remote Hotspot provisioning will appear in this step.
-              </p>
+            <div className="px-5 py-5 overflow-y-auto space-y-5 flex-1">
+              <div className="space-y-1">
+                <h3 className="font-display text-sm font-semibold text-admin-text">
+                  Configure Hotspot
+                </h3>
+                <p className="text-xs text-admin-text-secondary leading-relaxed">
+                  Select customer-facing interfaces to bridge into{' '}
+                  <code className="font-mono text-admin-text">bridge-majal-hotspot</code>{' '}
+                  (<code className="font-mono text-admin-text">10.5.50.0/24</code>).
+                </p>
+              </div>
+
+              <div className="flex items-start gap-2.5 p-3.5 rounded-control bg-admin-warning-bg border border-admin-warning/30 text-xs">
+                <AlertTriangle className="w-4 h-4 text-admin-warning shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <span className="font-medium text-admin-warning block">
+                    Port configuration warning
+                  </span>
+                  <span className="text-admin-text-secondary leading-relaxed block">
+                    Finishing setup overwrites prior bridge and port configuration on the selected
+                    ports. The active WAN uplink is locked to prevent tunnel lockout.
+                  </span>
+                </div>
+              </div>
+
+              {configure.submitError && (
+                <div className="flex items-start gap-2.5 p-3 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs text-admin-danger">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{configure.submitError}</span>
+                </div>
+              )}
+
+              {configure.interfacesLoading ? (
+                <div className="py-10 flex flex-col items-center justify-center gap-3 text-admin-text-muted bg-admin-canvas rounded-control border border-admin-border">
+                  <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
+                  <span className="text-xs font-mono uppercase tracking-[0.05em]">
+                    Inspecting live router interfaces…
+                  </span>
+                </div>
+              ) : configure.interfacesError ? (
+                <div className="py-8 px-6 flex flex-col items-center justify-center gap-3 text-center bg-admin-danger-bg rounded-control border border-admin-danger/30">
+                  <AlertCircle className="w-6 h-6 text-admin-danger" />
+                  <p className="text-sm font-medium text-admin-text">
+                    Failed to inspect router interfaces
+                  </p>
+                  <p className="text-xs text-admin-danger max-w-md">{configure.interfacesError}</p>
+                  <button
+                    type="button"
+                    onClick={onRetryInterfaces}
+                    className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-admin-control border border-admin-border-strong text-admin-text text-xs font-medium rounded-control hover:border-admin-text/40 transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Retry
+                  </button>
+                </div>
+              ) : configure.interfaces.length === 0 ? (
+                <div className="py-8 px-6 flex flex-col items-center justify-center gap-2 text-center bg-admin-canvas rounded-control border border-admin-border">
+                  <p className="text-xs font-medium text-admin-text">
+                    No Ethernet or wireless interfaces found
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onRetryInterfaces}
+                    className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 bg-admin-control border border-admin-border text-admin-text text-xs font-medium rounded-control hover:border-admin-border-strong transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Refresh
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary">
+                      Router Interfaces
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRetryInterfaces}
+                      className="inline-flex items-center gap-1 text-[11px] text-admin-text-muted hover:text-admin-text transition-colors"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      Refresh
+                    </button>
+                  </div>
+                  <div className="divide-y divide-admin-border rounded-control border border-admin-border bg-admin-canvas overflow-hidden">
+                    {configure.interfaces.map((iface) => {
+                      const selected = configure.selectedPorts.includes(iface.name)
+                      return (
+                        <label
+                          key={iface.name}
+                          className={`flex items-center justify-between gap-3 px-4 py-3 text-xs transition-colors ${
+                            iface.isWan
+                              ? 'opacity-65 cursor-not-allowed bg-admin-surface/40'
+                              : 'cursor-pointer hover:bg-admin-control/50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <input
+                              type="checkbox"
+                              aria-label={iface.name}
+                              checked={selected}
+                              disabled={iface.isWan || configure.submitting}
+                              onChange={() => onTogglePort(iface.name)}
+                              className="w-4 h-4 rounded border-admin-border-strong bg-admin-surface text-admin-accent focus:ring-admin-accent disabled:cursor-not-allowed"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono font-semibold text-admin-text">
+                                  {iface.name}
+                                </span>
+                                <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded-badge bg-admin-control border border-admin-border text-admin-text-muted">
+                                  {iface.type}
+                                </span>
+                                {iface.currentBridge && (
+                                  <span className="text-[11px] font-mono text-admin-text-muted">
+                                    bridge: {iface.currentBridge}
+                                  </span>
+                                )}
+                              </div>
+                              {iface.isWan && (
+                                <span className="text-[11px] text-admin-text-muted block mt-0.5">
+                                  Active WAN uplink — locked to prevent tunnel lockout
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {iface.isWan && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-badge bg-admin-warning-bg border border-admin-warning/30 text-[10px] font-mono uppercase tracking-[0.04em] text-admin-warning">
+                                <Lock className="w-2.5 h-2.5" />
+                                WAN
+                              </span>
+                            )}
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-badge border text-[10px] font-mono uppercase tracking-[0.04em] ${
+                                iface.running
+                                  ? 'bg-admin-accent-bg border-admin-accent/40 text-admin-text'
+                                  : 'bg-admin-control border-admin-border text-admin-text-muted'
+                              }`}
+                            >
+                              {iface.running ? 'Up' : 'Down'}
+                            </span>
+                          </div>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-4 p-4 rounded-control bg-admin-canvas border border-admin-border">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Shield className="w-4 h-4 text-admin-accent shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span id="anti-share-label" className="text-xs font-semibold text-admin-text block">
+                      Anti-Share
+                    </span>
+                    <span className="text-[11px] text-admin-text-muted leading-snug block">
+                      Enforce single-device login (shared-users=1) and TTL=1 tethering block on{' '}
+                      <code className="font-mono text-admin-text-secondary">
+                        bridge-majal-hotspot
+                      </code>
+                      .
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-labelledby="anti-share-label"
+                  aria-checked={configure.antiShare}
+                  disabled={configure.submitting}
+                  onClick={() => onToggleAntiShare(!configure.antiShare)}
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border transition-colors ${
+                    configure.antiShare
+                      ? 'bg-admin-accent border-admin-accent'
+                      : 'bg-admin-control border-admin-border-strong'
+                  } disabled:opacity-40`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      configure.antiShare ? 'translate-x-4' : 'translate-x-0.5'
+                    } mt-[1px]`}
+                  />
+                </button>
+              </div>
             </div>
-            <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={onContinue}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
-              >
-                Continue
-              </button>
+
+            <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex items-center justify-between gap-3">
+              <div className="text-xs text-admin-text-muted hidden sm:block">
+                {configure.selectedPorts.length === 0
+                  ? 'Select at least one customer-facing port to continue.'
+                  : `${configure.selectedPorts.length} port${configure.selectedPorts.length === 1 ? '' : 's'} selected`}
+              </div>
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    configure.submitting ||
+                    configure.interfacesLoading ||
+                    configure.selectedPorts.length === 0
+                  }
+                  onClick={onFinishSetup}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
+                >
+                  {configure.submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {configure.submitting ? 'Building Hotspot…' : 'Finish setup'}
+                </button>
+              </div>
             </div>
           </>
         )}

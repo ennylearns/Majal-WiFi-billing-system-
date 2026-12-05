@@ -90,6 +90,15 @@ function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet
         diagnosticStatus: null,
         message: null,
       },
+      configure: {
+        interfaces: [],
+        interfacesLoading: false,
+        interfacesError: null,
+        selectedPorts: [],
+        antiShare: false,
+        submitting: false,
+        submitError: null,
+      },
     },
     loadRouters: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
     refreshRouters: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
@@ -106,6 +115,10 @@ function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet
     retryProvisioning: vi.fn().mockResolvedValue({ ok: true, script: '/ip', oneLiner: '/tool' }),
     copyProvisioning: vi.fn().mockResolvedValue({ ok: true, target: 'command' }),
     continueWizard: vi.fn().mockReturnValue(true),
+    loadWizardInterfaces: vi.fn().mockResolvedValue({ ok: true, interfaces: [] }),
+    toggleHotspotPort: vi.fn(),
+    setWizardAntiShare: vi.fn(),
+    submitHotspotConfiguration: vi.fn().mockResolvedValue({ ok: true, router: sampleRouters[0] }),
     ...overrides,
   }
 }
@@ -191,6 +204,15 @@ describe('RoutersManagement Component', () => {
         submitError: null,
         copiedTarget: null,
         checkIn: { status: 'waiting', diagnosticStatus: null, message: null },
+        configure: {
+          interfaces: [],
+          interfacesLoading: false,
+          interfacesError: null,
+          selectedPorts: [],
+          antiShare: false,
+          submitting: false,
+          submitError: null,
+        },
       },
     })
     vi.mocked(useRouterFleet).mockReturnValue(fleetWizardStep1)
@@ -313,6 +335,15 @@ describe('RoutersManagement Component', () => {
         submitError: null,
         copiedTarget: null,
         checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
+        configure: {
+          interfaces: [],
+          interfacesLoading: false,
+          interfacesError: null,
+          selectedPorts: [],
+          antiShare: false,
+          submitting: false,
+          submitError: null,
+        },
       },
     })
     vi.mocked(useRouterFleet).mockReturnValue(fleet)
@@ -347,5 +378,58 @@ describe('RoutersManagement Component', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: /close/i })[0])
     expect(fleet.closeProvisioning).toHaveBeenCalledTimes(1)
+  })
+
+  it('wires Step 3 interface selection, Anti-Share switch, and Finish setup through useRouterFleet', async () => {
+    const toggleHotspotPort = vi.fn()
+    const setWizardAntiShare = vi.fn()
+    const submitHotspotConfiguration = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, router: sampleRouters[0] })
+
+    const fleet = createMockFleetHook({
+      toggleHotspotPort,
+      setWizardAntiShare,
+      submitHotspotConfiguration,
+      wizard: {
+        open: true,
+        step: 'configure',
+        router: { id: 'router-1', name: 'Nairobi Main', location: 'HQ Server Room' },
+        script: '',
+        oneLiner: '',
+        loading: false,
+        error: null,
+        submitError: null,
+        copiedTarget: null,
+        checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
+        configure: {
+          interfaces: [
+            { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
+            { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
+          ],
+          interfacesLoading: false,
+          interfacesError: null,
+          selectedPorts: ['ether2'],
+          antiShare: false,
+          submitting: false,
+          submitError: null,
+        },
+      },
+    })
+    vi.mocked(useRouterFleet).mockReturnValue(fleet)
+
+    render(<RoutersManagement />)
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /ether2/i }))
+    expect(toggleHotspotPort).toHaveBeenCalledWith('ether2')
+
+    fireEvent.click(screen.getByRole('switch', { name: /anti-share/i }))
+    expect(setWizardAntiShare).toHaveBeenCalledWith(true)
+
+    fireEvent.click(screen.getByRole('button', { name: /finish setup/i }))
+    await waitFor(() => {
+      expect(submitHotspotConfiguration).toHaveBeenCalledTimes(1)
+      expect(toast.success).toHaveBeenCalledWith('Hotspot configured on router')
+    })
   })
 })

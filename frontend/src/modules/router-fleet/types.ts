@@ -1,4 +1,10 @@
-import type { CreateRouterData, Router, RouterDiagnosticStatus } from '../../types'
+import type {
+  ConfigureHotspotPayload,
+  CreateRouterData,
+  Router,
+  RouterDiagnosticStatus,
+  RouterInterface,
+} from '../../types'
 
 export type RouterModalMode = 'create' | 'edit'
 
@@ -51,6 +57,8 @@ export interface RouterFleetTransport {
   deleteRouter(id: string): Promise<DeleteRouterOutcome>
   testRouterConnection(id: string): Promise<TunnelDiagnosticResult>
   getProvisionScript(id: string): Promise<ProvisioningScriptPayload>
+  getRouterInterfaces(id: string): Promise<RouterInterface[]>
+  configureHotspot(id: string, payload: ConfigureHotspotPayload): Promise<Router>
 }
 
 export interface RouterFleetClipboard {
@@ -90,6 +98,16 @@ export type WizardCheckInState = {
   message: string | null
 }
 
+export type WizardConfigureState = {
+  interfaces: RouterInterface[]
+  interfacesLoading: boolean
+  interfacesError: string | null
+  selectedPorts: string[]
+  antiShare: boolean
+  submitting: boolean
+  submitError: string | null
+}
+
 export type ProvisioningWizardState = {
   open: boolean
   step: ProvisioningWizardStep
@@ -101,7 +119,16 @@ export type ProvisioningWizardState = {
   submitError: string | null
   copiedTarget: ProvisioningCopyTarget | null
   checkIn: WizardCheckInState
+  configure: WizardConfigureState
 }
+
+export type LoadInterfacesResult =
+  | { ok: true; interfaces: RouterInterface[] }
+  | { ok: false; error: string }
+
+export type ConfigureHotspotResult =
+  | { ok: true; router: Router }
+  | { ok: false; error: string }
 
 export type LoadProvisioningResult =
   | { ok: true; script: string; oneLiner: string }
@@ -145,4 +172,8 @@ export interface RouterFleetModule {
   retryProvisioning(): Promise<LoadProvisioningResult>
   copyProvisioning(target: ProvisioningCopyTarget): Promise<CopyProvisioningResult>
   continueWizard(): boolean
+  loadWizardInterfaces(): Promise<LoadInterfacesResult>
+  toggleHotspotPort(portName: string): void
+  setWizardAntiShare(enabled: boolean): void
+  submitHotspotConfiguration(): Promise<ConfigureHotspotResult>
 }

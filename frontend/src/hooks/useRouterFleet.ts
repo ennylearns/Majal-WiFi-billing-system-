@@ -75,5 +75,9 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
     retryProvisioning: module.retryProvisioning,
     copyProvisioning: module.copyProvisioning,
     continueWizard: module.continueWizard,
+    loadWizardInterfaces: module.loadWizardInterfaces,
+    toggleHotspotPort: module.toggleHotspotPort,
+    setWizardAntiShare: module.setWizardAntiShare,
+    submitHotspotConfiguration: module.submitHotspotConfiguration,
   }
 }
