@@ -6,7 +6,7 @@ import type {
   LoadRoutersResult,
   ProvisioningCopyTarget,
   ProvisioningRouterTarget,
-  ProvisioningState,
+  ProvisioningWizardState,
   RouterFleetClipboard,
   RouterFleetClock,
   RouterFleetModule,
@@ -19,6 +19,7 @@ import type {
   TunnelDiagnosticState,
   UnifiedRouterStatus,
   UpdateRouterData,
+  WizardCheckInState,
 } from './types'
 
 export interface RouterFleetModuleDeps {
@@ -28,6 +29,7 @@ export interface RouterFleetModuleDeps {
 }
 
 const COPIED_RESET_DELAY_MS = 2500
+const CHECKIN_POLL_INTERVAL_MS = 3000
 
 const EMPTY_FORM: RouterFormValues = {
   name: '',
@@ -40,13 +42,23 @@ const EMPTY_FORM: RouterFormValues = {
 
 const IDLE_DIAGNOSTIC: TunnelDiagnosticState = { status: 'idle' }
 
-const INITIAL_PROVISIONING: ProvisioningState = {
+const INITIAL_CHECKIN: WizardCheckInState = {
+  status: 'waiting',
+  diagnosticStatus: null,
+  message: null,
+}
+
+const INITIAL_WIZARD: ProvisioningWizardState = {
+  open: false,
+  step: 'identify',
   router: null,
   script: '',
   oneLiner: '',
   loading: false,
   error: null,
+  submitError: null,
   copiedTarget: null,
+  checkIn: INITIAL_CHECKIN,
 }
 
 const INITIAL_SNAPSHOT: RouterFleetSnapshot = {
@@ -61,7 +73,7 @@ const INITIAL_SNAPSHOT: RouterFleetSnapshot = {
   formValues: EMPTY_FORM,
   showAdvancedSettings: false,
   submitting: false,
-  provisioning: INITIAL_PROVISIONING,
+  wizard: INITIAL_WIZARD,
 }
 
 function deriveUnifiedRouterStatus(
@@ -120,9 +132,18 @@ function buildCreatePayload(
   formValues: RouterFormValues,
   showAdvancedSettings: boolean
 ): { ok: true; payload: CreateRouterData } | { ok: false; error: string } {
+  const name = formValues.name.trim()
+  if (name === '') {
+    return { ok: false, error: 'Router name is required' }
+  }
+  const location = formValues.location.trim()
+  if (location === '') {
+    return { ok: false, error: 'Location is required' }
+  }
+
   const payload: CreateRouterData = {
-    name: formValues.name,
-    location: formValues.location,
+    name,
+    location,
     isActive: true,
   }
   if (!showAdvancedSettings) {
@@ -201,7 +222,9 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
   let fleetEpoch = 0
   const routerTestVersions = new Map<string, number>()
   let copyResetCancel: (() => void) | null = null
+  let checkInPollCancel: (() => void) | null = null
   let provisioningRequestId = 0
+  let checkInPollSessionId = 0
 
   function bumpRouterTestVersion(routerId: string): number {
     const next = (routerTestVersions.get(routerId) ?? 0) + 1
@@ -214,6 +237,18 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       copyResetCancel()
       copyResetCancel = null
     }
+  }
+
+  function cancelCheckInPollTimer() {
+    if (checkInPollCancel) {
+      checkInPollCancel()
+      checkInPollCancel = null
+    }
+  }
+
+  function stopCheckInPolling() {
+    checkInPollSessionId += 1
+    cancelCheckInPollTimer()
   }
 
   function commit(patch: Partial<RouterFleetSnapshot>) {
@@ -233,6 +268,96 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
     }
   }
 
+  function scheduleCheckInPoll(routerId: string, sessionId: number) {
+    if (
+      disposed ||
+      sessionId !== checkInPollSessionId ||
+      !snapshot.wizard.open ||
+      snapshot.wizard.step !== 'provision' ||
+      snapshot.wizard.router?.id !== routerId
+    ) {
+      return
+    }
+    cancelCheckInPollTimer()
+    checkInPollCancel = clock.setTimeout(() => {
+      checkInPollCancel = null
+      void runCheckInPoll(routerId, sessionId)
+    }, CHECKIN_POLL_INTERVAL_MS)
+  }
+
+  async function runCheckInPoll(routerId: string, sessionId: number): Promise<void> {
+    if (
+      disposed ||
+      sessionId !== checkInPollSessionId ||
+      !snapshot.wizard.open ||
+      snapshot.wizard.step !== 'provision' ||
+      snapshot.wizard.router?.id !== routerId
+    ) {
+      return
+    }
+
+    commit({
+      wizard: {
+        ...snapshot.wizard,
+        checkIn: {
+          ...snapshot.wizard.checkIn,
+          status: 'checking',
+        },
+      },
+    })
+
+    let result: TunnelDiagnosticResult
+    try {
+      result = await deps.transport.testRouterConnection(routerId)
+    } catch (error) {
+      result = {
+        status: 'unreachable',
+        message: getErrorMessage(error, 'Network error'),
+      }
+    }
+
+    if (
+      disposed ||
+      sessionId !== checkInPollSessionId ||
+      !snapshot.wizard.open ||
+      snapshot.wizard.step !== 'provision' ||
+      snapshot.wizard.router?.id !== routerId
+    ) {
+      return
+    }
+
+    if (result.status === 'online') {
+      bumpRouterTestVersion(routerId)
+      commit({
+        diagnostics: {
+          ...snapshot.diagnostics,
+          [routerId]: result,
+        },
+        wizard: {
+          ...snapshot.wizard,
+          checkIn: {
+            status: 'connected',
+            diagnosticStatus: 'online',
+            message: result.message,
+          },
+        },
+      })
+      return
+    }
+
+    commit({
+      wizard: {
+        ...snapshot.wizard,
+        checkIn: {
+          status: 'waiting',
+          diagnosticStatus: result.status,
+          message: result.message,
+        },
+      },
+    })
+    scheduleCheckInPoll(routerId, sessionId)
+  }
+
   async function loadProvisioningForTarget(
     router: ProvisioningRouterTarget
   ): Promise<LoadProvisioningResult> {
@@ -240,17 +365,27 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       return { ok: false, error: 'Module disposed' }
     }
     cancelCopyResetTimer()
+    stopCheckInPolling()
     provisioningRequestId += 1
     const requestId = provisioningRequestId
+    const pollSessionId = checkInPollSessionId
     const target = toProvisioningTarget(router)
     commit({
-      provisioning: {
+      modalOpen: false,
+      editingRouterId: null,
+      showAdvancedSettings: false,
+      submitting: false,
+      wizard: {
+        open: true,
+        step: 'provision',
         router: target,
         script: '',
         oneLiner: '',
         loading: true,
         error: null,
+        submitError: null,
         copiedTarget: null,
+        checkIn: INITIAL_CHECKIN,
       },
     })
     try {
@@ -259,14 +394,15 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
         return { ok: false, error: 'Provisioning request cancelled' }
       }
       commit({
-        provisioning: {
-          ...snapshot.provisioning,
+        wizard: {
+          ...snapshot.wizard,
           script: payload.script,
           oneLiner: payload.oneLiner,
           loading: false,
           error: null,
         },
       })
+      scheduleCheckInPoll(target.id, pollSessionId)
       return { ok: true, script: payload.script, oneLiner: payload.oneLiner }
     } catch (error) {
       if (disposed || requestId !== provisioningRequestId) {
@@ -274,8 +410,8 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       }
       const message = getErrorMessage(error, 'Failed to load provisioning script')
       commit({
-        provisioning: {
-          ...snapshot.provisioning,
+        wizard: {
+          ...snapshot.wizard,
           script: '',
           oneLiner: '',
           loading: false,
@@ -337,6 +473,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       disposed = true
       provisioningRequestId += 1
       cancelCopyResetTimer()
+      stopCheckInPolling()
       listeners.clear()
     },
 
@@ -352,12 +489,21 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       if (disposed) {
         return
       }
+      cancelCopyResetTimer()
+      stopCheckInPolling()
+      provisioningRequestId += 1
       commit({
-        modalOpen: true,
+        modalOpen: false,
         modalMode: 'create',
         editingRouterId: null,
         formValues: { ...EMPTY_FORM },
         showAdvancedSettings: false,
+        submitting: false,
+        wizard: {
+          ...INITIAL_WIZARD,
+          open: true,
+          step: 'identify',
+        },
       })
     },
 
@@ -401,6 +547,14 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
           ...snapshot.formValues,
           [field]: value,
         },
+        ...(snapshot.wizard.open && snapshot.wizard.submitError
+          ? {
+              wizard: {
+                ...snapshot.wizard,
+                submitError: null,
+              },
+            }
+          : {}),
       })
     },
 
@@ -415,7 +569,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       if (disposed || snapshot.submitting) {
         return { ok: false, mode: snapshot.modalMode, error: 'Submission unavailable' }
       }
-      const mode = snapshot.modalMode
+      const mode = snapshot.modalOpen ? snapshot.modalMode : 'create'
 
       if (mode === 'edit') {
         const targetId = snapshot.editingRouterId
@@ -450,10 +604,28 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
 
       const built = buildCreatePayload(snapshot.formValues, snapshot.showAdvancedSettings)
       if (!built.ok) {
-        return { ok: false, mode, error: built.error }
+        if (snapshot.wizard.open) {
+          commit({
+            wizard: {
+              ...snapshot.wizard,
+              submitError: built.error,
+            },
+          })
+        }
+        return { ok: false, mode: 'create', error: built.error }
       }
 
-      commit({ submitting: true })
+      commit({
+        submitting: true,
+        ...(snapshot.wizard.open
+          ? {
+              wizard: {
+                ...snapshot.wizard,
+                submitError: null,
+              },
+            }
+          : {}),
+      })
       try {
         const created = await deps.transport.createRouter(built.payload)
         commit({
@@ -467,8 +639,18 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
         return { ok: true, mode: 'create', router: created }
       } catch (error) {
         const message = getErrorMessage(error, 'Failed to create router')
-        commit({ submitting: false })
-        return { ok: false, mode, error: message }
+        commit({
+          submitting: false,
+          ...(snapshot.wizard.open
+            ? {
+                wizard: {
+                  ...snapshot.wizard,
+                  submitError: message,
+                },
+              }
+            : {}),
+        })
+        return { ok: false, mode: 'create', error: message }
       }
     },
 
@@ -542,43 +724,49 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       }
       provisioningRequestId += 1
       cancelCopyResetTimer()
-      commit({ provisioning: INITIAL_PROVISIONING })
+      stopCheckInPolling()
+      commit({
+        formValues: { ...EMPTY_FORM },
+        showAdvancedSettings: false,
+        submitting: false,
+        wizard: INITIAL_WIZARD,
+      })
     },
 
     retryProvisioning() {
-      if (disposed || !snapshot.provisioning.router) {
+      if (disposed || !snapshot.wizard.router) {
         return Promise.resolve({ ok: false, error: 'No router selected for provisioning' })
       }
-      return loadProvisioningForTarget(snapshot.provisioning.router)
+      return loadProvisioningForTarget(snapshot.wizard.router)
     },
 
     async copyProvisioning(target: ProvisioningCopyTarget): Promise<CopyProvisioningResult> {
-      if (disposed || !snapshot.provisioning.router) {
+      if (disposed || !snapshot.wizard.router) {
         return { ok: false, target, error: 'No router selected for provisioning' }
       }
       const text =
-        target === 'command' ? snapshot.provisioning.oneLiner : snapshot.provisioning.script
+        target === 'command' ? snapshot.wizard.oneLiner : snapshot.wizard.script
       if (!text) {
         return { ok: false, target, error: 'Nothing to copy' }
       }
       try {
         await clipboard.writeText(text)
-        if (disposed || !snapshot.provisioning.router) {
+        if (disposed || !snapshot.wizard.router) {
           return { ok: false, target, error: 'Provisioning closed' }
         }
         cancelCopyResetTimer()
         commit({
-          provisioning: {
-            ...snapshot.provisioning,
+          wizard: {
+            ...snapshot.wizard,
             copiedTarget: target,
           },
         })
         copyResetCancel = clock.setTimeout(() => {
           copyResetCancel = null
-          if (!disposed && snapshot.provisioning.copiedTarget === target) {
+          if (!disposed && snapshot.wizard.copiedTarget === target) {
             commit({
-              provisioning: {
-                ...snapshot.provisioning,
+              wizard: {
+                ...snapshot.wizard,
                 copiedTarget: null,
               },
             })
@@ -592,6 +780,35 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
           error: getErrorMessage(error, 'Failed to copy to clipboard'),
         }
       }
+    },
+
+    continueWizard() {
+      if (disposed || !snapshot.wizard.open) {
+        return false
+      }
+      if (snapshot.wizard.step === 'provision') {
+        if (snapshot.wizard.checkIn.status !== 'connected') {
+          return false
+        }
+        stopCheckInPolling()
+        commit({
+          wizard: {
+            ...snapshot.wizard,
+            step: 'configure',
+          },
+        })
+        return true
+      }
+      if (snapshot.wizard.step === 'configure') {
+        commit({
+          wizard: {
+            ...snapshot.wizard,
+            step: 'done',
+          },
+        })
+        return true
+      }
+      return false
     },
   }
 }

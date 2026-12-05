@@ -592,8 +592,8 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
         assert.ok(script.includes('public-key="injectedServerPubKey="'));
         assert.ok(script.includes('allowed-address="10.99.0.0/24"'));
         assert.ok(script.includes('address="10.99.0.1/32"'));
-        assert.ok(script.includes('dst-host="portal.injected.test"'));
-        assert.ok(script.includes('dst-host="api.injected.test"'));
+        assert.ok(!script.includes('/ip/hotspot'));
+        assert.ok(!script.includes('login.html'));
         assert.ok(!script.includes('env-portal.example.com'));
         assert.ok(!script.includes('env-api.example.com'));
         assert.ok(!script.includes('env-vpn.example.com'));
@@ -655,8 +655,8 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       assert.ok(bundle.script.includes('/system/identity set name="Bundle Router"'));
       assert.ok(bundle.script.includes('endpoint-address="vpn.bundle.test"'));
       assert.ok(bundle.script.includes('public-key="bundleServerPubKey="'));
-      assert.ok(bundle.script.includes('dst-host="portal.bundle.test"'));
-      assert.ok(bundle.script.includes('dst-host="api.bundle.test"'));
+      assert.ok(!bundle.script.includes('/ip/hotspot'));
+      assert.ok(!bundle.script.includes('login.html'));
       const match = bundle.oneLiner.match(/\/api\/public\/provision\/([^"]+)"/);
       assert.ok(match && match[1]);
       assert.equal(

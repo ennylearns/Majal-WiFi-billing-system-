@@ -1,0 +1,509 @@
+import React, { useEffect, useState } from 'react'
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Loader2,
+  RefreshCw,
+  Terminal,
+  Wifi,
+  X,
+  Zap,
+} from 'lucide-react'
+import RouterFormFields from './RouterFormFields'
+import type {
+  ProvisioningCopyTarget,
+  ProvisioningWizardState,
+  ProvisioningWizardStep,
+  RouterFormValues,
+  WizardCheckInState,
+} from '../modules/router-fleet'
+
+interface ProvisioningWizardModalProps {
+  wizard: ProvisioningWizardState
+  formValues: RouterFormValues
+  showAdvancedSettings: boolean
+  submitting: boolean
+  onClose: () => void
+  onFieldChange: (field: keyof RouterFormValues, value: string) => void
+  onToggleAdvanced: () => void
+  onSubmitIdentify: (e: React.FormEvent) => void
+  onRetry: () => void
+  onCopy: (target: ProvisioningCopyTarget) => void
+  onContinue: () => void
+}
+
+const WIZARD_STEPS: Array<{ key: ProvisioningWizardStep; number: number; label: string }> = [
+  { key: 'identify', number: 1, label: 'Identify' },
+  { key: 'provision', number: 2, label: 'Provision' },
+  { key: 'configure', number: 3, label: 'Configure' },
+  { key: 'done', number: 4, label: 'Done' },
+]
+
+const CheckInStatusBanner: React.FC<{ checkIn: WizardCheckInState }> = ({ checkIn }) => {
+  if (checkIn.status === 'connected') {
+    return (
+      <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-control bg-admin-accent-bg/60 border border-admin-accent/40">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <CheckCircle2 className="w-4 h-4 text-admin-accent shrink-0" />
+          <div className="min-w-0">
+            <span className="text-xs font-semibold text-admin-text block">Connected</span>
+            <span className="text-[11px] text-admin-text-secondary block truncate">
+              {checkIn.message || 'WireGuard tunnel and RouterOS API verified'}
+            </span>
+          </div>
+        </div>
+        <span className="text-[10px] font-mono uppercase tracking-[0.05em] px-2 py-0.5 rounded-badge bg-admin-accent text-admin-accent-on shrink-0">
+          Ready
+        </span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-control bg-admin-canvas border border-admin-border">
+      <div className="flex items-center gap-2.5 min-w-0">
+        {checkIn.status === 'checking' ? (
+          <Loader2 className="w-4 h-4 animate-spin text-admin-accent shrink-0" />
+        ) : (
+          <Wifi className="w-4 h-4 text-admin-warning shrink-0 animate-pulse" />
+        )}
+        <div className="min-w-0">
+          <span className="text-xs font-medium text-admin-text block">
+            {checkIn.status === 'checking'
+              ? 'Checking router check-in…'
+              : 'Waiting for router check-in…'}
+          </span>
+          <span className="text-[11px] text-admin-text-muted block truncate">
+            {checkIn.message || 'Polling WireGuard tunnel and RouterOS API every 3 seconds'}
+          </span>
+        </div>
+      </div>
+      <span className="text-[10px] font-mono uppercase tracking-[0.05em] px-2 py-0.5 rounded-badge bg-admin-control border border-admin-border-strong text-admin-text-secondary shrink-0">
+        Polling 3s
+      </span>
+    </div>
+  )
+}
+
+const ProvisioningWizardModal: React.FC<ProvisioningWizardModalProps> = ({
+  wizard,
+  formValues,
+  showAdvancedSettings,
+  submitting,
+  onClose,
+  onFieldChange,
+  onToggleAdvanced,
+  onSubmitIdentify,
+  onRetry,
+  onCopy,
+  onContinue,
+}) => {
+  const { open, step, router, script, oneLiner, loading, error, submitError, copiedTarget, checkIn } =
+    wizard
+  const [fallbackExpanded, setFallbackExpanded] = useState(!oneLiner)
+
+  useEffect(() => {
+    setFallbackExpanded(!oneLiner)
+  }, [router?.id, oneLiner])
+
+  if (!open) return null
+
+  const activeIndex = WIZARD_STEPS.findIndex((item) => item.key === step)
+  const copiedCommand = copiedTarget === 'command'
+  const copiedScript = copiedTarget === 'script'
+  const isConnected = checkIn.status === 'connected'
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
+    >
+      <div className="bg-admin-surface rounded-[10px] w-full max-w-2xl overflow-hidden border border-admin-border flex flex-col max-h-[90vh]">
+        <div className="px-5 py-4 border-b border-admin-border bg-admin-canvas space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-control bg-admin-control border border-admin-border-strong flex items-center justify-center text-admin-text shrink-0">
+                <Terminal className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display text-base font-semibold text-admin-text truncate">
+                  Provision Router
+                </h2>
+                <p className="text-xs text-admin-text-muted truncate">
+                  {router ? (
+                    <>
+                      <span className="text-admin-text-secondary font-medium">{router.name}</span>
+                      {router.location && <span className="ml-1">({router.location})</span>}
+                    </>
+                  ) : (
+                    'Connect a MikroTik RouterOS v7 gateway to Majal'
+                  )}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="p-1.5 text-admin-text-muted hover:text-admin-text hover:bg-admin-control rounded-control transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <nav aria-label="Provisioning steps" className="grid grid-cols-4 gap-2">
+            {WIZARD_STEPS.map((item, idx) => {
+              const isCurrent = item.key === step
+              const isComplete = idx < activeIndex
+              return (
+                <div
+                  key={item.key}
+                  aria-current={isCurrent ? 'step' : undefined}
+                  className={`flex items-center gap-2 px-2.5 py-2 rounded-control border text-xs transition-colors ${
+                    isCurrent
+                      ? 'bg-admin-accent-bg border-admin-accent/50 text-admin-text'
+                      : isComplete
+                        ? 'bg-admin-control border-admin-border-strong text-admin-text-secondary'
+                        : 'bg-admin-surface border-admin-border text-admin-text-muted'
+                  }`}
+                >
+                  <span
+                    className={`w-5 h-5 rounded-badge font-mono text-[11px] font-semibold flex items-center justify-center shrink-0 ${
+                      isCurrent
+                        ? 'bg-admin-accent text-admin-accent-on'
+                        : isComplete
+                          ? 'bg-admin-accent-bg border border-admin-accent/40 text-admin-text'
+                          : 'bg-admin-canvas border border-admin-border text-admin-text-muted'
+                    }`}
+                  >
+                    {isComplete ? <Check className="w-3 h-3" /> : item.number}
+                  </span>
+                  <span className="font-medium truncate">{item.label}</span>
+                </div>
+              )
+            })}
+          </nav>
+        </div>
+
+        {step === 'identify' && (
+          <form onSubmit={onSubmitIdentify} className="flex flex-col flex-1 min-h-0">
+            <div className="px-5 py-5 overflow-y-auto space-y-4">
+              {submitError && (
+                <div className="flex items-start gap-2.5 p-3 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs text-admin-danger">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{submitError}</span>
+                </div>
+              )}
+
+              <RouterFormFields
+                idPrefix="wizard-router"
+                formValues={formValues}
+                showAdvancedSettings={showAdvancedSettings}
+                onFieldChange={onFieldChange}
+                onToggleAdvanced={onToggleAdvanced}
+              />
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 disabled:opacity-40 transition-opacity"
+              >
+                {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Create &amp; Continue
+              </button>
+            </div>
+          </form>
+        )}
+
+        {step === 'provision' && (
+          <>
+            <div className="px-5 py-5 overflow-y-auto space-y-5 flex-1">
+              <CheckInStatusBanner checkIn={checkIn} />
+
+              <div className="border-y border-admin-border py-3.5">
+                <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-3">
+                  Winbox Setup Steps
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                  <div className="flex items-start gap-2.5">
+                    <span className="w-5 h-5 rounded-badge bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-mono font-semibold flex items-center justify-center shrink-0 text-[11px]">
+                      1
+                    </span>
+                    <div>
+                      <span className="font-medium text-admin-text block">Connect</span>
+                      <span className="text-admin-text-muted leading-snug">
+                        Open Winbox and connect to your MikroTik router.
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-2.5">
+                    <span className="w-5 h-5 rounded-badge bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-mono font-semibold flex items-center justify-center shrink-0 text-[11px]">
+                      2
+                    </span>
+                    <div>
+                      <span className="font-medium text-admin-text block">New Terminal</span>
+                      <span className="text-admin-text-muted leading-snug">
+                        Open New Terminal from the left navigation menu.
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-2.5">
+                    <span className="w-5 h-5 rounded-badge bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-mono font-semibold flex items-center justify-center shrink-0 text-[11px]">
+                      3
+                    </span>
+                    <div>
+                      <span className="font-medium text-admin-text block">Paste &amp; Run</span>
+                      <span className="text-admin-text-muted leading-snug">
+                        Paste the command or script below and press Enter.
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {loading ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-3 text-admin-text-muted bg-admin-canvas rounded-control border border-admin-border">
+                  <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
+                  <span className="text-xs font-mono uppercase tracking-[0.05em]">
+                    Loading provisioning script…
+                  </span>
+                </div>
+              ) : error ? (
+                <div className="py-10 px-6 flex flex-col items-center justify-center gap-3 text-center bg-admin-danger-bg rounded-control border border-admin-danger/30">
+                  <AlertCircle className="w-6 h-6 text-admin-danger" />
+                  <p className="text-sm font-medium text-admin-text">
+                    Failed to load provisioning script
+                  </p>
+                  <p className="text-xs text-admin-danger max-w-md">{error}</p>
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-admin-control border border-admin-border-strong text-admin-text text-xs font-medium rounded-control hover:border-admin-text/40 transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Retry
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {oneLiner && (
+                    <div className="space-y-2.5 p-4 rounded-control bg-admin-canvas border border-admin-accent/40">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Zap className="w-3.5 h-3.5 text-admin-accent shrink-0" />
+                          <span className="text-xs font-medium text-admin-text">
+                            Quick Setup (1-Line Command)
+                          </span>
+                          <span className="text-[10px] font-mono uppercase tracking-[0.04em] px-2 py-0.5 rounded-badge bg-admin-accent-bg border border-admin-accent/30 text-admin-text">
+                            Recommended
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onCopy('command')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity shrink-0"
+                        >
+                          {copiedCommand ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {copiedCommand ? 'Copied!' : 'Copy Command'}
+                        </button>
+                      </div>
+
+                      <div className="bg-black/50 rounded-control border border-admin-border overflow-hidden">
+                        <pre className="p-3.5 text-xs font-mono text-admin-text overflow-x-auto leading-relaxed">
+                          <code>{oneLiner}</code>
+                        </pre>
+                      </div>
+                      <p className="text-[11px] text-admin-text-muted">
+                        This link expires in 30 minutes and requires internet access on the MikroTik router.
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="p-3.5 rounded-control bg-admin-warning-bg border border-admin-warning/30 space-y-1.5">
+                    <div className="flex items-center gap-2 text-xs font-medium text-admin-warning">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>RouterOS v7.17+ &ldquo;device-mode not allowed&rdquo;?</span>
+                    </div>
+                    <p className="text-[11px] text-admin-text-secondary leading-relaxed">
+                      If Winbox Terminal rejects <code className="font-mono text-admin-text">/tool fetch</code> with{' '}
+                      <code className="font-mono text-admin-text">device-mode not allowed</code>, run{' '}
+                      <code className="font-mono px-1.5 py-0.5 rounded bg-black/40 text-admin-text">
+                        /system device-mode update mode=advanced
+                      </code>{' '}
+                      and power cycle the router for 10 seconds before re-running the command.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      {oneLiner ? (
+                        <button
+                          type="button"
+                          onClick={() => setFallbackExpanded((prev) => !prev)}
+                          aria-expanded={fallbackExpanded}
+                          className="flex items-center gap-2 flex-wrap text-left hover:opacity-90 transition-opacity"
+                        >
+                          {fallbackExpanded ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-admin-text-muted" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-admin-text-muted" />
+                          )}
+                          <span className="text-xs font-medium text-admin-text">
+                            Generated RouterOS v7 Script
+                          </span>
+                          <span className="text-[10px] font-mono uppercase tracking-[0.04em] px-2 py-0.5 rounded-badge bg-admin-accent-bg border border-admin-accent/30 text-admin-text">
+                            Idempotent
+                          </span>
+                          <span className="text-[10px] font-mono uppercase tracking-[0.04em] px-2 py-0.5 rounded-badge bg-admin-control border border-admin-border-strong text-admin-text-secondary">
+                            Fallback
+                          </span>
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-medium text-admin-text">
+                            Generated RouterOS v7 Script
+                          </span>
+                          <span className="text-[10px] font-mono uppercase tracking-[0.04em] px-2 py-0.5 rounded-badge bg-admin-accent-bg border border-admin-accent/30 text-admin-text">
+                            Idempotent
+                          </span>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onCopy('script')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors"
+                      >
+                        {copiedScript ? (
+                          <Check className="w-3.5 h-3.5 text-admin-accent" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        {copiedScript ? 'Copied!' : 'Copy Script'}
+                      </button>
+                    </div>
+
+                    {fallbackExpanded && (
+                      <>
+                        <div className="bg-admin-canvas rounded-control border border-admin-border overflow-hidden">
+                          <pre className="p-4 text-xs font-mono text-admin-text-secondary overflow-x-auto overflow-y-auto max-h-72 leading-relaxed">
+                            <code>{script}</code>
+                          </pre>
+                        </div>
+                        <p className="text-[11px] text-admin-text-muted">
+                          Configures system identity, WireGuard tunnel (wg-majal), API firewall allow rule, and dedicated billing-api user.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex items-center justify-between gap-3">
+              <div className="text-xs text-admin-text-muted hidden sm:block">
+                {isConnected
+                  ? 'Router tunnel and API checked in.'
+                  : 'Continue unlocks once router checks in.'}
+              </div>
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  disabled={!isConnected}
+                  onClick={onContinue}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
+                >
+                  Continue
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {step === 'configure' && (
+          <>
+            <div className="px-5 py-8 flex-1 space-y-3">
+              <h3 className="font-display text-sm font-semibold text-admin-text">
+                Configure Hotspot
+              </h3>
+              <p className="text-xs text-admin-text-secondary leading-relaxed">
+                Tunnel and RouterOS API check-in succeeded for{' '}
+                <span className="font-medium text-admin-text">{router?.name}</span>. Port selection,
+                WAN lockout guard, and remote Hotspot provisioning will appear in this step.
+              </p>
+            </div>
+            <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={onContinue}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
+              >
+                Continue
+              </button>
+            </div>
+          </>
+        )}
+
+        {step === 'done' && (
+          <>
+            <div className="px-5 py-8 flex-1 space-y-3">
+              <h3 className="font-display text-sm font-semibold text-admin-text">
+                Router Ready
+              </h3>
+              <p className="text-xs text-admin-text-secondary leading-relaxed">
+                Live Router Readiness verification and Captive Portal QR code sharing for{' '}
+                <span className="font-medium text-admin-text">{router?.name}</span> will appear in
+                this step.
+              </p>
+            </div>
+            <div className="px-5 py-3.5 border-t border-admin-border bg-admin-canvas flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
+              >
+                Done
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export default ProvisioningWizardModal

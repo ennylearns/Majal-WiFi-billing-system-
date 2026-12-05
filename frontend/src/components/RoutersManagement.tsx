@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react'
+import React, { useCallback } from 'react'
 import {
   Plus,
   Pencil,
@@ -11,19 +11,15 @@ import {
   AlertTriangle,
   XCircle,
   Loader2,
-  ChevronDown,
-  ChevronUp,
-  Eye,
-  EyeOff,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import type { Router } from '../types'
-import ProvisioningScriptModal from './ProvisioningScriptModal'
+import ProvisioningWizardModal from './ProvisioningWizardModal'
+import RouterFormFields from './RouterFormFields'
 import { useRouterFleet } from '../hooks/useRouterFleet'
 import type {
   ProvisioningCopyTarget,
   RouterFleetRow,
-  RouterFormValues,
   TunnelDiagnosticState,
 } from '../modules/router-fleet'
 
@@ -124,7 +120,7 @@ const RoutersManagement: React.FC = () => {
     formValues,
     showAdvancedSettings,
     submitting,
-    provisioning,
+    wizard,
     refreshRouters,
     openCreateModal,
     openEditModal,
@@ -138,17 +134,14 @@ const RoutersManagement: React.FC = () => {
     closeProvisioning,
     retryProvisioning,
     copyProvisioning,
+    continueWizard,
   } = useRouterFleet({ onLoadError: handleLoadError })
 
-  const [showPassword, setShowPassword] = useState(false)
-
   const handleOpenCreate = () => {
-    setShowPassword(false)
     openCreateModal()
   }
 
   const handleOpenEdit = (router: Router) => {
-    setShowPassword(false)
     openEditModal(router)
   }
 
@@ -158,9 +151,6 @@ const RoutersManagement: React.FC = () => {
       toast.error('Failed to load routers')
     }
   }
-
-  const field = (key: keyof RouterFormValues) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setFormField(key, e.target.value)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -401,7 +391,7 @@ const RoutersManagement: React.FC = () => {
         )}
       </div>
 
-      {modalOpen && (
+      {modalOpen && isEditMode && (
         <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex justify-end">
           <div className="fixed inset-0 bg-black/60" onClick={closeModal} />
           <div className="relative z-10 w-full max-w-[440px] bg-admin-surface border-l border-admin-border h-full flex flex-col">
@@ -411,7 +401,7 @@ const RoutersManagement: React.FC = () => {
                   MikroTik Gateway
                 </div>
                 <h2 className="font-display text-base font-semibold text-admin-text mt-0.5">
-                  {isEditMode ? 'Edit Router' : 'Add Router'}
+                  Edit Router
                 </h2>
               </div>
               <button
@@ -425,152 +415,14 @@ const RoutersManagement: React.FC = () => {
             </div>
 
             <form onSubmit={(e) => void handleSubmit(e)} className="p-5 overflow-y-auto flex-1 space-y-4">
-              <div>
-                <label
-                  htmlFor="router-name-input"
-                  className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-1.5"
-                >
-                  Router Name <span className="text-admin-danger">*</span>
-                </label>
-                <input
-                  id="router-name-input"
-                  type="text"
-                  required
-                  value={formValues.name}
-                  onChange={field('name')}
-                  placeholder="e.g. Main Office Router"
-                  className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-[13px] text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="router-location-input"
-                  className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-1.5"
-                >
-                  Location <span className="text-admin-danger">*</span>
-                </label>
-                <input
-                  id="router-location-input"
-                  type="text"
-                  required
-                  value={formValues.location}
-                  onChange={field('location')}
-                  placeholder="e.g. Block A, Floor 2"
-                  className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-[13px] text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
-                />
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  onClick={toggleAdvancedSettings}
-                  aria-expanded={showAdvancedSettings}
-                  className="flex items-center gap-1.5 text-xs font-mono text-admin-text-secondary hover:text-admin-text transition-colors pt-1"
-                >
-                  {showAdvancedSettings ? (
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  )}
-                  Advanced network settings
-                </button>
-
-                {showAdvancedSettings && (
-                  <div className="mt-3 p-3.5 rounded-control bg-admin-canvas border border-admin-border space-y-3">
-                    <div className="grid grid-cols-3 gap-3">
-                      <div className="col-span-2">
-                        <label
-                          htmlFor="router-host-input"
-                          className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted mb-1"
-                        >
-                          Host / IP
-                        </label>
-                        <input
-                          id="router-host-input"
-                          type="text"
-                          value={formValues.host}
-                          onChange={field('host')}
-                          placeholder="Auto-assigned WireGuard IP"
-                          className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
-                        />
-                      </div>
-                      <div>
-                        <label
-                          htmlFor="router-port-input"
-                          className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted mb-1"
-                        >
-                          Port
-                        </label>
-                        <input
-                          id="router-port-input"
-                          type="number"
-                          min={1}
-                          max={65535}
-                          value={formValues.port}
-                          onChange={field('port')}
-                          className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text focus:outline-none focus:border-admin-accent"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="router-username-input"
-                        className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted mb-1"
-                      >
-                        Username
-                      </label>
-                      <input
-                        id="router-username-input"
-                        type="text"
-                        autoComplete="username"
-                        value={formValues.username}
-                        onChange={field('username')}
-                        placeholder="Auto-generated"
-                        className="w-full h-9 px-3 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
-                      />
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="router-password-input"
-                        className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted mb-1"
-                      >
-                        Password
-                        {isEditMode && (
-                          <span className="normal-case font-sans text-admin-text-muted ml-1">
-                            (leave blank to keep current)
-                          </span>
-                        )}
-                      </label>
-                      <div className="relative">
-                        <input
-                          id="router-password-input"
-                          type={showPassword ? 'text' : 'password'}
-                          autoComplete="new-password"
-                          value={formValues.password}
-                          onChange={field('password')}
-                          placeholder={isEditMode ? '••••••••' : 'Auto-generated'}
-                          className="w-full h-9 px-3 pr-9 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((s) => !s)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-admin-text-muted hover:text-admin-text"
-                          tabIndex={-1}
-                        >
-                          {showPassword ? (
-                            <EyeOff className="w-3.5 h-3.5" />
-                          ) : (
-                            <Eye className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <RouterFormFields
+                idPrefix="router"
+                formValues={formValues}
+                showAdvancedSettings={showAdvancedSettings}
+                isEditMode={true}
+                onFieldChange={setFormField}
+                onToggleAdvanced={toggleAdvancedSettings}
+              />
 
               <div className="pt-3 border-t border-admin-border flex items-center justify-end gap-2">
                 <button
@@ -586,7 +438,7 @@ const RoutersManagement: React.FC = () => {
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 disabled:opacity-40 transition-opacity"
                 >
                   {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  {isEditMode ? 'Save Changes' : 'Add Router'}
+                  Save Changes
                 </button>
               </div>
             </form>
@@ -594,11 +446,18 @@ const RoutersManagement: React.FC = () => {
         </div>
       )}
 
-      <ProvisioningScriptModal
-        provisioning={provisioning}
+      <ProvisioningWizardModal
+        wizard={wizard}
+        formValues={formValues}
+        showAdvancedSettings={showAdvancedSettings}
+        submitting={submitting}
         onClose={closeProvisioning}
+        onFieldChange={setFormField}
+        onToggleAdvanced={toggleAdvancedSettings}
+        onSubmitIdentify={(e) => void handleSubmit(e)}
         onRetry={() => void handleRetryProvisioning()}
         onCopy={(target) => void handleCopyProvisioning(target)}
+        onContinue={() => void continueWizard()}
       />
     </div>
   )

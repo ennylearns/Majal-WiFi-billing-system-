@@ -12,7 +12,8 @@ export type {
   ProvisioningCopyTarget,
   ProvisioningRouterTarget,
   ProvisioningScriptPayload,
-  ProvisioningState,
+  ProvisioningWizardState,
+  ProvisioningWizardStep,
   RouterFleetClipboard,
   RouterFleetClock,
   RouterFleetModule,
@@ -26,4 +27,5 @@ export type {
   TunnelDiagnosticState,
   UnifiedRouterStatus,
   UpdateRouterData,
+  WizardCheckInState,
 } from './types'
