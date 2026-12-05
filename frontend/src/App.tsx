@@ -7,14 +7,6 @@ import { AuthProvider, useAuth } from './hooks/useAuth'
 function AppRoutes() {
   const { user, loading } = useAuth()
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="loading-spinner"></div>
-      </div>
-    )
-  }
-
   return (
     <Routes>
       <Route path="/" element={<CustomerPortal />} />
@@ -24,7 +16,7 @@ function AppRoutes() {
       <Route 
         path="/admin/*" 
         element={
-          user && ['ADMIN', 'SUPER_ADMIN'].includes(user.role) ? (
+          loading || (user && ['ADMIN', 'SUPER_ADMIN'].includes(user.role)) ? (
             <AdminDashboard />
           ) : (
             <Navigate to="/admin/login" replace />

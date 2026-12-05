@@ -61,13 +61,15 @@ const AdminDashboard: React.FC = () => {
   const [statsError, setStatsError] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
-  const { user, logout } = useAuth()
+  const { user, loading: authLoading, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
 
   useEffect(() => {
-    fetchDashboardStats()
-  }, [])
+    if (!authLoading && user) {
+      fetchDashboardStats()
+    }
+  }, [authLoading, user])
 
   const fetchDashboardStats = async (showRefreshing = false) => {
     try {
@@ -104,13 +106,13 @@ const AdminDashboard: React.FC = () => {
     : 'Admin'
   const initials = (user?.firstName || 'A')[0].toUpperCase()
 
-  if (loading) {
+  if (authLoading || loading) {
     return (
       <div className="min-h-screen bg-admin-canvas text-admin-text flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <div className="w-6 h-6 rounded-full border-2 border-admin-border border-t-admin-accent animate-spin" />
           <span className="text-xs font-mono uppercase tracking-[0.06em] text-admin-text-muted">
-            Loading console…
+            Loading dashboard…
           </span>
         </div>
       </div>
