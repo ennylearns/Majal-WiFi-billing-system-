@@ -1,4 +1,5 @@
 import type { CreateRouterData, Router } from '../../types'
+import { buildCaptivePortalUrl, resolvePortalBaseUrl } from './browserAdapters'
 import type {
   ConfigureHotspotResult,
   CopyProvisioningResult,
@@ -6,6 +7,8 @@ import type {
   LoadInterfacesResult,
   LoadProvisioningResult,
   LoadRoutersResult,
+  PortalCopyResult,
+  PortalCopySource,
   ProvisioningCopyTarget,
   ProvisioningRouterTarget,
   ProvisioningWizardState,
@@ -30,6 +33,7 @@ export interface RouterFleetModuleDeps {
   transport: RouterFleetTransport
   clipboard: RouterFleetClipboard
   clock: RouterFleetClock
+  portalBaseUrl?: string
 }
 
 const COPIED_RESET_DELAY_MS = 2500
@@ -97,6 +101,8 @@ const INITIAL_SNAPSHOT: RouterFleetSnapshot = {
   showAdvancedSettings: false,
   submitting: false,
   wizard: INITIAL_WIZARD,
+  portalQrRouter: null,
+  portalCopiedSource: null,
 }
 
 function deriveUnifiedRouterStatus(
@@ -242,12 +248,14 @@ function toProvisioningTarget(router: ProvisioningRouterTarget): ProvisioningRou
 
 export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFleetModule {
   const { clipboard, clock } = deps
+  const portalBaseUrl = deps.portalBaseUrl ?? resolvePortalBaseUrl()
   let snapshot: RouterFleetSnapshot = INITIAL_SNAPSHOT
   const listeners = new Set<() => void>()
   let disposed = false
   let fleetEpoch = 0
   const routerTestVersions = new Map<string, number>()
   let copyResetCancel: (() => void) | null = null
+  let portalCopyResetCancel: (() => void) | null = null
   let checkInPollCancel: (() => void) | null = null
   let provisioningRequestId = 0
   let interfacesRequestId = 0
@@ -264,6 +272,13 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
     if (copyResetCancel) {
       copyResetCancel()
       copyResetCancel = null
+    }
+  }
+
+  function cancelPortalCopyResetTimer() {
+    if (portalCopyResetCancel) {
+      portalCopyResetCancel()
+      portalCopyResetCancel = null
     }
   }
 
@@ -665,6 +680,9 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
 
   function resetWizardToIdentify() {
     cancelCopyResetTimer()
+    if (snapshot.portalCopiedSource === 'wizard') {
+      cancelPortalCopyResetTimer()
+    }
     stopCheckInPolling()
     provisioningRequestId += 1
     interfacesRequestId += 1
@@ -676,6 +694,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       formValues: { ...EMPTY_FORM },
       showAdvancedSettings: false,
       submitting: false,
+      ...(snapshot.portalCopiedSource === 'wizard' ? { portalCopiedSource: null } : {}),
       wizard: {
         ...INITIAL_WIZARD,
         open: true,
@@ -702,6 +721,7 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       interfacesRequestId += 1
       readinessRequestId += 1
       cancelCopyResetTimer()
+      cancelPortalCopyResetTimer()
       stopCheckInPolling()
       listeners.clear()
     },
@@ -916,11 +936,15 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       interfacesRequestId += 1
       readinessRequestId += 1
       cancelCopyResetTimer()
+      if (snapshot.portalCopiedSource === 'wizard') {
+        cancelPortalCopyResetTimer()
+      }
       stopCheckInPolling()
       commit({
         formValues: { ...EMPTY_FORM },
         showAdvancedSettings: false,
         submitting: false,
+        ...(snapshot.portalCopiedSource === 'wizard' ? { portalCopiedSource: null } : {}),
         wizard: INITIAL_WIZARD,
       })
     },
@@ -1201,15 +1225,75 @@ export function createRouterFleetModule(deps: RouterFleetModuleDeps): RouterFlee
       interfacesRequestId += 1
       readinessRequestId += 1
       cancelCopyResetTimer()
+      if (snapshot.portalCopiedSource === 'wizard') {
+        cancelPortalCopyResetTimer()
+      }
       stopCheckInPolling()
       commit({
         formValues: { ...EMPTY_FORM },
         showAdvancedSettings: false,
         submitting: false,
         highlightedRouterId: targetId,
+        ...(snapshot.portalCopiedSource === 'wizard' ? { portalCopiedSource: null } : {}),
         wizard: INITIAL_WIZARD,
       })
       return fetchFleet('refresh', { preserveHighlight: true })
+    },
+
+    getPortalUrl(routerId: string) {
+      return buildCaptivePortalUrl(routerId, portalBaseUrl)
+    },
+
+    openPortalQr(router: ProvisioningRouterTarget) {
+      if (disposed) {
+        return
+      }
+      cancelPortalCopyResetTimer()
+      commit({
+        portalQrRouter: toProvisioningTarget(router),
+        portalCopiedSource: null,
+      })
+    },
+
+    closePortalQr() {
+      if (disposed) {
+        return
+      }
+      cancelPortalCopyResetTimer()
+      commit({
+        portalQrRouter: null,
+        portalCopiedSource: null,
+      })
+    },
+
+    async copyPortalUrl(url: string, source: PortalCopySource): Promise<PortalCopyResult> {
+      if (disposed || !url) {
+        return { ok: false, url, source, error: 'Nothing to copy' }
+      }
+      try {
+        await clipboard.writeText(url)
+        const targetOpen =
+          source === 'fleet' ? Boolean(snapshot.portalQrRouter) : snapshot.wizard.open
+        if (disposed || !targetOpen) {
+          return { ok: false, url, source, error: 'Portal view closed' }
+        }
+        cancelPortalCopyResetTimer()
+        commit({ portalCopiedSource: source })
+        portalCopyResetCancel = clock.setTimeout(() => {
+          portalCopyResetCancel = null
+          if (!disposed && snapshot.portalCopiedSource === source) {
+            commit({ portalCopiedSource: null })
+          }
+        }, COPIED_RESET_DELAY_MS)
+        return { ok: true, url, source }
+      } catch (error) {
+        return {
+          ok: false,
+          url,
+          source,
+          error: getErrorMessage(error, 'Failed to copy to clipboard'),
+        }
+      }
     },
   }
 }

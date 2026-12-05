@@ -4,6 +4,7 @@ import {
   createBrowserClock,
   createHttpRouterFleetTransport,
   createRouterFleetModule,
+  resolvePortalBaseUrl,
 } from '../modules/router-fleet'
 import type {
   RouterFleetClipboard,
@@ -17,6 +18,7 @@ export interface UseRouterFleetOptions {
   transport?: RouterFleetTransport
   clipboard?: RouterFleetClipboard
   clock?: RouterFleetClock
+  portalBaseUrl?: string
   onLoadError?: (error: string) => void
 }
 
@@ -29,6 +31,7 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
       transport: options?.transport ?? createHttpRouterFleetTransport(),
       clipboard: options?.clipboard ?? createBrowserClipboard(),
       clock: options?.clock ?? createBrowserClock(),
+      portalBaseUrl: options?.portalBaseUrl ?? resolvePortalBaseUrl(),
     })
 
   const [internalModule, setInternalModule] = useState<RouterFleetModule | null>(() =>
@@ -83,5 +86,9 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
     runWizardReadiness: module.runWizardReadiness,
     addAnotherRouter: module.addAnotherRouter,
     goToRouter: module.goToRouter,
+    getPortalUrl: module.getPortalUrl,
+    openPortalQr: module.openPortalQr,
+    closePortalQr: module.closePortalQr,
+    copyPortalUrl: module.copyPortalUrl,
   }
 }

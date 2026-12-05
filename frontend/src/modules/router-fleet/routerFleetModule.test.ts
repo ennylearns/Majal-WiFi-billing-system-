@@ -1280,4 +1280,104 @@ describe('routerFleetModule', () => {
     expect(mod.getSnapshot().wizard.router).toBeNull()
     expect(mod.getSnapshot().wizard.readiness.status).toBe('idle')
   })
+
+  it('derives captive portal URLs from portalBaseUrl or window.location.origin and manages portalQrRouter and copyPortalUrl timers', async () => {
+    const harness = createMemoryTransport({ routers: [routerA, routerB] })
+    const fakeClock = createFakeClock()
+    const fakeClipboard = createFakeClipboard()
+    const mod = createRouterFleetModule({
+      transport: harness.transport,
+      clipboard: fakeClipboard.clipboard,
+      clock: fakeClock.clock,
+      portalBaseUrl: 'wifi.majal.example.com/',
+    })
+
+    expect(mod.getPortalUrl('router-1')).toBe('https://wifi.majal.example.com/?routerId=router-1')
+
+    const httpsMod = createRouterFleetModule({
+      transport: harness.transport,
+      clipboard: fakeClipboard.clipboard,
+      clock: fakeClock.clock,
+      portalBaseUrl: 'https://portal.majal.test/',
+    })
+    expect(httpsMod.getPortalUrl('router 2')).toBe('https://portal.majal.test/?routerId=router%202')
+
+    const originMod = createTestModule(harness.transport, {
+      clipboard: fakeClipboard.clipboard,
+      clock: fakeClock.clock,
+    })
+    const expectedOrigin =
+      typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+        ? window.location.origin
+        : ''
+    expect(originMod.getPortalUrl('router-1')).toBe(`${expectedOrigin}/?routerId=router-1`)
+
+    expect(mod.getSnapshot().portalQrRouter).toBeNull()
+    expect(mod.getSnapshot().portalCopiedSource).toBeNull()
+
+    mod.openPortalQr(routerA)
+    expect(mod.getSnapshot().portalQrRouter).toEqual({
+      id: 'router-1',
+      name: 'Nairobi Main',
+      location: 'HQ Server Room',
+    })
+
+    const fleetCopy = await mod.copyPortalUrl('https://wifi.majal.example.com/?routerId=router-1', 'fleet')
+    expect(fleetCopy).toEqual({
+      ok: true,
+      url: 'https://wifi.majal.example.com/?routerId=router-1',
+      source: 'fleet',
+    })
+    expect(fakeClipboard.writes).toEqual(['https://wifi.majal.example.com/?routerId=router-1'])
+    expect(mod.getSnapshot().portalCopiedSource).toBe('fleet')
+    expect(fakeClock.getPendingTimers().map((t) => t.ms)).toEqual([2500])
+
+    await mod.openProvisioning(routerB)
+    const wizardCopy = await mod.copyPortalUrl('https://wifi.majal.example.com/?routerId=router-2', 'wizard')
+    expect(wizardCopy).toEqual({
+      ok: true,
+      url: 'https://wifi.majal.example.com/?routerId=router-2',
+      source: 'wizard',
+    })
+    expect(mod.getSnapshot().portalCopiedSource).toBe('wizard')
+    expect(fakeClock.getCancelledIds()).toContain(1)
+    expect(fakeClock.getPendingTimers().map((t) => t.ms)).toEqual([3000, 2500])
+
+    fakeClock.runLatestTimer()
+    expect(mod.getSnapshot().portalCopiedSource).toBeNull()
+
+    await mod.copyPortalUrl('https://wifi.majal.example.com/?routerId=router-2', 'fleet')
+    expect(mod.getSnapshot().portalCopiedSource).toBe('fleet')
+    mod.closePortalQr()
+    expect(mod.getSnapshot().portalQrRouter).toBeNull()
+    expect(mod.getSnapshot().portalCopiedSource).toBeNull()
+
+    await mod.copyPortalUrl('https://wifi.majal.example.com/?routerId=router-2', 'wizard')
+    expect(mod.getSnapshot().portalCopiedSource).toBe('wizard')
+    mod.closeProvisioning()
+    expect(mod.getSnapshot().portalCopiedSource).toBeNull()
+
+    mod.openPortalQr(routerA)
+    await mod.copyPortalUrl('https://wifi.majal.example.com/?routerId=router-1', 'fleet')
+    expect(fakeClock.getPendingTimers()).toHaveLength(1)
+    mod.dispose()
+    expect(fakeClock.getPendingTimers()).toHaveLength(0)
+
+    const failingClipboard = createFakeClipboard(new Error('Clipboard blocked'))
+    const failingMod = createRouterFleetModule({
+      transport: harness.transport,
+      clipboard: failingClipboard.clipboard,
+      clock: fakeClock.clock,
+      portalBaseUrl: 'wifi.majal.example.com',
+    })
+    failingMod.openPortalQr(routerA)
+    const failedCopy = await failingMod.copyPortalUrl(failingMod.getPortalUrl('router-1'), 'fleet')
+    expect(failedCopy).toEqual({
+      ok: false,
+      url: 'https://wifi.majal.example.com/?routerId=router-1',
+      source: 'fleet',
+      error: 'Clipboard blocked',
+    })
+    expect(failingMod.getSnapshot().portalCopiedSource).toBeNull()
+  })
 })
