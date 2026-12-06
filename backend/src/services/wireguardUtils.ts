@@ -13,8 +13,6 @@ export interface WireguardSubnetDetails {
   serverIp: string;
 }
 
-const X25519_PKCS8_PREFIX = Buffer.from('302e020100300506032b656e04220420', 'hex');
-
 export function generateWireguardKeyPair(): WireguardKeyPair {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
   const pubDer = publicKey.export({ format: 'der', type: 'spki' });
@@ -27,18 +25,6 @@ export function generateWireguardKeyPair(): WireguardKeyPair {
     publicKey: rawPub.toString('base64'),
     privateKey: rawPriv.toString('base64'),
   };
-}
-
-export function deriveWireguardPublicKey(privateKeyBase64: string): string {
-  const rawPriv = Buffer.from(privateKeyBase64, 'base64');
-  if (rawPriv.length !== 32) {
-    throw new Error('Invalid WireGuard private key length: expected 32 bytes');
-  }
-
-  const der = Buffer.concat([X25519_PKCS8_PREFIX, rawPriv]);
-  const privKeyObj = crypto.createPrivateKey({ key: der, format: 'der', type: 'pkcs8' });
-  const pubDer = crypto.createPublicKey(privKeyObj).export({ format: 'der', type: 'spki' });
-  return pubDer.subarray(pubDer.length - 32).toString('base64');
 }
 
 function ipToInt(ip: string): number {

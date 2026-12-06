@@ -1,4 +1,4 @@
-import { test, describe, before, after, beforeEach } from 'node:test';
+import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'http';
 import { AddressInfo } from 'net';
@@ -264,11 +264,22 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     assert.equal(res.status, 404);
   });
 
-  test('POST /api/public/payment succeeds without phone provided', async () => {
+  test('POST /api/public/payment rejects missing phone and email with 400 and succeeds with email only', async () => {
+    const missingContactRes = await fetch(`${baseUrl}/payment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        planId: testPlanId,
+        amount: 25
+      })
+    });
+    assert.equal(missingContactRes.status, 400);
+
     const res = await fetch(`${baseUrl}/payment`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        email: 'guest@majal.test',
         planId: testPlanId,
         amount: 25
       })
@@ -288,6 +299,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        email: 'flow@majal.test',
         planId: testPlanId,
         amount: 50
       })

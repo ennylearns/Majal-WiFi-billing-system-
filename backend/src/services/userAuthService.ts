@@ -10,7 +10,6 @@ import defaultSessionService, {
 } from './sessionService';
 
 const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN'];
-const CUSTOMER_ROLE = 'CUSTOMER';
 const DEFAULT_JWT_EXPIRES_IN = '7d';
 
 export class AuthConfigurationError extends Error {
@@ -78,24 +77,7 @@ export interface AdminLoginResult {
   user: {
     id: string;
     email: string | null;
-    firstName: string | null;
-    lastName: string | null;
     role: string;
-  };
-  token: string;
-}
-
-export interface CustomerLoginInput {
-  phone: string;
-}
-
-export interface CustomerLoginResult {
-  user: {
-    id: string;
-    phone: string;
-    email: string | null;
-    firstName: string | null;
-    lastName: string | null;
   };
   token: string;
 }
@@ -104,25 +86,8 @@ export interface UserProfile {
   id: string;
   email: string | null;
   phone: string;
-  firstName: string | null;
-  lastName: string | null;
   role: string;
   createdAt: Date;
-}
-
-export interface UpdateProfileInput {
-  firstName?: string;
-  lastName?: string;
-  email?: string;
-}
-
-export interface UpdatedUserProfile {
-  id: string;
-  email: string | null;
-  phone: string;
-  firstName: string | null;
-  lastName: string | null;
-  role: string;
 }
 
 export interface ListUsersInput {
@@ -131,12 +96,8 @@ export interface ListUsersInput {
   search?: string;
 }
 
-export type UserListSession = Omit<Session, 'dataUsed'> & {
-  dataUsed: number;
-};
-
 export type UserListItem = User & {
-  sessions: UserListSession[];
+  sessions: Session[];
   _count: {
     sessions: number;
     payments: number;
@@ -311,32 +272,7 @@ export class UserAuthService {
       user: {
         id: user.id,
         email: user.email,
-        firstName: user.firstName,
-        lastName: user.lastName,
         role: user.role,
-      },
-      token,
-    };
-  }
-
-  async customerLogin(input: CustomerLoginInput): Promise<CustomerLoginResult> {
-    const user = await this.prisma.user.findUnique({
-      where: { phone: input.phone },
-    });
-
-    if (!user || !user.isActive || user.role !== CUSTOMER_ROLE) {
-      throw new InactiveOrMissingUserError('User not found or inactive');
-    }
-
-    const token = this.issueToken(user.id);
-
-    return {
-      user: {
-        id: user.id,
-        phone: user.phone,
-        email: user.email,
-        firstName: user.firstName,
-        lastName: user.lastName,
       },
       token,
     };
@@ -349,30 +285,8 @@ export class UserAuthService {
         id: true,
         email: true,
         phone: true,
-        firstName: true,
-        lastName: true,
         role: true,
         createdAt: true,
-      },
-    });
-  }
-
-  async updateProfile(userId: string, input: UpdateProfileInput): Promise<UpdatedUserProfile> {
-    const data: UpdateProfileInput = {};
-    if (input.firstName !== undefined) data.firstName = input.firstName;
-    if (input.lastName !== undefined) data.lastName = input.lastName;
-    if (input.email !== undefined) data.email = input.email;
-
-    return this.prisma.user.update({
-      where: { id: userId },
-      data,
-      select: {
-        id: true,
-        email: true,
-        phone: true,
-        firstName: true,
-        lastName: true,
-        role: true,
       },
     });
   }
@@ -394,8 +308,6 @@ export class UserAuthService {
           OR: [
             { phone: { contains: search, mode: 'insensitive' as const } },
             { email: { contains: search, mode: 'insensitive' as const } },
-            { firstName: { contains: search, mode: 'insensitive' as const } },
-            { lastName: { contains: search, mode: 'insensitive' as const } },
           ],
         }
       : {};
@@ -422,16 +334,8 @@ export class UserAuthService {
       this.prisma.user.count({ where }),
     ]);
 
-    const formattedUsers: UserListItem[] = users.map((user) => ({
-      ...user,
-      sessions: user.sessions.map((session) => ({
-        ...session,
-        dataUsed: Number(session.dataUsed),
-      })),
-    }));
-
     return {
-      users: formattedUsers,
+      users,
       pagination: {
         page,
         limit,

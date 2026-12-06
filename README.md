@@ -1,338 +1,152 @@
-# MAJAL ISP - Smart WiFi Billing System
+# Majal WiFi Billing System
 
-**"Connect. Pay. Browse — Seamlessly."**
+Captive-portal WiFi billing, Bachs.io NGN payment fulfillment, and two-stage WireGuard MikroTik management for micro-ISP and hotspot operations.
 
-This is a comprehensive WiFi billing system featuring Paystack payment integration (supporting card and bank transfer), MikroTik router control, and a modern web-based admin dashboard.
+## Overview
 
-## 🌟 Features
+- **Captive Portal (`frontend/`)**: Mobile-first React + Vite + TypeScript SPA hosted on Vercel where users select a router, activate a 10-minute **Free Trial** (with 24-hour per-MAC **Trial Cooldown**), or purchase an internet plan in NGN via **Bachs.io** (minimum ₦100 checkout) and connect automatically upon **Fulfillment**.
+- **Backend API (`backend/`)**: Node.js + Express + TypeScript + Prisma ORM service hosted on a Hostinger Ubuntu VPS under PM2 (`majalisp-backend`, fork mode) behind Nginx + Let's Encrypt HTTPS.
+- **Database**: Supabase PostgreSQL managed via Prisma migrations (`prisma migrate deploy`).
+- **Router Control (RouterOS v7+)**: Dedicated **WireGuard Tunnel** (`wg0` on `10.250.0.0/24`) for CGNAT traversal, two-stage **Provisioning**, remote **Hotspot** build with optional **Anti-Share** enforcement, and 5-check **Router Readiness** verification.
 
-### 🧍♂️ Customer Features
-- **Captive Portal**: Custom-branded login page with mobile-first design
-- **Paystack Integration**: Online payments supporting card and bank transfer channels
-- **Multiple Plans**: Time-based, data-based, and subscription packages
-- **Auto-Connect**: Automatic internet access after payment
-- **Real-time Status**: Connection status and usage monitoring
-- **Multi-language**: English and Swahili support
-
-### 💼 Admin Features
-- **Dashboard**: Real-time analytics and system monitoring
-- **Multi-Router Management**: Register, monitor, test, and manage multiple MikroTik routers across physical sites
-- **Plan-to-Router Binding**: Associate internet plans with designated physical routers
-- **Automated Provisioning**: Generate 1-click RouterOS v7 setup scripts with API lockdown and captive portal redirects
-- **WireGuard CGNAT Traversal**: Secure tunnel networking for routers on private/CGNAT networks
-- **User Management**: Customer account management and activity tracking
-- **Plan Management**: Create and manage internet packages per router
-- **Session Control**: Monitor and terminate active user sessions across routers
-- **Payment Tracking**: Complete payment history and reporting
-
-### 🔧 Technical Features
-- **Modern Stack**: React 18 + TypeScript + Node.js + PostgreSQL + Prisma ORM
-- **Router Integration**: Dynamic per-router MikroTik API client instances with connection pooling
-- **VPN Tunneling**: Built-in WireGuard keypair generation and peer management (`10.250.0.0/24`)
-- **Security**: JWT authentication, HTTPS, rate limiting, and restricted API access
-- **Scalable**: Cloud-ready with Docker support
-- **Notifications**: SMS alerts via Africa's Talking
-- **API-First**: RESTful API with comprehensive documentation
-
-## 🏗️ Architecture
+## Architecture
 
 ```
-┌─────────────────┐    ┌─────────────────┐
-│   Customer      │    │   Admin         │
-│   Portal        │    │   Dashboard     │
-│   (React)       │    │   (React)       │
-└─────────────────┘    └─────────────────┘
-         │                       │
-         └───────────┬───────────┘
-                     │
-            ┌─────────────────┐
-            │   Backend API   │
-            │   (Node.js)     │
-            └────────┬────────┘
-                     │
-       ┌─────────────┴─────────────┐
-       │                           │
-┌──────────────┐         ┌───────────────────────────────┐
-│  PostgreSQL  │         │   WireGuard Server (wg0)      │
-│  Database    │         │      (10.250.0.1/24)          │
-└──────────────┘         └───────────────┬───────────────┘
-                                         │ WireGuard VPN
-                        ┌────────────────┴────────────────┐
-                        │                                 │
-             ┌─────────────────────┐           ┌─────────────────────┐
-             │  MikroTik Router A  │           │  MikroTik Router B  │
-             │   (Location 1)      │           │   (Location 2)      │
-             │   10.250.0.2/32     │           │   10.250.0.3/32     │
-             └─────────────────────┘           └─────────────────────┘
+┌──────────────────────────┐        HTTPS        ┌──────────────────────────────────┐
+│  Vercel SPA (frontend/)  │ ──────────────────▶ │  Hostinger VPS (Ubuntu)          │
+│  Captive Portal & Admin  │                     │  Nginx (443) → PM2 (port 5000)   │
+└──────────────────────────┘                     │  majalisp-backend (fork mode)    │
+                                                 └───────────┬────────────┬─────────┘
+                                                             │            │
+                                          Prisma (port 5432) │            │ WireGuard wg0
+                                                             ▼            │ (10.250.0.1/24, UDP 51820)
+                                                 ┌──────────────────┐     │
+                                                 │    Supabase      │     ▼
+                                                 │   PostgreSQL     │  ┌──────────────────────┐
+                                                 └──────────────────┘  │  MikroTik RouterOS   │
+                                                                       │  v7+ (10.250.0.x/32) │
+                                                                       │  bridge-majal-hotspot│
+                                                                       └──────────────────────┘
 ```
 
-## 🚀 Quick Start
+## Key Capabilities
+
+### Captive Portal & Billing
+- **Bachs.io Checkout (NGN)**: Supports `NGN_CARD` and `NGN_BANK_TRANSFER` channels with a minimum ₦100 checkout amount and HMAC-SHA256 webhook verification (no Paystack, no SMS notifications).
+- **Atomic Idempotent Fulfillment**: Concurrent webhook and status polling settle payments once inside a database transaction, provisioning or upgrading the MikroTik Hotspot session.
+- **10-Minute Free Trial**: Device **MAC Binding** tracks 10-minute trials with a 24-hour cooldown and seamless in-place upgrade when a paid plan is purchased.
+
+### Multi-Router Provisioning & Readiness
+1. **Stage 1 — WireGuard Bootstrap**: Registering a router allocates a unique `wgTunnelIp` (`10.250.0.x`) and X25519 keypair, adds the peer to `wg0`, and issues a signed 30-minute `/tool fetch` 1-liner redeemed via `/api/public/provision/:token`. The script sets system identity, `wg-majal`, firewall allow rule (`majal-wg-api`), and a `billing-api` user locked to `10.250.0.1/32`.
+2. **Stage 2 — Remote Hotspot Build**: After tunnel check-in, the backend inspects live router interfaces, auto-detects and hard-blocks the WAN port, and idempotently builds `bridge-majal-hotspot` (`10.5.50.0/24`), DHCP, NAT, `majal-hotspot` server/profile, walled garden, `hotspot/login.html` redirect, and optional **Anti-Share** (`TTL=1` mangle rule + `shared-users=1`).
+3. **5-Check Router Readiness**: Verifies `tunnel`, `api` (with board model and RouterOS version), `hotspot`, `redirect`, and `loginPage` alignment from both the wizard and router fleet table.
+
+## Local Development Setup
 
 ### Prerequisites
-- Node.js 18+ and npm
-- PostgreSQL 14+
-- MikroTik router with API access
-- Paystack API credentials (`PAYSTACK_SECRET_KEY` and `PAYSTACK_PUBLIC_KEY`)
-- Africa's Talking SMS API (optional)
+- Node.js `>=18` and npm `>=8`
+- PostgreSQL database (Supabase session-mode connection string on port `5432`, or local PostgreSQL)
 
-### 1. Clone Repository
+### 1. Install Dependencies
 ```bash
-git clone <repository-url>
-cd wifi-billing-system
+npm run install:all
 ```
 
-### 2. Backend Setup
+### 2. Configure Environment Variables
+
+**Backend (`backend/.env`)**:
 ```bash
-cd backend
-npm install
-cp .env.example .env
-# Edit .env with your configuration
-npm run db:generate
-npm run db:push
-npm run db:seed
-npm run dev
+cp backend/.env.example backend/.env
 ```
-
-### 3. Frontend Setup
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-### 4. Access Applications
-- **Customer Portal**: http://localhost:3000
-- **Admin Dashboard**: http://localhost:3000/admin
-- **API Documentation**: http://localhost:5000/health
-
-## 📱 Responsive Design
-
-The admin dashboard is fully responsive and optimized for:
-- **Mobile devices** (< 640px): Card-based layouts, touch-friendly interfaces
-- **Tablets** (640px - 1024px): Adaptive grids and navigation
-- **Desktop** (> 1024px): Full table views and multi-column layouts
-
-### Mobile Features
-- Collapsible sidebar navigation
-- Card-based data display replacing tables
-- Touch-optimized buttons and controls
-- Responsive pagination and filters
-- Optimized spacing and typography
-
-## 📋 Configuration
-
-### Environment Variables
-
-#### Backend (.env)
+Set `DATABASE_URL`, `JWT_SECRET`, `BACHS_API_KEY`, `BACHS_WEBHOOK_SECRET`, `FRONTEND_URL`, `PORTAL_DOMAIN`, and WireGuard settings. For local development without live Bachs.io, MikroTik hardware, or `wg0`, enable mocks in `backend/.env`:
 ```env
-# Database
-DATABASE_URL="postgresql://username:password@localhost:5432/majalisp_db"
-
-# JWT
-JWT_SECRET="your-super-secret-jwt-key-here"
-
-# Paystack API
-PAYSTACK_SECRET_KEY="your-paystack-secret-key"
-PAYSTACK_PUBLIC_KEY="your-paystack-public-key"
-
-# Captive Portal Domain
-PORTAL_DOMAIN="wifi.majal.example.com"
-
-# WireGuard Tunnel Configuration (CGNAT Traversal)
-WIREGUARD_INTERFACE="wg0"
-WIREGUARD_SERVER_ENDPOINT="vpn.example.com:51820"
-WIREGUARD_SERVER_PUBLIC_KEY="your-wireguard-server-public-key"
-WIREGUARD_SUBNET="10.250.0.0/24"
-
-
-# SMS (Africa's Talking)
-AFRICASTALKING_USERNAME="sandbox"
-AFRICASTALKING_API_KEY="your-africastalking-api-key"
+NODE_ENV="development"
+PORT=5000
+FRONTEND_URL="http://localhost:3000"
+MOCK_SERVICES="true"
 ```
 
-### Default Admin Credentials
-- **Email**: admin@majalisp.com
-- **Password**: admin123
+**Frontend (`frontend/.env`)**:
+```env
+VITE_API_URL="http://localhost:5000/api"
+```
+Optional branding overrides supported by the frontend: `VITE_PORTAL_DOMAIN`, `VITE_BUSINESS_NAME`, `VITE_COMPANY_NAME`, `VITE_SUPPORT_EMAIL`, `VITE_SUPPORT_PHONE`, `VITE_TIMEZONE`.
 
-## 💰 Payment Plans
-
-The system comes with pre-configured plans:
-
-| Plan | Duration | Price | Data Limit | Speed |
-|------|----------|-------|------------|-------|
-| Basic 1 Hour | 1 hour | NGN 20 | 500MB | 5Mbps |
-| Standard 6 Hours | 6 hours | NGN 100 | 2GB | 10Mbps |
-| Premium 24 Hours | 24 hours | NGN 300 | 10GB | 20Mbps |
-| Weekly Package | 7 days | NGN 1,500 | 50GB | 25Mbps |
-| Monthly Unlimited | 30 days | NGN 5,000 | Unlimited | 50Mbps |
-
-## 🔌 API Endpoints
-
-### Public API (Customer Portal)
-- `GET /api/public/plans` - Get available plans (supports `?routerId=<id>` filtering)
-- `POST /api/public/register` - Register new user
-- `POST /api/public/login` - User login
-- `POST /api/public/payment` - Initialize Paystack transaction
-- `POST /api/public/payment/paystack/webhook` - Paystack webhook handler
-- `GET /api/public/payment/status/:id` - Check payment status
-- `POST /api/public/connect` - Connect to internet
-
-### Admin API
-- `GET /api/admin/dashboard` - Dashboard statistics
-- `GET /api/admin/routers` - List all routers with active session metrics
-- `POST /api/admin/routers` - Register a new router & provision WireGuard peer
-- `PUT /api/admin/routers/:id` - Update router metadata or credentials
-- `DELETE /api/admin/routers/:id` - Decommission router and release WireGuard peer
-- `POST /api/admin/routers/:id/test-connection` - Test live MikroTik API reachability
-- `GET /api/admin/routers/:id/provision-script` - Generate idempotent RouterOS v7 provisioning script
-- `GET /api/admin/users` - Get all users
-- `GET /api/admin/plans` - Manage plans (with router binding)
-- `GET /api/admin/sessions` - Monitor sessions across routers
-- `GET /api/admin/payments` - Payment history
-
-## 🛠️ Development
-
-### Database Schema
-The system uses Prisma ORM with the following core models:
-- **Router**: MikroTik devices, credentials, WireGuard tunnel configuration (`wgPublicKey`, `wgTunnelIp`)
-- **User**: Customer and admin accounts
-- **Plan**: Internet packages bound to a specific router (`routerId`)
-- **Session**: Active user connections tracked per router (`routerId`)
-- **Payment**: Paystack transactions
-- **Voucher**: Prepaid codes (optional)
-
-### Responsive Breakpoints
-- **Mobile**: `< 640px` - Card layouts, stacked navigation
-- **Small**: `sm: ≥ 640px` - Improved spacing, inline elements
-- **Large**: `lg: ≥ 1024px` - Table views, sidebar navigation
-- **Extra Large**: `xl: ≥ 1280px` - Multi-column layouts
-
-### Adding New Features
-1. Update Prisma schema in `backend/prisma/schema.prisma`
-2. Run `npm run db:generate` and `npm run db:push`
-3. Add API endpoints in `backend/src/routes/`
-4. Update frontend components in `frontend/src/`
-5. Ensure responsive design using Tailwind CSS breakpoints
-
-## 🚀 Deployment
-
-### Using Docker
+### 3. Initialize Database
 ```bash
-# Build and run with Docker Compose
-docker-compose up -d
+npm run db:setup
 ```
+(`db:setup` runs `prisma generate`, `prisma migrate deploy`, and seeds the initial admin user from `backend/src/database/seed.ts`.)
 
-### Manual Deployment
-1. Set up PostgreSQL database
-2. Configure environment variables
-3. Build frontend: `npm run build`
-4. Start backend: `npm start`
-5. Serve frontend with Nginx
+### 4. Start Development Servers
+```bash
+npm run dev
+```
+- **Captive Portal**: `http://localhost:3000`
+- **Admin Dashboard**: `http://localhost:3000/admin`
+- **Backend Health**: `http://localhost:5000/health`
 
-### Cloud Deployment (AWS/DigitalOcean)
-1. Set up EC2 instance or Droplet
-2. Install Node.js, PostgreSQL, Nginx
-3. Configure SSL certificates
-4. Set up domain and DNS
-5. Configure Paystack webhook URL (`/api/public/payment/paystack/webhook`)
+### 5. Scripts
+- `npm run dev` — Start backend (`nodemon`) and frontend (`vite`) concurrently
+- `npm test` — Run backend and frontend test suites
+- `npm run lint` — Run backend and frontend lint checks
+- `npm run build` — Compile backend TypeScript and build frontend bundle
 
-## 📡 MikroTik Multi-Router & WireGuard Setup
+## API Endpoints
 
-The system manages multiple MikroTik routers dynamically through the Admin UI. Each physical router connects over a dedicated WireGuard tunnel, ensuring reliable API communication even when routers are installed behind CGNAT or mobile LTE/5G connections.
+### Health & External Endpoints
+- `GET /health` — Backend process liveness probe
+- `GET /api/public/provision/:token` — Redeem signed Stage 1 provisioning token (returns `text/plain` self-cleaning RouterOS v7 script)
+- `POST /api/public/payment/webhook` — Bachs.io webhook endpoint (`x-bachs-signature-v2` / `x-bachs-signature` + `x-bachs-timestamp`)
 
-### How It Works
-1. **Dynamic Router Registration**: When you add a router in the Admin UI (`/admin` -> Routers), the backend generates a dedicated WireGuard keypair and allocates an internal tunnel IP (e.g. `10.250.0.2`).
-2. **WireGuard CGNAT Traversal**: The router initiates a WireGuard connection to the backend server with `persistent-keepalive=25s`, bypassing firewalls and carrier-grade NAT.
-3. **Automated Provisioning Script**: The Admin UI produces a ready-to-run RouterOS v7 script that configures:
-   - System identity name
-   - WireGuard client interface (`wg-majal`) and peer endpoint
-   - Dedicated `billing-api` user and permissions
-   - API service enabled and locked strictly to `10.250.0.1/32`
-   - Hotspot Walled Garden for the portal domain and Paystack checkout
-   - Captive portal `login.html` redirect passing `routerId`, router identity, MAC, and IP parameters
-4. **Per-Router Session Isolation**: User hotspot accounts are created and cleared exclusively on the router assigned to their purchased plan.
+### Public Captive Portal (`/api/public`)
+- `GET /api/public/routers` — List active routers
+- `GET /api/public/plans` — List active plans (supports `?routerId=<id>` or `?router=<query>`)
+- `GET /api/public/trial/status?macAddress=<mac>` — Check Free Trial eligibility and cooldown
+- `POST /api/public/trial/start` — Activate a 10-minute Free Trial session
+- `POST /api/public/payment` — Initiate a Bachs.io NGN payment checkout (min ₦100)
+- `GET /api/public/payment/status/:checkoutRequestId` — Check payment status and retrieve `sessionToken`
+- `POST /api/public/connect` — Validate `sessionToken` and return active session details
 
-### Adding a New Router
-1. Navigate to **Admin Dashboard -> Routers** and click **Add Router**.
-2. Enter the friendly name, location description, and API credentials.
-3. Click **Setup Script** on the router card/row and copy the generated RouterOS v7 script.
-4. Open **Winbox**, connect to your MikroTik router, open **New Terminal**, and paste the script.
-5. In the Admin Dashboard, click **Test Connection** to confirm connectivity.
+### Auth (`/api/auth`)
+- `POST /api/auth/admin/login` — Authenticate administrator (`ADMIN` / `SUPER_ADMIN`)
+- `GET /api/auth/me` — Fetch authenticated admin profile
 
-## 📱 Mobile App (Optional)
+### Admin (`/api/admin`, Bearer JWT required)
+- `GET /api/admin/health` — Live status of `postgres`, `bachs`, and `wireguard`
+- `GET /api/admin/dashboard` — Revenue, user, and session metrics
+- `GET /api/admin/users` — Paginated user list
+- `GET /api/admin/users/:id/sessions` — User session history
+- `POST /api/admin/users/:id/terminate-sessions` — Terminate active sessions for a user
+- `POST /api/admin/users/:id/toggle-active` — Toggle user active state
+- `GET /api/admin/users/:id/mac-bindings` — List user MAC bindings
+- `GET /api/admin/plans` — List all plans with router bindings
+- `POST /api/admin/plans` — Create a router-bound plan
+- `PUT /api/admin/plans/:id` — Update a plan
+- `DELETE /api/admin/plans/:id` — Deactivate a plan
+- `GET /api/admin/sessions` — Paginated session list
+- `POST /api/admin/sessions/:id/terminate` — Terminate an active session
+- `GET /api/admin/payments` — Paginated payment list and revenue totals
+- `GET /api/admin/routers` — List routers with WireGuard handshake and provisioning status
+- `GET /api/admin/routers/:id` — Get router details
+- `POST /api/admin/routers` — Register router and allocate WireGuard peer
+- `PUT /api/admin/routers/:id` — Update router configuration
+- `DELETE /api/admin/routers/:id` — Delete router (or deactivate if active sessions exist)
+- `GET /api/admin/routers/:id/provision-script` — Generate Stage 1 script and `/tool fetch` 1-liner
+- `GET /api/admin/routers/:id/interfaces` — Inspect live MikroTik interfaces and WAN detection
+- `POST /api/admin/routers/:id/configure-hotspot` — Run Stage 2 remote Hotspot build
+- `POST /api/admin/routers/:id/readiness` — Run 5-check Router Readiness verification (`/test` and `/test-connection` aliases also supported)
+- `GET /api/admin/routers/:id/status` — Query live Hotspot active users on router
 
-The system is designed to support a mobile app using the same API:
-- React Native or Flutter
-- QR code WiFi login
-- Push notifications
-- Offline voucher support
+> Legacy routes `/api/plans`, `/api/sessions`, `/api/public/login`, `/api/public/payment/fulfill`, and `/api/auth/profile` have been removed from the supported API surface.
 
-## 🔒 Security Features
+## Project Documentation
 
-- **HTTPS Enforcement**: SSL/TLS encryption
-- **JWT Authentication**: Secure token-based auth
-- **Rate Limiting**: API request throttling
-- **Input Validation**: Comprehensive data validation
-- **SQL Injection Protection**: Prisma ORM safety
-- **CORS Configuration**: Cross-origin request control
-- **API Lockdown**: MikroTik API restricted strictly to the WireGuard server tunnel IP (`10.250.0.1/32`)
+- [DEPLOYMENT.md](./DEPLOYMENT.md) — Production deployment guide (Hostinger VPS, Vercel, Supabase, WireGuard, Bachs.io)
+- [CODING-STANDARDS.md](./CODING-STANDARDS.md) — Repository coding standards
+- [GLOSSARY-MAP.md](./GLOSSARY-MAP.md) — Domain terminology ([Backend](./backend/GLOSSARY.md), [Frontend](./frontend/GLOSSARY.md))
+- [Architecture Decision Records](./docs/adr/) — Payment consolidation, two-stage provisioning, and frontend HTTP transport
 
-## 📊 Monitoring & Analytics
+## License
 
-- Real-time dashboard with key metrics
-- Multi-router monitoring with active session counts per device
-- WireGuard peer status and handshake tracking
-- User activity tracking and session expiration cleanup
-- Revenue reporting and Paystack transaction logs
-
-## 🆘 Support & Troubleshooting
-
-### Common Issues
-
-1. **Paystack payments failing**
-   - Check Paystack API keys (`PAYSTACK_SECRET_KEY` and `PAYSTACK_PUBLIC_KEY`)
-   - Verify webhook URL (`/api/public/payment/paystack/webhook`) is registered in Paystack dashboard
-   - Check backend logs for signature verification or transaction initialization errors
-
-2. **Router connection issues / Test Connection fails**
-   - **WireGuard Tunnel**: Check if WireGuard peer has an active handshake on the server (`wg show wg0`) and on the router (`/interface/wireguard/peers print`).
-   - **Endpoint Reachability**: Ensure UDP port 51820 is open on the server firewall (`sudo ufw allow 51820/udp`).
-   - **API Service**: Verify API service is running on the router (`/ip/service print`) and allows `10.250.0.1/32`.
-   - **Credentials**: Ensure the API user username and password match the credentials entered in the Admin UI.
-   - **CGNAT Keepalive**: Ensure `persistent-keepalive=25s` is set on the router WireGuard peer.
-
-3. **Database connection errors**
-   - Check PostgreSQL is running
-   - Verify DATABASE_URL format
-   - Ensure database exists
-
-### Getting Help
-- Check the logs in `backend/logs/`
-- Review API responses for error details
-- Test individual components separately
-
-## 📄 License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests if applicable
-5. Submit a pull request
-
-## 📞 Contact
-
-For support or inquiries:
-- **Email**: support@mwakidenice.md@gmail.com
-- **Phone**: +254 798 750 585
-- **Website**: https://mwakidenis.pages.dev/
-
----
-
-- Empowering Nigeria's digital connectivity, one WiFi connection at a time. 🇰🇪
-
----
-Made with ❤️ by **Mwaki Denis**
+MIT License. Repository: [https://github.com/ennylearns/Majal-WiFi-billing-system-](https://github.com/ennylearns/Majal-WiFi-billing-system-)

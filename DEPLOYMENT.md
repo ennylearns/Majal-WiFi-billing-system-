@@ -1,462 +1,251 @@
-# MAJAL ISP Deployment Guide
+# Majal WiFi Billing System — Deployment Guide
 
-This guide covers different deployment options for the MAJAL ISP WiFi Billing System.
+Production architecture uses three managed/hosted layers:
+- **Database**: Supabase PostgreSQL (applied via `prisma migrate deploy`)
+- **Backend + WireGuard**: Hostinger Ubuntu VPS running `majalisp-backend` in PM2 **fork** mode behind host-level Nginx + Let's Encrypt HTTPS, with `wg0` (`10.250.0.1/24`, UDP `51820`)
+- **Frontend**: Vercel SPA (`frontend/`), using `frontend/vercel.json` rewrites
 
-## 🚀 Quick Deployment with Docker
+---
+
+## 1. Supabase PostgreSQL Setup
+
+1. Create a Supabase project and open **Settings → Database → Connection string → URI**.
+2. Use the direct/session-mode PostgreSQL URI on port `5432` for Prisma:
+   ```env
+   DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@db.YOUR_PROJECT.supabase.co:5432/postgres"
+   ```
+3. Schema changes are applied with committed migrations (`backend/prisma/migrations/`):
+   ```bash
+   cd backend
+   npm run db:generate
+   npm run db:migrate:deploy
+   ```
+
+---
+
+## 2. Hostinger VPS Setup (Backend + Nginx + WireGuard)
 
 ### Prerequisites
-- Docker and Docker Compose installed
-- Domain name (for production)
-- SSL certificates (for HTTPS)
+- Ubuntu 22.04 LTS or newer with root/sudo access
+- Public DNS `A` record pointing your API domain (e.g. `api.yourdomain.com`) to the VPS IP
 
-### 1. Clone and Configure
+### Install System Packages
 ```bash
-git clone <repository-url>
-cd wifi-billing-system
-cp backend/.env.example backend/.env
-```
-
-### 2. Update Environment Variables
-Edit `backend/.env` with your actual credentials:
-```env
-# Paystack API
-# Obtain test or live API keys from Paystack Dashboard -> Settings -> API Keys & Webhooks
-PAYSTACK_SECRET_KEY="your-paystack-secret-key"
-PAYSTACK_PUBLIC_KEY="your-paystack-public-key"
-
-# Captive Portal Domain
-PORTAL_DOMAIN="wifi.majal.example.com"
-
-# WireGuard Server Tunnel (CGNAT Traversal for Remote MikroTik Routers)
-WIREGUARD_INTERFACE="wg0"
-WIREGUARD_SERVER_ENDPOINT="vpn.example.com:51820"
-WIREGUARD_SERVER_PUBLIC_KEY="your-wireguard-server-public-key"
-WIREGUARD_SUBNET="10.250.0.0/24"
-
-
-# SMS Service
-AFRICASTALKING_API_KEY="your-api-key"
-```
-
-### 3. Deploy
-```bash
-docker-compose up -d
-```
-
-### 4. Initialize Database
-```bash
-docker-compose exec backend npm run db:seed
-```
-
-## 🌐 Production Deployment (AWS/DigitalOcean)
-
-### Server Requirements
-- **CPU**: 2+ cores
-- **RAM**: 4GB minimum, 8GB recommended
-- **Storage**: 50GB SSD
-- **OS**: Ubuntu 20.04 LTS or newer
-
-### 1. Server Setup
-```bash
-# Update system
 sudo apt update && sudo apt upgrade -y
-
-# Install Node.js 18
 curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
-sudo apt-get install -y nodejs
-
-# Install PostgreSQL
-sudo apt install postgresql postgresql-contrib -y
-
-# Install Nginx
-sudo apt install nginx -y
-
-# Install WireGuard
-sudo apt install wireguard -y
-
-# Install PM2 for process management
+sudo apt-get install -y nodejs nginx wireguard certbot python3-certbot-nginx
 sudo npm install -g pm2
 ```
 
-### 2. Database Setup
+### Configure WireGuard Server (`wg0`)
+1. Enable IPv4 forwarding:
+   ```bash
+   sudo sysctl -w net.ipv4.ip_forward=1
+   echo "net.ipv4.ip_forward=1" | sudo tee /etc/sysctl.d/99-wireguard.conf
+   ```
+2. Generate server keys:
+   ```bash
+   sudo mkdir -p /etc/wireguard
+   cd /etc/wireguard
+   umask 077
+   wg genkey | sudo tee server.key | wg pubkey | sudo tee server.pub
+   ```
+3. Create `/etc/wireguard/wg0.conf`:
+   ```ini
+   [Interface]
+   Address = 10.250.0.1/24
+   ListenPort = 51820
+   PrivateKey = <CONTENTS_OF_/etc/wireguard/server.key>
+   SaveConfig = false
+   ```
+4. Enable `wg0` and open firewall ports:
+   ```bash
+   sudo systemctl enable --now wg-quick@wg0
+   sudo ufw allow 22/tcp
+   sudo ufw allow 80/tcp
+   sudo ufw allow 443/tcp
+   sudo ufw allow 51820/udp
+   sudo ufw --force enable
+   ```
+5. Ensure the Node.js process user can run `wg` (`wg set` / `wg show`) for dynamic peer registration when routers are added or removed in the Admin UI.
+
+### Clone, Build, and Migrate Backend
 ```bash
-# Switch to postgres user
-sudo -u postgres psql
-
-# Create database and user
-CREATE DATABASE majalisp_db;
-CREATE USER majalisp WITH ENCRYPTED PASSWORD 'your-secure-password';
-GRANT ALL PRIVILEGES ON DATABASE majalisp_db TO majalisp;
-\q
-```
-
-### 3. WireGuard Server Setup (CGNAT Traversal)
-
-WireGuard enables the backend to communicate with remote MikroTik routers over private CGNAT or mobile LTE/5G connections using an internal VPN subnet (`10.250.0.0/24`).
-
-#### a. Enable IPv4 Forwarding
-```bash
-sudo sysctl -w net.ipv4.ip_forward=1
-echo "net.ipv4.ip_forward=1" | sudo tee -a /etc/sysctl.d/99-wireguard.conf
-```
-
-#### b. Generate Server WireGuard Keypair
-```bash
-sudo mkdir -p /etc/wireguard
-cd /etc/wireguard
-umask 077
-wg genkey | sudo tee server.key | wg pubkey | sudo tee server.pub
-```
-
-#### c. Create WireGuard Interface Configuration (`/etc/wireguard/wg0.conf`)
-Create `/etc/wireguard/wg0.conf`:
-```ini
-[Interface]
-Address = 10.250.0.1/24
-ListenPort = 51820
-PrivateKey = <INSERT_CONTENTS_OF_/etc/wireguard/server.key>
-SaveConfig = false
-```
-
-#### d. Start and Enable WireGuard Service
-```bash
-sudo systemctl enable wg-quick@wg0
-sudo systemctl start wg-quick@wg0
-```
-
-#### e. Firewall Rule
-Allow incoming WireGuard UDP traffic:
-```bash
-sudo ufw allow 51820/udp
-sudo ufw reload
-```
-
-#### f. Note Server WireGuard Parameters for Backend `.env`
-- **Server Public Key**: `sudo cat /etc/wireguard/server.pub`
-- **Server Endpoint**: `<your-server-domain-or-public-ip>:51820`
-
-When routers are added in the Admin Dashboard, the backend dynamically registers WireGuard peers into `wg0` via `wg set` commands.
-
-### 4. Application Deployment
-```bash
-# Clone repository
-git clone <repository-url> /var/www/majalisp
-cd /var/www/majalisp
-
-# Backend setup
-cd backend
+git clone https://github.com/ennylearns/Majal-WiFi-billing-system-.git /var/www/majalisp
+cd /var/www/majalisp/backend
 npm install
 cp .env.example .env
-# Edit .env with production values
-npm run build
-npm run db:generate
-npm run db:push
-npm run db:seed
-
-# Frontend setup
-cd ../frontend
-npm install
-npm run build
 ```
 
-### 5. PM2 Configuration
-Create `ecosystem.config.js`:
+Edit `/var/www/majalisp/backend/.env` with production values:
+```env
+DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@db.YOUR_PROJECT.supabase.co:5432/postgres"
+JWT_SECRET="<openssl rand -hex 64>"
+JWT_EXPIRES_IN="7d"
+PORT=5000
+NODE_ENV="production"
+
+BACHS_API_KEY="sk_live_your-bachs-api-key"
+BACHS_WEBHOOK_SECRET="your-bachs-webhook-secret"
+BACHS_PAYMENT_METHODS="NGN_CARD,NGN_BANK_TRANSFER"
+BACHS_SUCCESS_URL="https://wifi.yourdomain.com"
+BACHS_CANCEL_URL="https://wifi.yourdomain.com?payment_cancelled=true"
+
+WIREGUARD_INTERFACE="wg0"
+WIREGUARD_SERVER_ENDPOINT="api.yourdomain.com:51820"
+WIREGUARD_SERVER_PUBLIC_KEY="<CONTENTS_OF_/etc/wireguard/server.pub>"
+WIREGUARD_SUBNET="10.250.0.0/24"
+
+PORTAL_DOMAIN="wifi.yourdomain.com"
+FRONTEND_URL="https://wifi.yourdomain.com"
+
+ADMIN_EMAIL="admin@yourdomain.com"
+ADMIN_PASSWORD="change-me-immediately"
+```
+
+Build and migrate:
+```bash
+npm run build
+npm run db:generate
+npm run db:migrate:deploy
+npm run db:seed
+```
+> Change the seeded admin password after your first login.
+
+### Run Backend with PM2 (Fork Mode)
+Use PM2 **fork** mode (`instances: 1`) so in-process fulfillment deduplication and cron session cleanup (`*/5 * * * *`) run cleanly on a single instance.
+
+Create `/var/www/majalisp/ecosystem.config.js` (gitignored):
 ```javascript
 module.exports = {
   apps: [{
     name: 'majalisp-backend',
     script: 'dist/server.js',
     cwd: '/var/www/majalisp/backend',
-    instances: 'max',
-    exec_mode: 'cluster',
+    instances: 1,
+    exec_mode: 'fork',
     env: {
       NODE_ENV: 'production',
       PORT: 5000
     }
   }]
-}
+};
 ```
 
-Start with PM2:
+Start and persist across reboots:
 ```bash
-pm2 start ecosystem.config.js
+pm2 start /var/www/majalisp/ecosystem.config.js
 pm2 save
 pm2 startup
 ```
 
-### 6. Nginx Configuration
-Create `/etc/nginx/sites-available/majalisp`:
+### Configure Host-Level Nginx + Let's Encrypt HTTPS
+Create `/etc/nginx/sites-available/majalisp-api`:
 ```nginx
 server {
     listen 80;
-    server_name yourdomain.com www.yourdomain.com;
-    return 301 https://$server_name$request_uri;
-}
+    server_name api.yourdomain.com;
 
-server {
-    listen 443 ssl http2;
-    server_name yourdomain.com www.yourdomain.com;
-
-    ssl_certificate /etc/letsencrypt/live/yourdomain.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/yourdomain.com/privkey.pem;
-
-    # Frontend
     location / {
-        root /var/www/majalisp/frontend/dist;
-        try_files $uri $uri/ /index.html;
-    }
-
-    # Backend API
-    location /api/ {
-        proxy_pass http://localhost:5000/api/;
+        proxy_pass http://127.0.0.1:5000;
         proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_cache_bypass $http_upgrade;
     }
 }
 ```
 
-Enable site:
+Enable the site and issue TLS certificates:
 ```bash
-sudo ln -s /etc/nginx/sites-available/majalisp /etc/nginx/sites-enabled/
+sudo ln -s /etc/nginx/sites-available/majalisp-api /etc/nginx/sites-enabled/
 sudo nginx -t
 sudo systemctl reload nginx
+sudo certbot --nginx -d api.yourdomain.com
 ```
 
-### 7. SSL Certificate (Let's Encrypt)
+Verify health:
 ```bash
-sudo apt install certbot python3-certbot-nginx -y
-sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
+curl https://api.yourdomain.com/health
 ```
 
-## 🔧 MikroTik Multi-Router Provisioning & Operator Guide
+---
 
-The system supports managing arbitrary numbers of physical MikroTik routers (RouterOS v7) located across different branches, buildings, or ISP connections. 
+## 3. Vercel Frontend Deployment (`frontend/`)
 
-### Why WireGuard CGNAT Traversal?
-Physical routers deployed on subscriber premises or LTE/5G SIMs often sit behind Carrier-Grade NAT (CGNAT) without public IP addresses. When a router is created in the Admin Dashboard, the backend:
-1. Automatically generates an X25519 WireGuard keypair for the router.
-2. Allocates a dedicated private IP on the tunnel subnet (e.g., `10.250.0.2/24`).
-3. Registers the peer with the server's `wg0` interface.
-4. With `persistent-keepalive=25s`, the router initiates and maintains an outbound UDP connection back to the Majal server, keeping stateful NAT firewalls open indefinitely.
+1. Import the repository in Vercel with **Root Directory** set to `frontend`.
+2. Framework preset: **Vite** (`npm run build`, output directory `dist`). `frontend/vercel.json` handles SPA routing rewrites to `/index.html`.
+3. Configure environment variables in Vercel:
+   - `VITE_API_URL` = `https://api.yourdomain.com/api`
+   - `VITE_PORTAL_DOMAIN` = `wifi.yourdomain.com` (optional if served on the custom portal domain)
+   - Optional branding vars: `VITE_BUSINESS_NAME`, `VITE_COMPANY_NAME`, `VITE_SUPPORT_EMAIL`, `VITE_SUPPORT_PHONE`, `VITE_TIMEZONE`
+4. Attach your custom domain (`wifi.yourdomain.com`) in Vercel and confirm `FRONTEND_URL` and `PORTAL_DOMAIN` in `backend/.env` match it.
 
 ---
 
-### Step 1: Register Router in Admin UI
-1. Navigate to the **Admin Dashboard** (`https://yourdomain.com/admin`) and select **Routers** in the sidebar.
-2. Click **Add Router**.
-3. Fill in:
-   - **Router Name**: Friendly name (e.g. `Downtown Cafe`, `Plaza Floor 2`)
-   - **Location**: Physical location description
-   - **Host / IP**: Leave as default allocated tunnel IP or internal hostname
-   - **Port**: `8728` (RouterOS API port)
-   - **API Username**: Dedicated API username (e.g. `billing-api`)
-   - **API Password**: Strong unique password
-4. Click **Save Router**.
+## 4. Bachs.io Payment Gateway Setup
 
----
-
-### Step 2: Generate the Provisioning Script
-1. On the Routers table, click the **Setup Script** button on the newly created router.
-2. The modal generates an idempotent, customized RouterOS v7 script that configures:
-   - System identity name
-   - WireGuard client interface (`wg-majal`) with assigned private key and tunnel IP
-   - Server peer configuration with keepalive (`25s`) and endpoint
-   - API service enabled and locked strictly to `10.250.0.1/32`
-   - Dedicated `billing-api` user group and user credentials
-   - Hotspot walled garden entries for the portal domain and Paystack checkout
-   - Captive portal `hotspot/login.html` redirect passing `?routerId=<ID>&router=$(identity)&mac=$(mac)&ip=$(ip)`
-3. Click **Copy Script**.
-
----
-
-### Step 3: Operator Guide — Pasting Script into Winbox Terminal
-
-Follow these steps on each physical MikroTik router to apply the provisioning configuration:
-
-1. **Connect with Winbox**:
-   - Download the official MikroTik **Winbox** utility from [mikrotik.com](https://mikrotik.com/download).
-   - Launch Winbox on a computer connected to the router's local network (LAN or Wi-Fi).
-   - In the **Neighbors** tab, locate your router and click on its MAC Address or IP.
-   - Enter your administrator credentials and click **Connect**.
-
-2. **Open New Terminal**:
-   - In the left sidebar navigation menu, click **New Terminal**.
-   - A command terminal window will open inside Winbox.
-
-3. **Paste Provisioning Script**:
-   - Right-click anywhere inside the terminal window and select **Paste** (or press `Ctrl + V` / right-click menu depending on Winbox version).
-   - Winbox will stream the commands line-by-line.
-   - **Press Enter** on your keyboard after pasting to execute the final block.
-
-4. **Verify Applied Configuration**:
-   Run the following verification commands in the Winbox Terminal:
-   ```routeros
-   # Check WireGuard interface state
-   /interface/wireguard print
-   
-   # Check tunnel IP assignment
-   /ip/address print where interface="wg-majal"
-   
-   # Check peer connection and handshake
-   /interface/wireguard/peers print
-   
-   # Check API service lockdown (should show address=10.250.0.1/32)
-   /ip/service print where name="api"
-   
-   # Check API user
-   /user print where name="billing-api"
-   
-   # Check Walled Garden domains
-   /ip/hotspot/walled-garden print
-   
-   # Check captive portal login redirect
-   /file print where name="hotspot/login.html"
+1. In your Bachs.io merchant dashboard, obtain your live API key (`sk_live_...`) and webhook secret.
+2. Set `BACHS_API_KEY` and `BACHS_WEBHOOK_SECRET` in `backend/.env` and restart PM2 (`pm2 restart majalisp-backend`).
+3. Register the webhook endpoint in Bachs.io:
+   ```text
+   https://api.yourdomain.com/api/public/payment/webhook
    ```
-
-5. **Test Connection in Admin UI**:
-   - Return to the **Admin Dashboard** (`/admin -> Routers`).
-   - Click **Test Connection** next to the router.
-   - A green notification confirming successful connection to the MikroTik API will be displayed.
+4. Ensure all published WiFi plans satisfy Bachs.io's NGN minimum checkout requirement (**₦100** minimum).
 
 ---
 
-### Step 4: Bind Plans to the Router
-1. Navigate to **Plans** in the Admin Dashboard.
-2. When creating new packages or editing existing packages, select the appropriate router from the **Router** dropdown.
-3. When customers at that physical location connect to the WiFi captive portal, the portal will automatically detect the router and display only the plans valid for that location.
+## 5. Two-Stage MikroTik Router Provisioning (RouterOS v7+)
 
-## 📱 Paystack Integration Setup
+Majal targets **RouterOS v7+** devices and requires no prior manual bridge, DHCP, or Hotspot configuration on the router.
 
-### 1. Paystack Account & API Keys
-1. Create or log in to your account at [Paystack Dashboard](https://dashboard.paystack.com/)
-2. Navigate to **Settings → API Keys & Webhooks**
-3. Retrieve your **Secret Key** (`PAYSTACK_SECRET_KEY`) and **Public Key** (`PAYSTACK_PUBLIC_KEY`)
-4. Configure these values in `backend/.env`
+### Stage 1: WireGuard Bootstrap (1-Liner)
+1. Open the Admin Dashboard (`https://wifi.yourdomain.com/admin`) → **Routers** → **Add Router**.
+2. Enter the router name and location. The backend allocates a tunnel IP (`10.250.0.x`), generates WireGuard keys, and registers the peer on `wg0`.
+3. Open the provisioning wizard for the router and copy the signed `/tool fetch` 1-liner (valid for 30 minutes).
+4. In **Winbox → New Terminal**, paste the 1-liner and press Enter.
+   The router downloads `/api/public/provision/:token`, applies identity, `wg-majal`, firewall allow rule (`majal-wg-api`), and `billing-api` credentials (`10.250.0.1/32` only), then deletes the temporary `.rsc` file.
 
-### 2. Webhook Registration
-> [!IMPORTANT]
-> You must register your webhook URL in the Paystack dashboard under **Settings → API Keys & Webhooks**.
-> Set the Webhook URL to: `https://yourdomain.com/api/public/payment/paystack/webhook`
+### Stage 2: Remote Hotspot Build
+1. Once the WireGuard handshake is detected, proceed to port selection in the wizard.
+2. The backend queries live router interfaces over the RouterOS API (`GET /api/admin/routers/:id/interfaces`) and automatically locks out the active WAN port so tunnel connectivity cannot be disrupted.
+3. Select the LAN/WLAN Hotspot ports, optionally enable **Anti-Share** (`TTL=1` tethering block + `shared-users=1`), and run **Configure Hotspot**.
+   The backend idempotently creates `bridge-majal-hotspot` (`10.5.50.0/24`), DHCP pool/server, NAT masquerade, `majal-hotspot` server/profile, walled garden rules (including `PORTAL_DOMAIN` and Bachs.io checkout), and `hotspot/login.html` redirect.
 
-- **Local/Development**: Use a tunneling tool like ngrok (`https://<subdomain>.ngrok-free.app/api/public/payment/paystack/webhook`)
-- **Production**: Use your domain with HTTPS (`https://yourdomain.com/api/public/payment/paystack/webhook`)
+### Step 3: 5-Check Router Readiness
+Run **Check Readiness** (`POST /api/admin/routers/:id/readiness`) in the wizard or router table to verify all five checks pass:
+1. `tunnel` — Active WireGuard handshake on `wg0`
+2. `api` — RouterOS API login + board model and RouterOS version
+3. `hotspot` — `bridge-majal-hotspot` + `majal-hotspot` server + selected ports attached
+4. `redirect` — Hotspot profile + walled garden allow entries
+5. `loginPage` — `hotspot/login.html` matches expected portal redirect URL
 
-### 3. Testing Payment Flow
+---
+
+## 6. Operations & Maintenance
+
+### Updating the Backend on Hostinger VPS
 ```bash
-# Initialize payment transaction
-curl -X POST https://yourdomain.com/api/public/payment \
-  -H "Content-Type: application/json" \
-  -d '{
-    "planId": "plan-id",
-    "email": "customer@example.com",
-    "phone": "+254712345678"
-  }'
-```
-
-## 📊 Monitoring & Maintenance
-
-### 1. Log Management
-```bash
-# View backend logs
-pm2 logs majalisp-backend
-
-# View Nginx logs
-sudo tail -f /var/log/nginx/access.log
-sudo tail -f /var/log/nginx/error.log
-```
-
-### 2. Database Backup
-```bash
-# Create backup script
-#!/bin/bash
-DATE=$(date +%Y%m%d_%H%M%S)
-pg_dump -U majalisp -h localhost majalisp_db > /backups/majalisp_$DATE.sql
-```
-
-### 3. System Updates
-```bash
-# Update application
 cd /var/www/majalisp
 git pull origin main
-cd backend && npm install && npm run build
-cd ../frontend && npm install && npm run build
+cd backend
+npm install
+npm run build
+npm run db:generate
+npm run db:migrate:deploy
 pm2 restart majalisp-backend
 ```
 
-## 🔒 Security Checklist
+### Logs & Diagnostics
+```bash
+pm2 status
+pm2 logs majalisp-backend
+sudo wg show wg0
+sudo tail -f /var/log/nginx/error.log
+```
 
-- [ ] SSL certificate installed and configured
-- [ ] Database password is strong and unique
-- [ ] JWT secret is cryptographically secure
-- [ ] API keys are kept secret and not in version control
-- [ ] Firewall configured (UFW recommended)
-- [ ] Regular security updates scheduled
-- [ ] Backup strategy implemented
-- [ ] Monitoring and alerting set up
-
-## 🆘 Troubleshooting
-
-### Common Issues
-
-1. **502 Bad Gateway**
-   - Check if backend is running: `pm2 status`
-   - Check backend logs: `pm2 logs majalisp-backend`
-   - Verify port 5000 is not blocked
-
-2. **Database Connection Error**
-   - Check PostgreSQL status: `sudo systemctl status postgresql`
-   - Verify DATABASE_URL in .env
-   - Check database credentials
-
-3. **Paystack Payments Failing**
-   - Verify `PAYSTACK_SECRET_KEY` and `PAYSTACK_PUBLIC_KEY` in `backend/.env`
-   - Verify webhook URL (`/api/public/payment/paystack/webhook`) is registered in Paystack dashboard
-   - Review backend logs for webhook signature verification errors
-
-4. **Router Connection Issues**
-   - Test MikroTik API connectivity
-   - Verify router credentials
-   - Check network connectivity
-
-### Performance Optimization
-
-1. **Database Optimization**
-   ```sql
-   -- Add indexes for better performance
-   CREATE INDEX idx_sessions_user_id ON sessions(user_id);
-   CREATE INDEX idx_payments_status ON payments(status);
-   CREATE INDEX idx_sessions_status ON sessions(status);
-   ```
-
-2. **Nginx Caching**
-   ```nginx
-   # Add to server block
-   location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg)$ {
-       expires 1y;
-       add_header Cache-Control "public, immutable";
-   }
-   ```
-
-3. **PM2 Cluster Mode**
-   ```javascript
-   // In ecosystem.config.js
-   instances: 'max',
-   exec_mode: 'cluster'
-   ```
-
-## 📞 Support
-
-For deployment assistance:
-- **Email**: support@majalisp.com
-- **Documentation**: Check README.md
-- **Issues**: Create GitHub issue
-
----
-
-**Happy Deploying!** 🚀
+### Troubleshooting
+- **Router Readiness `tunnel_offline`**: Confirm UDP `51820` is open (`sudo ufw status`), `WIREGUARD_SERVER_ENDPOINT` resolves to the VPS public IP, and `wg0` is up (`sudo wg show wg0`).
+- **Bachs webhook 401 / payment stuck in `PENDING`**: Confirm `BACHS_WEBHOOK_SECRET` matches the Bachs.io dashboard and the webhook URL is `https://api.yourdomain.com/api/public/payment/webhook`. Status polling (`GET /api/public/payment/status/:id`) also verifies against Bachs.io directly as a fallback.
+- **Database migration failure**: Verify `DATABASE_URL` uses Supabase session mode on port `5432` (not transaction pooler port `6543` for Prisma migrations).

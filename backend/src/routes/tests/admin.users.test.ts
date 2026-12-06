@@ -63,8 +63,6 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     const targetUser = await prisma.user.create({
       data: {
         phone: `+254722${Math.floor(100000 + Math.random() * 900000)}`,
-        firstName: 'Jane',
-        lastName: 'Doe',
         role: 'CUSTOMER',
         isActive: true,
       },
@@ -362,7 +360,6 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
         userId: targetUserId,
         sessionToken: `token_active_for_get_users_${Date.now()}`,
         status: 'ACTIVE',
-        dataUsed: BigInt(512),
         macAddress: 'aa:bb:cc:dd:ee:99',
       },
     });
@@ -377,7 +374,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     assert.ok(body.data.users.length > 0);
   });
 
-  test('GET /api/admin/users supports search by phone/email/name, pagination metadata, and session/payment counts', async () => {
+  test('GET /api/admin/users supports search by phone/email, pagination metadata, and session/payment counts', async () => {
     const plan = await prisma.plan.create({
       data: { name: 'Search Plan', price: 30, duration: 1, dataLimit: '1GB', speedLimit: '5Mbps' },
     });
@@ -385,8 +382,6 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
       data: {
         phone: '+254799555001',
         email: 'findme@majal.test',
-        firstName: 'Findable',
-        lastName: 'Person',
         role: 'CUSTOMER',
         isActive: true,
       },
@@ -397,7 +392,6 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
         planId: plan.id,
         sessionToken: `search_active_${Date.now()}`,
         status: 'ACTIVE',
-        dataUsed: BigInt(2048),
       },
     });
     await prisma.session.create({
@@ -406,7 +400,6 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
         planId: plan.id,
         sessionToken: `search_hist_${Date.now()}`,
         status: 'EXPIRED',
-        dataUsed: BigInt(500),
       },
     });
     await prisma.payment.create({
@@ -427,17 +420,16 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     assert.equal(body.data.users.length, 1);
     assert.equal(body.data.users[0].id, searchable.id);
     assert.equal(body.data.users[0].sessions.length, 1);
-    assert.equal(body.data.users[0].sessions[0].dataUsed, 2048);
     assert.deepEqual(body.data.users[0]._count, { sessions: 2, payments: 1 });
     assert.deepEqual(body.data.pagination, { page: 1, limit: 5, total: 1, pages: 1 });
 
-    const byName = await fetch(`${baseUrl}/users?search=Findable`, {
+    const byPhone = await fetch(`${baseUrl}/users?search=799555001`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    assert.equal(byName.status, 200);
-    const byNameBody = (await byName.json()) as any;
-    assert.equal(byNameBody.data.users.length, 1);
-    assert.equal(byNameBody.data.users[0].id, searchable.id);
+    assert.equal(byPhone.status, 200);
+    const byPhoneBody = (await byPhone.json()) as any;
+    assert.equal(byPhoneBody.data.users.length, 1);
+    assert.equal(byPhoneBody.data.users[0].id, searchable.id);
   });
 
   test('GET sessions, POST terminate-sessions, and POST toggle-active return 404 for missing user', async () => {
@@ -525,7 +517,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     const collaborator: UserSessionCollaborator = {
       listUserSessions: async (uid: string) => {
         collaboratorCalls.push(`list:${uid}`);
-        return [{ id: 'delegated-sess', userId: uid, status: 'ACTIVE', dataUsed: 12 }];
+        return [{ id: 'delegated-sess', userId: uid, status: 'ACTIVE' }];
       },
       terminateActiveSessions: async (uid: string) => {
         collaboratorCalls.push(`terminate:${uid}`);

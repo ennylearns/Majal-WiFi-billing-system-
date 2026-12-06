@@ -1,9 +1,10 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import toast from 'react-hot-toast'
-import PlansManagement, { PlanModal } from './PlansManagement'
+import PlansManagement from './PlansManagement'
 import { HttpError } from '../modules/http'
 import { adminEndpoints } from '../runtime'
+import type { Router } from '../types'
 
 vi.mock('../runtime', () => ({
   adminEndpoints: {
@@ -22,7 +23,7 @@ vi.mock('react-hot-toast', () => ({
   },
 }))
 
-describe('PlansManagement Component and PlanModal', () => {
+describe('PlansManagement Component', () => {
   const mockRouters = [
     {
       id: 'router-1',
@@ -76,11 +77,11 @@ describe('PlansManagement Component and PlanModal', () => {
   })
 
   it('fetches routers on mount and disables drawer submit button while loading', async () => {
-    let resolveRouters: (value: any) => void
-    const routersPromise = new Promise((resolve) => {
+    let resolveRouters: (value: Router[]) => void
+    const routersPromise = new Promise<Router[]>((resolve) => {
       resolveRouters = resolve
     })
-    vi.mocked(adminEndpoints.getRouters).mockReturnValueOnce(routersPromise as any)
+    vi.mocked(adminEndpoints.getRouters).mockReturnValueOnce(routersPromise)
 
     render(<PlansManagement />)
 
@@ -199,27 +200,6 @@ describe('PlansManagement Component and PlanModal', () => {
     })
   })
 
-  it('PlanModal can be rendered standalone and pre-selects current router', async () => {
-    const handleClose = vi.fn()
-    const handleSuccess = vi.fn()
-
-    render(
-      <PlanModal
-        isOpen={true}
-        plan={mockPlans[0]}
-        onClose={handleClose}
-        onSuccess={handleSuccess}
-      />
-    )
-
-    await waitFor(() => {
-      expect(screen.getByLabelText(/^router$/i)).toBeInTheDocument()
-    })
-
-    const select = screen.getByLabelText(/^router$/i) as HTMLSelectElement
-    expect(select.value).toBe('router-1')
-  })
-
   it('surfaces HttpError.message in error toasts when loading plans or routers fails', async () => {
     vi.mocked(adminEndpoints.getPlans).mockRejectedValueOnce(
       new HttpError({ status: 500, message: 'Plans catalog unreachable' })
@@ -267,50 +247,5 @@ describe('PlansManagement Component and PlanModal', () => {
       expect(toast.error).toHaveBeenCalledWith('Plan has active sessions')
     })
     confirmSpy.mockRestore()
-  })
-
-  it('PlanModal surfaces HttpError.message when router loading fails', async () => {
-    vi.mocked(adminEndpoints.getRouters).mockRejectedValueOnce(
-      new HttpError({ status: 503, message: 'Routers API unavailable' })
-    )
-
-    render(
-      <PlanModal
-        isOpen={true}
-        plan={mockPlans[0]}
-        onClose={vi.fn()}
-        onSuccess={vi.fn()}
-      />
-    )
-
-    await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith('Routers API unavailable')
-    })
-  })
-
-  it('PlanModal surfaces HttpError.message when saving fails', async () => {
-    vi.mocked(adminEndpoints.updatePlan).mockRejectedValueOnce(
-      new HttpError({ status: 400, message: 'Router ID cannot be empty' })
-    )
-
-    render(
-      <PlanModal
-        isOpen={true}
-        plan={mockPlans[0]}
-        onClose={vi.fn()}
-        onSuccess={vi.fn()}
-      />
-    )
-
-    const select = (await screen.findByLabelText(/^router$/i)) as HTMLSelectElement
-    await waitFor(() => {
-      expect(select.value).toBe('router-1')
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: /update plan/i }))
-
-    await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith('Router ID cannot be empty')
-    })
   })
 })

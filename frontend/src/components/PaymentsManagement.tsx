@@ -18,10 +18,7 @@ const ELEVATED_CARD =
   'bg-admin-surface border border-admin-border rounded-[10px] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
 
 function customerLabel(payment: Payment): string {
-  if (payment.user?.firstName && payment.user?.lastName) {
-    return `${payment.user.firstName} ${payment.user.lastName}`
-  }
-  return payment.user?.phone || 'Guest Customer'
+  return payment.user?.phone || payment.user?.email || 'Guest Customer'
 }
 
 function formatTimestamp(iso: string): string {

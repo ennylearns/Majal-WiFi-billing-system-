@@ -127,7 +127,5 @@ Thumbs.db
 # PM2
 ecosystem.config.js
 
-# Prisma
-prisma/migrations/
 # Playwright CLI output (may contain credentials)
 .playwright-cli/

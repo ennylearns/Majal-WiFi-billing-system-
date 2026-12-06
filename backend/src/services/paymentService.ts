@@ -216,8 +216,7 @@ export class PaymentService {
 
     if (
       payload.event === 'collection.succeeded' ||
-      payload.event === 'checkout.completed' ||
-      payload.event === 'charge.success'
+      payload.event === 'checkout.completed'
     ) {
       const reference = payload.data?.checkout_id ?? payload.data?.reference;
       const paymentId = payload.data?.metadata?.paymentId ?? payload.metadata?.paymentId;
@@ -271,7 +270,7 @@ export class PaymentService {
       }
     }
 
-    let verifyResult: any = null;
+    let verifyResult: any;
     try {
       verifyResult = await this.gateway.verifyTransaction(reference);
     } catch {
@@ -363,7 +362,7 @@ export class PaymentService {
       return this.buildAlreadyFulfilledResult(payment);
     }
 
-    let transitioned = false;
+    let transitioned: boolean;
     const performTransition = async (txPrisma: any) => {
       const result = await txPrisma.payment.updateMany({
         where: {
@@ -509,8 +508,6 @@ export class PaymentService {
         OR: [
           { phone: { contains: params.search } },
           { email: { contains: params.search } },
-          { firstName: { contains: params.search } },
-          { lastName: { contains: params.search } },
         ],
       };
     }
@@ -526,8 +523,6 @@ export class PaymentService {
             select: {
               phone: true,
               email: true,
-              firstName: true,
-              lastName: true,
             },
           },
           plan: {

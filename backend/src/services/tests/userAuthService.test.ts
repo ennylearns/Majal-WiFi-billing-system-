@@ -34,8 +34,6 @@ describe('UserAuthService', () => {
           email: 'admin@majal.test',
           phone: '+254700000001',
           password: passwordHash,
-          firstName: 'Ada',
-          lastName: 'Lovelace',
           role: 'ADMIN',
           isActive: true,
         },
@@ -49,8 +47,6 @@ describe('UserAuthService', () => {
       assert.deepEqual(result.user, {
         id: admin.id,
         email: 'admin@majal.test',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
         role: 'ADMIN',
       });
       const decoded = jwt.verify(result.token, TEST_SECRET) as jwt.JwtPayload;
@@ -66,8 +62,6 @@ describe('UserAuthService', () => {
           email: 'super@majal.test',
           phone: '+254700000002',
           password: passwordHash,
-          firstName: 'Grace',
-          lastName: 'Hopper',
           role: 'SUPER_ADMIN',
           isActive: true,
         },
@@ -249,28 +243,31 @@ describe('UserAuthService', () => {
     });
 
     test('resolves lazy config at verification time rather than eagerly at construction time', async () => {
-      let currentSecret: string | undefined;
+      let currentSecret: string | undefined = undefined;
       const lazyService = new UserAuthService(prisma, undefined, () => ({
         jwtSecret: currentSecret,
         jwtExpiresIn: '1h',
       }));
+      const passwordHash = await bcrypt.hash('secret123', 4);
       const user = await prisma.user.create({
         data: {
+          email: 'lazy@majal.test',
           phone: '+254700000011',
-          role: 'CUSTOMER',
+          password: passwordHash,
+          role: 'ADMIN',
           isActive: true,
         },
       });
 
       currentSecret = 'late_loaded_secret';
-      const { token } = await lazyService.customerLogin({ phone: '+254700000011' });
+      const { token } = await lazyService.adminLogin({ email: 'lazy@majal.test', password: 'secret123' });
       const verified = await lazyService.verifyToken(token);
 
       assert.equal(verified.id, user.id);
     });
   });
 
-  describe('profile reads and updates', () => {
+  describe('profile reads', () => {
     test('getProfile returns projected profile fields without password', async () => {
       const passwordHash = await bcrypt.hash('secret123', 4);
       const user = await prisma.user.create({
@@ -278,8 +275,6 @@ describe('UserAuthService', () => {
           email: 'profile@majal.test',
           phone: '+254700000012',
           password: passwordHash,
-          firstName: 'Linus',
-          lastName: 'Torvalds',
           role: 'ADMIN',
           isActive: true,
         },
@@ -291,43 +286,9 @@ describe('UserAuthService', () => {
       assert.equal(profile.id, user.id);
       assert.equal(profile.email, 'profile@majal.test');
       assert.equal(profile.phone, '+254700000012');
-      assert.equal(profile.firstName, 'Linus');
-      assert.equal(profile.lastName, 'Torvalds');
       assert.equal(profile.role, 'ADMIN');
       assert.ok(profile.createdAt instanceof Date);
       assert.equal((profile as any).password, undefined);
-    });
-
-    test('updateProfile updates specified fields and preserves omitted fields', async () => {
-      const user = await prisma.user.create({
-        data: {
-          email: 'old@majal.test',
-          phone: '+254700000013',
-          firstName: 'OldFirst',
-          lastName: 'OldLast',
-          role: 'ADMIN',
-          isActive: true,
-        },
-      });
-
-      const updated = await service.updateProfile(user.id, {
-        firstName: 'NewFirst',
-        email: 'new@majal.test',
-      });
-
-      assert.deepEqual(updated, {
-        id: user.id,
-        email: 'new@majal.test',
-        phone: '+254700000013',
-        firstName: 'NewFirst',
-        lastName: 'OldLast',
-        role: 'ADMIN',
-      });
-
-      const fetched = await service.getProfile(user.id);
-      assert.equal(fetched?.firstName, 'NewFirst');
-      assert.equal(fetched?.lastName, 'OldLast');
-      assert.equal(fetched?.email, 'new@majal.test');
     });
   });
 
@@ -341,94 +302,6 @@ describe('UserAuthService', () => {
         jwtSecret: TEST_SECRET,
       });
       assert.ok(withCollaborator instanceof UserAuthService);
-    });
-  });
-
-  describe('customerLogin', () => {
-    test('authenticates active CUSTOMER by phone and issues JWT with shared secret and expiry', async () => {
-      const customer = await prisma.user.create({
-        data: {
-          phone: '+254712345678',
-          email: 'cust@majal.test',
-          firstName: 'Zuri',
-          lastName: 'Mwangi',
-          role: 'CUSTOMER',
-          isActive: true,
-        },
-      });
-
-      const result = await service.customerLogin({ phone: '+254712345678' });
-
-      assert.deepEqual(result.user, {
-        id: customer.id,
-        phone: '+254712345678',
-        email: 'cust@majal.test',
-        firstName: 'Zuri',
-        lastName: 'Mwangi',
-      });
-      const decoded = jwt.verify(result.token, TEST_SECRET) as jwt.JwtPayload;
-      assert.equal(decoded.userId, customer.id);
-      assert.ok(typeof decoded.exp === 'number' && typeof decoded.iat === 'number');
-      assert.equal(decoded.exp! - decoded.iat!, 7200);
-    });
-
-    test('rejects unknown phone and inactive CUSTOMER with InactiveOrMissingUserError', async () => {
-      await prisma.user.create({
-        data: {
-          phone: '+254711111111',
-          role: 'CUSTOMER',
-          isActive: false,
-        },
-      });
-
-      await assert.rejects(
-        () => service.customerLogin({ phone: '+254799999999' }),
-        (err: unknown) => err instanceof InactiveOrMissingUserError
-      );
-      await assert.rejects(
-        () => service.customerLogin({ phone: '+254711111111' }),
-        (err: unknown) => err instanceof InactiveOrMissingUserError
-      );
-    });
-
-    test('rejects ADMIN, SUPER_ADMIN, TECHNICIAN, and SUPPORT roles with InactiveOrMissingUserError', async () => {
-      const nonCustomerRoles = [
-        { phone: '+254700000101', role: 'ADMIN' },
-        { phone: '+254700000102', role: 'SUPER_ADMIN' },
-        { phone: '+254700000103', role: 'TECHNICIAN' },
-        { phone: '+254700000104', role: 'SUPPORT' },
-      ];
-
-      for (const entry of nonCustomerRoles) {
-        await prisma.user.create({
-          data: {
-            phone: entry.phone,
-            role: entry.role,
-            isActive: true,
-          },
-        });
-
-        await assert.rejects(
-          () => service.customerLogin({ phone: entry.phone }),
-          (err: unknown) => err instanceof InactiveOrMissingUserError
-        );
-      }
-    });
-
-    test('throws AuthConfigurationError when jwtSecret is missing', async () => {
-      const unconfigured = new UserAuthService(prisma, undefined, { jwtSecret: '' });
-      await prisma.user.create({
-        data: {
-          phone: '+254712345679',
-          role: 'CUSTOMER',
-          isActive: true,
-        },
-      });
-
-      await assert.rejects(
-        () => unconfigured.customerLogin({ phone: '+254712345679' }),
-        (err: unknown) => err instanceof AuthConfigurationError
-      );
     });
   });
 
@@ -641,7 +514,7 @@ describe('UserAuthService', () => {
   });
 
   describe('listUsers', () => {
-    test('paginates users, converts active session dataUsed to Number, and includes session/payment counts', async () => {
+    test('paginates users and includes active sessions and session/payment counts', async () => {
       const plan = await prisma.plan.create({
         data: { name: '1hr', price: 20, duration: 1, dataLimit: '500MB', speedLimit: '5Mbps' },
       });
@@ -649,8 +522,6 @@ describe('UserAuthService', () => {
         data: {
           phone: '+254700001001',
           email: 'alice@majal.test',
-          firstName: 'Alice',
-          lastName: 'Wonder',
           createdAt: new Date('2026-01-01T00:00:00Z'),
         },
       });
@@ -658,8 +529,6 @@ describe('UserAuthService', () => {
         data: {
           phone: '+254700001002',
           email: 'bob@majal.test',
-          firstName: 'Bob',
-          lastName: 'Builder',
           createdAt: new Date('2026-01-02T00:00:00Z'),
         },
       });
@@ -667,8 +536,6 @@ describe('UserAuthService', () => {
         data: {
           phone: '+254700001003',
           email: 'carol@majal.test',
-          firstName: 'Carol',
-          lastName: 'Danvers',
           createdAt: new Date('2026-01-03T00:00:00Z'),
         },
       });
@@ -679,7 +546,6 @@ describe('UserAuthService', () => {
           planId: plan.id,
           sessionToken: 'u2-active',
           status: 'ACTIVE',
-          dataUsed: BigInt(4096),
         },
       });
       await prisma.session.create({
@@ -688,7 +554,6 @@ describe('UserAuthService', () => {
           planId: plan.id,
           sessionToken: 'u2-expired',
           status: 'EXPIRED',
-          dataUsed: BigInt(1000),
         },
       });
       await prisma.payment.create({
@@ -704,8 +569,7 @@ describe('UserAuthService', () => {
       assert.equal(page1.users[0].id, u3.id);
       assert.equal(page1.users[1].id, u2.id);
       assert.equal(page1.users[1].sessions.length, 1);
-      assert.equal(page1.users[1].sessions[0].dataUsed, 4096);
-      assert.equal(typeof page1.users[1].sessions[0].dataUsed, 'number');
+      assert.equal(page1.users[1].sessions[0].sessionToken, 'u2-active');
       assert.deepEqual(page1.users[1]._count, { sessions: 2, payments: 1 });
 
       const page2 = await service.listUsers({ page: 2, limit: 2 });
@@ -713,29 +577,21 @@ describe('UserAuthService', () => {
       assert.equal(page2.users[0].id, u1.id);
     });
 
-    test('searches users by phone, email, firstName, or lastName', async () => {
+    test('searches users by phone or email', async () => {
       await prisma.user.create({
-        data: { phone: '+254799111222', email: 'alpha@majal.test', firstName: 'Alpha', lastName: 'One' },
+        data: { phone: '+254799111222', email: 'alpha@majal.test' },
       });
       await prisma.user.create({
-        data: { phone: '+254788333444', email: 'beta@majal.test', firstName: 'Beta', lastName: 'Two' },
+        data: { phone: '+254788333444', email: 'beta@majal.test' },
       });
 
       const byPhone = await service.listUsers({ search: '799111' });
       assert.equal(byPhone.users.length, 1);
-      assert.equal(byPhone.users[0].firstName, 'Alpha');
+      assert.equal(byPhone.users[0].email, 'alpha@majal.test');
 
       const byEmail = await service.listUsers({ search: 'beta@' });
       assert.equal(byEmail.users.length, 1);
-      assert.equal(byEmail.users[0].firstName, 'Beta');
-
-      const byFirst = await service.listUsers({ search: 'alpha' });
-      assert.equal(byFirst.users.length, 1);
-      assert.equal(byFirst.users[0].firstName, 'Alpha');
-
-      const byLast = await service.listUsers({ search: 'Two' });
-      assert.equal(byLast.users.length, 1);
-      assert.equal(byLast.users[0].firstName, 'Beta');
+      assert.equal(byEmail.users[0].email, 'beta@majal.test');
     });
   });
 
@@ -762,7 +618,7 @@ describe('UserAuthService', () => {
       const user = await prisma.user.create({
         data: { phone: '+254700002001', role: 'CUSTOMER', isActive: true },
       });
-      const expectedSessions = [{ id: 'sess-1', status: 'ACTIVE', dataUsed: 128 }];
+      const expectedSessions = [{ id: 'sess-1', status: 'ACTIVE' }];
       let receivedUserId: string | null = null;
       const collaborator: UserSessionCollaborator = {
         listUserSessions: async (uid: string) => {

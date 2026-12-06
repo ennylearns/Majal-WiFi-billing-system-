@@ -1,11 +1,16 @@
+import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import { prisma } from './db';
 
 async function main() {
   console.log('🌱 Seeding database...');
 
-  const email = 'ennylearns@gmail.com';
-  const rawPassword = 'seniola';
+  const email = process.env.ADMIN_EMAIL?.trim();
+  const rawPassword = process.env.ADMIN_PASSWORD;
+  if (!email || !rawPassword) {
+    throw new Error('ADMIN_EMAIL and ADMIN_PASSWORD environment variables are required');
+  }
+
   const hashedPassword = await bcrypt.hash(rawPassword, 10);
 
   const admin = await prisma.user.upsert({
@@ -19,8 +24,6 @@ async function main() {
       email,
       phone: '+2340000000000',
       password: hashedPassword,
-      firstName: 'Admin',
-      lastName: 'User',
       role: 'ADMIN',
       isActive: true,
     },

@@ -2,8 +2,6 @@ export interface User {
   id: string
   email?: string
   phone: string
-  firstName?: string
-  lastName?: string
   role: 'CUSTOMER' | 'ADMIN' | 'SUPER_ADMIN' | 'TECHNICIAN' | 'SUPPORT'
   isActive: boolean
   createdAt: string
@@ -45,9 +43,7 @@ export interface Session {
   startTime: string
   endTime?: string
   status: 'ACTIVE' | 'EXPIRED' | 'TERMINATED'
-  dataUsed: number
   sessionToken: string
-  routerSessionId?: string
   isTrial?: boolean
   wasTrial?: boolean
   user?: User

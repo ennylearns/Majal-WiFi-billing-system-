@@ -348,27 +348,6 @@ router.get('/payments', async (req: AuthRequest, res: Response) => {
   }
 });
 
-router.get('/routers/:id/status', async (req: AuthRequest, res: Response) => {
-  try {
-    const { id } = req.params;
-
-    try {
-      const data = await routerService.getRouterStatus(id);
-      res.json({
-        success: true,
-        data,
-      });
-    } catch (err: any) {
-      if (err instanceof RouterNotFoundError) {
-        return res.status(404).json({ success: false, error: 'Router not found' });
-      }
-      throw err;
-    }
-  } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to get router status' });
-  }
-});
-
 router.get('/routers/:id/interfaces', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
@@ -439,19 +418,6 @@ router.get('/routers', async (req: AuthRequest, res: Response) => {
     res.json({ success: true, data: routers });
   } catch (error) {
     res.status(500).json({ success: false, error: 'Failed to get routers' });
-  }
-});
-
-router.get('/routers/:id', async (req: AuthRequest, res: Response) => {
-  try {
-    const { id } = req.params;
-    const routerRecord = await routerService.getRouterById(id);
-    if (!routerRecord) {
-      return res.status(404).json({ success: false, error: 'Router not found' });
-    }
-    res.json({ success: true, data: routerRecord });
-  } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to get router' });
   }
 });
 
@@ -578,17 +544,9 @@ router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Respon
   }
 });
 
-async function handleRouterReadinessCheck(
-  routerService: RouterService,
-  id: string,
-  res: Response,
-  mode: 'readiness' | 'connection'
-) {
+router.post('/routers/:id/readiness', async (req: AuthRequest, res: Response) => {
   try {
-    const result =
-      mode === 'readiness'
-        ? await routerService.checkReadiness(id)
-        : await routerService.testConnection(id);
+    const result = await routerService.checkReadiness(req.params.id);
     return res.json(result);
   } catch (err: any) {
     if (err instanceof RouterNotFoundError) {
@@ -596,21 +554,9 @@ async function handleRouterReadinessCheck(
     }
     return res.status(500).json({
       success: false,
-      error: mode === 'readiness' ? 'Failed to check router readiness' : 'Failed to test router connection',
+      error: 'Failed to check router readiness',
     });
   }
-}
-
-router.post('/routers/:id/readiness', async (req: AuthRequest, res: Response) => {
-  await handleRouterReadinessCheck(routerService, req.params.id, res, 'readiness');
-});
-
-router.post('/routers/:id/test', async (req: AuthRequest, res: Response) => {
-  await handleRouterReadinessCheck(routerService, req.params.id, res, 'readiness');
-});
-
-router.post('/routers/:id/test-connection', async (req: AuthRequest, res: Response) => {
-  await handleRouterReadinessCheck(routerService, req.params.id, res, 'connection');
 });
 
   return router;

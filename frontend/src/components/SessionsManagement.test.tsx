@@ -31,12 +31,9 @@ describe('SessionsManagement Component', () => {
       macAddress: 'AA:BB:CC:DD:EE:FF',
       status: 'ACTIVE' as const,
       startTime: '2026-03-01T10:00:00Z',
-      dataUsed: 1024 * 1024 * 12,
       user: {
         id: 'user-1',
         phone: '+2348000000001',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
         role: 'CUSTOMER' as const,
         isActive: true,
         createdAt: '2026-01-01',
@@ -76,7 +73,7 @@ describe('SessionsManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
+      expect(screen.getByText('+2348000000001')).toBeInTheDocument()
     })
 
     fireEvent.click(screen.getByRole('button', { name: /disconnect/i }))
@@ -117,7 +114,7 @@ describe('SessionsManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
+      expect(screen.getByText('+2348000000001')).toBeInTheDocument()
     })
 
     fireEvent.click(screen.getByRole('button', { name: /disconnect/i }))

@@ -95,8 +95,6 @@ describe('Auth Router & Middleware - Integration Tests', () => {
           email: 'admin@majal.test',
           phone: '+254700100001',
           password: passwordHash,
-          firstName: 'Sam',
-          lastName: 'Admin',
           role: 'ADMIN',
           isActive: true,
         },
@@ -114,8 +112,6 @@ describe('Auth Router & Middleware - Integration Tests', () => {
       assert.deepEqual(body.data.user, {
         id: admin.id,
         email: 'admin@majal.test',
-        firstName: 'Sam',
-        lastName: 'Admin',
         role: 'ADMIN',
       });
       assert.equal(typeof body.data.token, 'string');
@@ -295,14 +291,12 @@ describe('Auth Router & Middleware - Integration Tests', () => {
     });
   });
 
-  describe('GET /api/auth/me & PUT /api/auth/profile', () => {
+  describe('GET /api/auth/me', () => {
     test('GET /api/auth/me returns current user profile', async () => {
       const user = await prisma.user.create({
         data: {
           email: 'me@majal.test',
           phone: '+254700100009',
-          firstName: 'Maya',
-          lastName: 'Angelou',
           role: 'ADMIN',
           isActive: true,
         },
@@ -319,89 +313,8 @@ describe('Auth Router & Middleware - Integration Tests', () => {
       assert.equal(body.data.id, user.id);
       assert.equal(body.data.email, 'me@majal.test');
       assert.equal(body.data.phone, '+254700100009');
-      assert.equal(body.data.firstName, 'Maya');
-      assert.equal(body.data.lastName, 'Angelou');
       assert.equal(body.data.role, 'ADMIN');
       assert.ok(body.data.createdAt);
-    });
-
-    test('PUT /api/auth/profile returns 400 on invalid fields', async () => {
-      const user = await prisma.user.create({
-        data: {
-          email: 'valid@majal.test',
-          phone: '+254700100010',
-          role: 'CUSTOMER',
-          isActive: true,
-        },
-      });
-      const token = jwt.sign({ userId: user.id }, TEST_SECRET);
-
-      const res = await fetch(`${baseUrl}/auth/profile`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          firstName: 'A',
-          lastName: 'B',
-          email: 'invalid-email',
-        }),
-      });
-
-      assert.equal(res.status, 400);
-      const body = (await res.json()) as any;
-      assert.equal(body.success, false);
-      assert.ok(Array.isArray(body.errors));
-      assert.equal(body.errors.length, 3);
-    });
-
-    test('PUT /api/auth/profile updates profile fields and persists changes', async () => {
-      const user = await prisma.user.create({
-        data: {
-          email: 'before@majal.test',
-          phone: '+254700100011',
-          firstName: 'Before',
-          lastName: 'Name',
-          role: 'CUSTOMER',
-          isActive: true,
-        },
-      });
-      const token = jwt.sign({ userId: user.id }, TEST_SECRET);
-
-      const updateRes = await fetch(`${baseUrl}/auth/profile`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          firstName: 'After',
-          email: 'after@majal.test',
-        }),
-      });
-
-      assert.equal(updateRes.status, 200);
-      const updateBody = (await updateRes.json()) as any;
-      assert.deepEqual(updateBody, {
-        success: true,
-        data: {
-          id: user.id,
-          email: 'after@majal.test',
-          phone: '+254700100011',
-          firstName: 'After',
-          lastName: 'Name',
-          role: 'CUSTOMER',
-        },
-      });
-
-      const meRes = await fetch(`${baseUrl}/auth/me`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const meBody = (await meRes.json()) as any;
-      assert.equal(meBody.data.firstName, 'After');
-      assert.equal(meBody.data.lastName, 'Name');
-      assert.equal(meBody.data.email, 'after@majal.test');
     });
   });
 });

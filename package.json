@@ -2,7 +2,6 @@
   "name": "majalisp-wifi-billing-system",
   "version": "1.0.0",
   "description": "MAJAL ISP - Smart WiFi Billing System",
-  "main": "index.js",
   "scripts": {
     "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
     "dev:backend": "cd backend && npm run dev",
@@ -12,17 +11,14 @@
     "build:frontend": "cd frontend && npm run build",
     "start": "npm run start:backend",
     "start:backend": "cd backend && npm start",
+    "test": "npm --prefix backend test && npm --prefix frontend test",
+    "lint": "npm --prefix backend run lint && npm --prefix frontend run lint",
     "install:all": "npm install && cd backend && npm install && cd ../frontend && npm install",
-    "db:setup": "cd backend && npm run db:generate && npm run db:push && npm run db:seed",
-    "docker:build": "docker-compose build",
-    "docker:up": "docker-compose up -d",
-    "docker:down": "docker-compose down",
-    "docker:logs": "docker-compose logs -f"
+    "db:setup": "cd backend && npm run db:generate && npm run db:migrate:deploy && npm run db:seed"
   },
   "keywords": [
     "wifi",
     "billing",
-    "paystack",
     "mikrotik",
     "nigeria",
     "hotspot",
@@ -42,10 +38,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/your-username/collospot-wifi-billing"
+    "url": "https://github.com/ennylearns/Majal-WiFi-billing-system-.git"
   },
   "bugs": {
-    "url": "https://github.com/your-username/collospot-wifi-billing/issues"
+    "url": "https://github.com/ennylearns/Majal-WiFi-billing-system-/issues"
   },
-  "homepage": "https://github.com/your-username/collospot-wifi-billing#readme"
+  "homepage": "https://github.com/ennylearns/Majal-WiFi-billing-system-#readme"
 }

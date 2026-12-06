@@ -33,12 +33,6 @@ export interface UserSession {
   uptime: string;
 }
 
-export interface UserUsage {
-  bytesIn: number;
-  bytesOut: number;
-  uptime: string;
-}
-
 export interface RouterInterfaceInfo {
   name: string;
   type: string;
@@ -91,12 +85,9 @@ export interface HotspotClient {
   createHotspotUser(username: string, password: string, profile?: string): Promise<void>;
   removeHotspotUser(username: string): Promise<void>;
   getActiveUsers(): Promise<UserSession[]>;
-  disconnectUser(sessionId: string): Promise<void>;
   createUserProfile(profileName: string, rateLimit: string, sessionTimeout: string): Promise<void>;
   updateUserProfile(username: string, profile: string): Promise<void>;
   updateActiveUserRateLimit(username: string, rateLimit: string): Promise<void>;
-  getUserUsage(username: string): Promise<UserUsage | null>;
-  formatSpeedLimit(uploadSpeed: string, downloadSpeed: string): string;
   formatSessionTimeout(hours: number): string;
 }
 
@@ -110,10 +101,6 @@ export interface RouterOSTransport {
   port?: number;
   user?: string;
   password?: string;
-}
-
-export function formatSpeedLimit(uploadSpeed: string, downloadSpeed: string): string {
-  return `${uploadSpeed}/${downloadSpeed}`;
 }
 
 export function formatSessionTimeout(hours: number): string {
@@ -938,20 +925,6 @@ export class MikrotikHotspot implements HotspotClient {
     }
   }
 
-  async disconnectUser(sessionId: string): Promise<void> {
-    try {
-      await this.connect();
-
-      await this.api.write('/ip/hotspot/active/remove', [`=.id=${sessionId}`]);
-      console.log(`✅ Disconnected user session: ${sessionId}`);
-    } catch (error) {
-      console.error('❌ Failed to disconnect user:', error);
-      throw error;
-    } finally {
-      await this.disconnect();
-    }
-  }
-
   async createUserProfile(profileName: string, rateLimit: string, sessionTimeout: string): Promise<void> {
     try {
       await this.connect();
@@ -1015,34 +988,6 @@ export class MikrotikHotspot implements HotspotClient {
     }
   }
 
-  async getUserUsage(username: string): Promise<UserUsage | null> {
-    try {
-      await this.connect();
-
-      const activeSessions = await this.api.write('/ip/hotspot/active/print', [`?user=${username}`]);
-
-      if (activeSessions.length > 0) {
-        const session = activeSessions[0];
-        return {
-          bytesIn: parseInt(session['bytes-in'] || '0', 10),
-          bytesOut: parseInt(session['bytes-out'] || '0', 10),
-          uptime: session.uptime || '0s',
-        };
-      }
-
-      return null;
-    } catch (error) {
-      console.error('❌ Failed to get user usage:', error);
-      return null;
-    } finally {
-      await this.disconnect();
-    }
-  }
-
-  formatSpeedLimit(uploadSpeed: string, downloadSpeed: string): string {
-    return formatSpeedLimit(uploadSpeed, downloadSpeed);
-  }
-
   formatSessionTimeout(hours: number): string {
     return formatSessionTimeout(hours);
   }
@@ -1068,11 +1013,9 @@ export type FakeHotspotOperation =
   | 'createHotspotUser'
   | 'removeHotspotUser'
   | 'getActiveUsers'
-  | 'disconnectUser'
   | 'createUserProfile'
   | 'updateUserProfile'
-  | 'updateActiveUserRateLimit'
-  | 'getUserUsage';
+  | 'updateActiveUserRateLimit';
 
 export interface FakeHotspotConfiguredState {
   bridgeName: string;
@@ -1307,11 +1250,6 @@ export class FakeHotspot implements HotspotClient {
     return Array.from(this.activeSessions.values()).map((session) => ({ ...session }));
   }
 
-  async disconnectUser(sessionId: string): Promise<void> {
-    this.throwIfOperationFailed('disconnectUser');
-    this.activeSessions.delete(sessionId);
-  }
-
   async createUserProfile(profileName: string, rateLimit: string, sessionTimeout: string): Promise<void> {
     this.throwIfOperationFailed('createUserProfile');
     this.profiles.set(profileName, {
@@ -1332,24 +1270,6 @@ export class FakeHotspot implements HotspotClient {
   async updateActiveUserRateLimit(username: string, rateLimit: string): Promise<void> {
     this.throwIfOperationFailed('updateActiveUserRateLimit');
     this.rateLimits.set(username, rateLimit);
-  }
-
-  async getUserUsage(username: string): Promise<UserUsage | null> {
-    this.throwIfOperationFailed('getUserUsage');
-    for (const session of this.activeSessions.values()) {
-      if (session.username === username) {
-        return {
-          bytesIn: session.bytesIn,
-          bytesOut: session.bytesOut,
-          uptime: session.uptime,
-        };
-      }
-    }
-    return null;
-  }
-
-  formatSpeedLimit(uploadSpeed: string, downloadSpeed: string): string {
-    return formatSpeedLimit(uploadSpeed, downloadSpeed);
   }
 
   formatSessionTimeout(hours: number): string {

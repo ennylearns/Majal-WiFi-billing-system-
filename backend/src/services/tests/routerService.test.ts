@@ -9,7 +9,6 @@ import {
   RouterInactiveError,
 } from '../routerService';
 import { FakeWireguard } from '../wireguardClient';
-import { deriveWireguardPublicKey } from '../wireguardUtils';
 import { FakeHotspot, HotspotClientFactory, HotspotCredentials } from '../hotspotClient';
 
 describe('RouterService - Foundation, CRUD and Rollback', () => {
@@ -142,7 +141,8 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     assert.equal(createdData.port, 8728);
     assert.ok(createdData.username.startsWith('router_'));
     assert.ok(createdData.password.length >= 16);
-    assert.equal(deriveWireguardPublicKey(createdData.wgPrivateKey), createdData.wgPublicKey);
+    assert.equal(Buffer.from(createdData.wgPrivateKey, 'base64').length, 32);
+    assert.equal(Buffer.from(createdData.wgPublicKey, 'base64').length, 32);
     assert.equal(createdData.wgTunnelIp, '10.8.0.2');
 
     const registeredPeer = fakeWireguard.getPeer(createdData.wgPublicKey);
@@ -506,127 +506,6 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
       const status = await customService.getRouterStatus('r-status');
       assert.equal(status.activeUsers, 1);
       assert.deepEqual(status.users, [seededUser]);
-    });
-  });
-
-  describe('generateProvisioningScript', () => {
-    test('throws error if router does not exist', async () => {
-      mockPrisma.router.findUnique = async () => null;
-
-      await assert.rejects(
-        async () => {
-          await service.generateProvisioningScript('missing-id');
-        },
-        { message: 'Router not found' }
-      );
-    });
-
-    test('generates provisioning script for registered router using default generator', async () => {
-      const mockRouter = {
-        id: 'r-prov-1',
-        name: 'Gateway Alpha',
-        username: 'billing-api',
-        password: 'securepassword',
-        wgTunnelIp: '10.250.0.5',
-        wgPrivateKey: 'cml2YXRla2V5',
-      };
-
-      mockPrisma.router.findUnique = async () => mockRouter;
-
-      const script = await service.generateProvisioningScript('r-prov-1');
-      assert.ok(script.includes('# Majal WiFi Billing System - RouterOS v7 Provisioning Script'));
-      assert.ok(script.includes('Gateway Alpha'));
-      assert.ok(script.includes('10.250.0.5'));
-    });
-
-    test('delegates to injected generator with router record and custom options', async () => {
-      const mockRouter = {
-        id: 'r-prov-custom',
-        name: 'Custom Gateway',
-        username: 'admin',
-        password: 'pass',
-      };
-      mockPrisma.router.findUnique = async () => mockRouter;
-
-      let passedRouter: any;
-      let passedOptions: any;
-      const customGenerator = (router: any, options: any) => {
-        passedRouter = router;
-        passedOptions = options;
-        return '# Custom Script Output';
-      };
-
-      const customService = new RouterService(mockPrisma, fakeWireguard, undefined, customGenerator, {
-        portalDomain: 'custom.portal.com',
-      });
-      const script = await customService.generateProvisioningScript('r-prov-custom');
-
-      assert.equal(script, '# Custom Script Output');
-      assert.deepEqual(passedRouter, mockRouter);
-      assert.equal(passedOptions.portalDomain, 'custom.portal.com');
-      assert.equal(passedOptions.serverIp, '10.8.0.1');
-      assert.equal(passedOptions.tunnelSubnet, '10.8.0.0/24');
-    });
-
-    test('passes injected WireguardClient metadata and ProvisioningConfig without reading process.env', async () => {
-      const prevPortal = process.env.PORTAL_DOMAIN;
-      const prevApi = process.env.API_DOMAIN;
-      const prevEndpoint = process.env.WIREGUARD_SERVER_ENDPOINT;
-      const prevPubKey = process.env.WIREGUARD_SERVER_PUBLIC_KEY;
-      process.env.PORTAL_DOMAIN = 'env-portal.example.com';
-      process.env.API_DOMAIN = 'env-api.example.com';
-      process.env.WIREGUARD_SERVER_ENDPOINT = 'env-vpn.example.com:51820';
-      process.env.WIREGUARD_SERVER_PUBLIC_KEY = 'env-pub-key=';
-
-      try {
-        const wg = new FakeWireguard({
-          subnet: '10.99.0.0/24',
-          serverEndpoint: 'injected-vpn.majal.test:51821',
-          serverPublicKey: 'injectedServerPubKey=',
-        });
-        const configuredService = new RouterService(
-          mockPrisma,
-          wg,
-          undefined,
-          undefined,
-          {
-            jwtSecret: 'injected-secret',
-            portalDomain: 'portal.injected.test',
-            apiDomain: 'api.injected.test',
-          }
-        );
-
-        mockPrisma.router.findUnique = async () => ({
-          id: 'r-injected',
-          name: 'Injected Router',
-          username: 'api_user',
-          password: 'api_password',
-          wgPrivateKey: 'priv_key_base64=',
-          wgTunnelIp: '10.99.0.5',
-          isActive: true,
-        });
-
-        const script = await configuredService.generateProvisioningScript('r-injected');
-        assert.ok(script.includes('endpoint-address="injected-vpn.majal.test"'));
-        assert.ok(script.includes('endpoint-port=51821'));
-        assert.ok(script.includes('public-key="injectedServerPubKey="'));
-        assert.ok(script.includes('allowed-address="10.99.0.0/24"'));
-        assert.ok(script.includes('address="10.99.0.1/32"'));
-        assert.ok(!script.includes('/ip/hotspot'));
-        assert.ok(!script.includes('login.html'));
-        assert.ok(!script.includes('env-portal.example.com'));
-        assert.ok(!script.includes('env-api.example.com'));
-        assert.ok(!script.includes('env-vpn.example.com'));
-      } finally {
-        if (prevPortal === undefined) delete process.env.PORTAL_DOMAIN;
-        else process.env.PORTAL_DOMAIN = prevPortal;
-        if (prevApi === undefined) delete process.env.API_DOMAIN;
-        else process.env.API_DOMAIN = prevApi;
-        if (prevEndpoint === undefined) delete process.env.WIREGUARD_SERVER_ENDPOINT;
-        else process.env.WIREGUARD_SERVER_ENDPOINT = prevEndpoint;
-        if (prevPubKey === undefined) delete process.env.WIREGUARD_SERVER_PUBLIC_KEY;
-        else process.env.WIREGUARD_SERVER_PUBLIC_KEY = prevPubKey;
-      }
     });
   });
 

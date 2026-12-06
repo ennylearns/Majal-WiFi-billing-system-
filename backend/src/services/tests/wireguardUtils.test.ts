@@ -2,12 +2,11 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   generateWireguardKeyPair,
-  deriveWireguardPublicKey,
   getWireguardServerIp,
   allocateWireguardTunnelIp,
 } from '../wireguardUtils';
 
-describe('wireguardUtils - Keypair Generation and Derivation', () => {
+describe('wireguardUtils - Keypair Generation', () => {
   test('generates valid 32-byte base64 X25519 keypair', () => {
     const keyPair = generateWireguardKeyPair();
     assert.ok(keyPair.publicKey);
@@ -27,19 +26,6 @@ describe('wireguardUtils - Keypair Generation and Derivation', () => {
     const kp2 = generateWireguardKeyPair();
     assert.notEqual(kp1.publicKey, kp2.publicKey);
     assert.notEqual(kp1.privateKey, kp2.privateKey);
-  });
-
-  test('derives matching public key from private key', () => {
-    const keyPair = generateWireguardKeyPair();
-    const derivedPub = deriveWireguardPublicKey(keyPair.privateKey);
-    assert.equal(derivedPub, keyPair.publicKey);
-  });
-
-  test('throws when deriving public key from invalid private key length', () => {
-    assert.throws(
-      () => deriveWireguardPublicKey(Buffer.from('short').toString('base64')),
-      /Invalid WireGuard private key length/
-    );
   });
 });
 

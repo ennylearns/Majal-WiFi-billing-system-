@@ -29,8 +29,6 @@ describe('UsersManagement Component', () => {
       id: 'user-1',
       phone: '+254712345678',
       email: 'john@example.com',
-      firstName: 'John',
-      lastName: 'Doe',
       role: 'CUSTOMER' as const,
       isActive: true,
       createdAt: '2026-01-15T10:00:00Z',
@@ -39,8 +37,6 @@ describe('UsersManagement Component', () => {
       id: 'user-2',
       phone: '+254798765432',
       email: 'jane@example.com',
-      firstName: 'Jane',
-      lastName: 'Smith',
       role: 'CUSTOMER' as const,
       isActive: false,
       createdAt: '2026-02-01T12:00:00Z',
@@ -65,7 +61,7 @@ describe('UsersManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('John Doe')).toBeInTheDocument()
+      expect(screen.getByText('+254712345678')).toBeInTheDocument()
     })
 
     expect(screen.queryByText(/Export Users/i)).not.toBeInTheDocument()
@@ -80,10 +76,10 @@ describe('UsersManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('John Doe')).toBeInTheDocument()
+      expect(screen.getByText('+254712345678')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByText('John Doe'))
+    fireEvent.click(screen.getByText('+254712345678'))
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /deactivate account/i })).toBeInTheDocument()
@@ -106,10 +102,10 @@ describe('UsersManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('John Doe')).toBeInTheDocument()
+      expect(screen.getByText('+254712345678')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByText('John Doe'))
+    fireEvent.click(screen.getByText('+254712345678'))
 
     const terminateBtn = await screen.findByRole('button', { name: /terminate active sessions/i })
     fireEvent.click(terminateBtn)
@@ -136,10 +132,10 @@ describe('UsersManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('John Doe')).toBeInTheDocument()
+      expect(screen.getByText('+254712345678')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByText('John Doe'))
+    fireEvent.click(screen.getByText('+254712345678'))
 
     const toggleBtn = await screen.findByRole('button', { name: /deactivate account/i })
     fireEvent.click(toggleBtn)
@@ -158,7 +154,6 @@ describe('UsersManagement Component', () => {
         sessionToken: 'tok-1',
         status: 'ACTIVE',
         startTime: '2026-03-01T10:00:00Z',
-        dataUsed: 1024,
         plan: {
           id: 'plan-1',
           name: 'Daily 24h Plan',
@@ -180,10 +175,10 @@ describe('UsersManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('John Doe')).toBeInTheDocument()
+      expect(screen.getByText('+254712345678')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByText('John Doe'))
+    fireEvent.click(screen.getByText('+254712345678'))
 
     await waitFor(() => {
       expect(adminEndpoints.getUserSessions).toHaveBeenCalledWith('user-1')
@@ -206,10 +201,10 @@ describe('UsersManagement Component', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('John Doe')).toBeInTheDocument()
+      expect(screen.getByText('+254712345678')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByText('John Doe'))
+    fireEvent.click(screen.getByText('+254712345678'))
 
     await waitFor(() => {
       expect(adminEndpoints.getUserMacBindings).toHaveBeenCalledWith('user-1')
@@ -240,7 +235,7 @@ describe('UsersManagement Component', () => {
     fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
 
     await waitFor(() => {
-      expect(screen.getByText('John Doe')).toBeInTheDocument()
+      expect(screen.getByText('+254712345678')).toBeInTheDocument()
     })
 
     vi.mocked(adminEndpoints.getUserSessions).mockRejectedValueOnce(
@@ -250,7 +245,7 @@ describe('UsersManagement Component', () => {
       new HttpError({ status: 502, message: 'MAC table unavailable' })
     )
 
-    fireEvent.click(screen.getByText('John Doe'))
+    fireEvent.click(screen.getByText('+254712345678'))
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('Session history service down')

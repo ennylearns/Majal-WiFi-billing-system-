@@ -5,7 +5,7 @@ import toast from 'react-hot-toast'
 import DashboardOverview from './DashboardOverview'
 import { HttpError } from '../modules/http'
 import { adminEndpoints } from '../runtime'
-import type { DashboardStats } from '../types'
+import type { DashboardStats, HealthCheckResponse } from '../types'
 
 vi.mock('../runtime', () => ({
   adminEndpoints: {
@@ -78,7 +78,7 @@ describe('DashboardOverview Component - Infrastructure Status', () => {
   })
 
   it('renders a loading state while health fetch is in flight', async () => {
-    let resolveHealth!: (v: any) => void
+    let resolveHealth!: (v: HealthCheckResponse) => void
     vi.mocked(adminEndpoints.getHealth).mockReturnValueOnce(
       new Promise(res => { resolveHealth = res })
     )
@@ -206,8 +206,6 @@ describe('DashboardOverview Component - Infrastructure Status', () => {
           user: {
             id: 'user-1',
             phone: '+2348000000001',
-            firstName: 'Ada',
-            lastName: 'Lovelace',
             role: 'CUSTOMER',
             isActive: true,
             createdAt: '2026-01-01',
@@ -235,7 +233,7 @@ describe('DashboardOverview Component - Infrastructure Status', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
+      expect(screen.getByText('+2348000000001')).toBeInTheDocument()
     })
     expect(screen.getByText('Weekly Unlimited')).toBeInTheDocument()
     expect(screen.getByText('REF-099')).toBeInTheDocument()

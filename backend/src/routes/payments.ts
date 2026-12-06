@@ -1,31 +1,23 @@
-import express, { Request, Response, RequestHandler } from 'express';
+import express, { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { body, validationResult } from 'express-validator';
-import { createAuthenticateToken, AuthRequest } from '../middleware/auth';
-import { prisma as defaultPrisma } from '../database/db';
 import defaultPaymentService, { PaymentService } from '../services/paymentService';
 import { isValidMac } from '../services/sessionService';
 
 export interface PaymentsRouterDeps {
   paymentService?: PaymentService;
   prisma?: PrismaClient;
-  authenticateToken?: RequestHandler;
 }
 
 export function createPaymentsRouter(depsOrService?: PaymentService | PaymentsRouterDeps) {
   let paymentService = defaultPaymentService;
-  let prismaClient: PrismaClient = defaultPrisma;
-  let customAuth: RequestHandler | undefined;
 
   if (depsOrService instanceof PaymentService) {
     paymentService = depsOrService;
   } else if (depsOrService && typeof depsOrService === 'object') {
     paymentService = depsOrService.paymentService ?? defaultPaymentService;
-    prismaClient = depsOrService.prisma ?? defaultPrisma;
-    customAuth = depsOrService.authenticateToken;
   }
 
-  const authenticate = customAuth ?? createAuthenticateToken(prismaClient);
   const router = express.Router();
 
 router.post(
@@ -47,8 +39,7 @@ router.post(
         return res.status(400).json({ success: false, errors: errors.array() });
       }
 
-      const { phone: inputPhone, planId, amount, email, macAddress } = req.body;
-      const phone = inputPhone || (email ? undefined : `+254700${Math.floor(100000 + Math.random() * 900000)}`);
+      const { phone, planId, amount, email, macAddress } = req.body;
 
       const result = await paymentService.initiatePayment({ phone, planId, amount, email, macAddress });
 
@@ -93,25 +84,6 @@ router.get('/status/:checkoutRequestId', async (req: Request, res: Response) => 
   }
 });
 
-router.post('/fulfill', async (req: Request, res: Response) => {
-  try {
-    const { reference, paymentId, phone, email } = req.body;
-    const refOrId = reference || paymentId;
-    if (!refOrId) {
-      return res.status(400).json({ success: false, error: 'Payment reference or ID required' });
-    }
-    const customerInfo = phone || email ? { phone, email } : undefined;
-    const result = await paymentService.fulfillPayment(refOrId, undefined, customerInfo);
-    res.json({ success: true, data: result });
-  } catch (error: any) {
-    if (error.message === 'Payment not found') {
-      return res.status(404).json({ success: false, error: 'Payment not found' });
-    }
-    console.error('Payment fulfillment error:', error);
-    res.status(500).json({ success: false, error: error.message || 'Payment fulfillment failed' });
-  }
-});
-
 router.post('/webhook', async (req: Request, res: Response) => {
   try {
     const signature =
@@ -128,36 +100,6 @@ router.post('/webhook', async (req: Request, res: Response) => {
     }
     console.error('Payment webhook error:', error);
     return res.status(500).json({ success: false, error: 'Webhook processing failed' });
-  }
-});
-
-router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    const payments = await paymentService.getUserPayments(req.user!.id);
-    res.json({ success: true, data: payments });
-  } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to get payments' });
-  }
-});
-
-router.get('/:id', authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    const { id } = req.params;
-
-    const reservedSegments = ['status', 'webhook'];
-    if (reservedSegments.some((seg) => req.params.id === seg)) {
-      return res.status(400).json({ success: false, error: 'Invalid payment ID' });
-    }
-
-    const payment = await paymentService.getUserPaymentById(req.user!.id, id);
-
-    if (!payment) {
-      return res.status(404).json({ success: false, error: 'Payment not found' });
-    }
-
-    res.json({ success: true, data: payment });
-  } catch (error) {
-    res.status(500).json({ success: false, error: 'Failed to get payment' });
   }
 });
 
