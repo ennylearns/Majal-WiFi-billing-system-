@@ -3,17 +3,14 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import toast from 'react-hot-toast'
 import PaymentsManagement from './PaymentsManagement'
-import { adminEndpoints, HttpError } from '../modules/http'
+import { HttpError } from '../modules/http'
+import { adminEndpoints } from '../runtime'
 
-vi.mock('../modules/http', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../modules/http')>()
-  return {
-    ...actual,
-    adminEndpoints: {
-      getPayments: vi.fn(),
-    },
-  }
-})
+vi.mock('../runtime', () => ({
+  adminEndpoints: {
+    getPayments: vi.fn(),
+  },
+}))
 
 vi.mock('react-hot-toast', () => ({
   default: {

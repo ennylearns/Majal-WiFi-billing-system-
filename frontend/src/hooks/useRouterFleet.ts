@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { httpClient } from '../runtime'
 import {
   createBrowserClipboard,
   createBrowserClock,
@@ -28,7 +29,7 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
 
   const createDefaultModule = () =>
     createRouterFleetModule({
-      transport: options?.transport ?? createHttpRouterFleetTransport(),
+      transport: options?.transport ?? createHttpRouterFleetTransport(httpClient),
       clipboard: options?.clipboard ?? createBrowserClipboard(),
       clock: options?.clock ?? createBrowserClock(),
       portalBaseUrl: options?.portalBaseUrl ?? resolvePortalBaseUrl(),

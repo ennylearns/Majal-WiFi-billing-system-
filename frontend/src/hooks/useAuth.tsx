@@ -1,11 +1,19 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
-import { adminEndpoints, getErrorMessage, isHttpError } from '../modules/http'
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+} from 'react'
+import type { AdminAuthModule, AdminLoginOutcome } from '../modules/admin-auth'
+import { adminAuth } from '../runtime'
 import type { User } from '../types'
 
 interface AuthContextType {
   user: User | null
   loading: boolean
-  login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>
+  login: (email: string, password: string) => Promise<AdminLoginOutcome>
   logout: () => void
   isAuthenticated: boolean
   isAdmin: boolean
@@ -13,90 +21,47 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
-export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null)
-  const [loading, setLoading] = useState(true)
-  const initialized = useRef(false)
+export interface AuthProviderProps {
+  children: React.ReactNode
+  module?: AdminAuthModule
+}
+
+export const AuthProvider: React.FC<AuthProviderProps> = ({
+  children,
+  module: authModule = adminAuth,
+}) => {
+  const snapshot = useSyncExternalStore(
+    authModule.subscribe,
+    authModule.getSnapshot,
+    authModule.getSnapshot
+  )
 
   useEffect(() => {
-    if (initialized.current) return
-    initialized.current = true
+    void authModule.initialize()
+  }, [authModule])
 
-    const initAuth = async () => {
-      try {
-        const token = localStorage.getItem('auth_token')
-        const savedUser = localStorage.getItem('user')
-        const lastVerified = localStorage.getItem('last_token_verified')
-        const now = Date.now()
-
-        if (token && savedUser) {
-          const parsedUser = JSON.parse(savedUser)
-          setUser(parsedUser)
-          
-          if (!lastVerified || now - parseInt(lastVerified) > 5 * 60 * 1000) {
-            try {
-              const profile = await adminEndpoints.getProfile()
-              setUser(profile)
-              localStorage.setItem('user', JSON.stringify(profile))
-              localStorage.setItem('last_token_verified', now.toString())
-            } catch (error: unknown) {
-              if (isHttpError(error) && (error.status === 401 || error.status === 403)) {
-                localStorage.removeItem('auth_token')
-                localStorage.removeItem('user')
-                localStorage.removeItem('last_token_verified')
-                setUser(null)
-              }
-            }
-          }
-        }
-      } catch (error) {
-        console.error('Auth initialization error:', error)
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    initAuth()
-  }, [])
-
-  const login = useCallback(async (email: string, password: string) => {
-    try {
-      const { user: loggedInUser, token } = await adminEndpoints.login({ email, password })
-      localStorage.setItem('auth_token', token)
-      localStorage.setItem('user', JSON.stringify(loggedInUser))
-      localStorage.setItem('last_token_verified', Date.now().toString())
-      setUser(loggedInUser)
-      return { success: true }
-    } catch (error: unknown) {
-      return {
-        success: false,
-        error: getErrorMessage(error, 'Login failed'),
-      }
-    }
-  }, [])
+  const login = useCallback(
+    (email: string, password: string) => authModule.login(email, password),
+    [authModule]
+  )
 
   const logout = useCallback(() => {
-    localStorage.removeItem('auth_token')
-    localStorage.removeItem('user')
-    localStorage.removeItem('last_token_verified')
-    setUser(null)
-    initialized.current = false
-  }, [])
+    authModule.logout()
+  }, [authModule])
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        loading,
-        login,
-        logout,
-        isAuthenticated: !!user,
-        isAdmin: user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo<AuthContextType>(
+    () => ({
+      user: snapshot.user,
+      loading: snapshot.loading,
+      login,
+      logout,
+      isAuthenticated: snapshot.isAuthenticated,
+      isAdmin: snapshot.isAdmin,
+    }),
+    [snapshot, login, logout]
   )
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
 export const useAuth = () => {
@@ -108,4 +73,3 @@ export const useAuth = () => {
 }
 
 export default useAuth
-

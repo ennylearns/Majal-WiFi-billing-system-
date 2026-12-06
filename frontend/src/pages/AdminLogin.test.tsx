@@ -1,15 +1,15 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import AdminLogin from './AdminLogin'
 
 const mockLogin = vi.fn()
-let mockIsAuthenticated = false
+let mockIsAdmin = false
 
 vi.mock('../hooks/useAuth', () => ({
   useAuth: () => ({
     login: mockLogin,
-    isAuthenticated: mockIsAuthenticated,
+    isAdmin: mockIsAdmin,
   }),
 }))
 
@@ -23,7 +23,7 @@ vi.mock('react-hot-toast', () => ({
 describe('AdminLogin Component', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockIsAuthenticated = false
+    mockIsAdmin = false
   })
 
   it('renders split dark-theme admin login layout, brand mark, inputs, and submit button', () => {
@@ -98,5 +98,21 @@ describe('AdminLogin Component', () => {
       expect(emailInput.className).toContain('border-admin-danger')
       expect(passwordInput.className).toContain('border-admin-danger')
     })
+  })
+
+  it('redirects to /admin only when isAdmin is true', () => {
+    mockIsAdmin = true
+
+    render(
+      <MemoryRouter initialEntries={['/admin/login']}>
+        <Routes>
+          <Route path="/admin/login" element={<AdminLogin />} />
+          <Route path="/admin" element={<div>Admin Redirect Target</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText('Admin Redirect Target')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /admin sign in/i })).not.toBeInTheDocument()
   })
 })

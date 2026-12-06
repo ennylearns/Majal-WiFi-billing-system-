@@ -15,7 +15,8 @@ import {
   PanelLeftOpen,
 } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
-import { adminEndpoints, getErrorMessage } from '../modules/http'
+import { getErrorMessage } from '../modules/http'
+import { adminEndpoints } from '../runtime'
 import toast from 'react-hot-toast'
 import type { DashboardStats } from '../types'
 
