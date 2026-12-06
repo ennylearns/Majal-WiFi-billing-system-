@@ -106,10 +106,8 @@ const AdminDashboard: React.FC = () => {
   }
 
   const activeNav = ALL_NAV.find(item => isNavActive(location.pathname, item.href)) || PRIMARY_NAV[0]
-  const displayName = user?.firstName
-    ? `${user.firstName}${user.lastName ? ' ' + user.lastName : ''}`
-    : 'Admin'
-  const initials = (user?.firstName || 'A')[0].toUpperCase()
+  const displayName = user?.email || user?.phone || 'Admin'
+  const initials = (user?.email || user?.phone || 'A')[0].toUpperCase()
 
   if (authLoading || loading) {
     return (

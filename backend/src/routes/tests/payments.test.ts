@@ -14,7 +14,6 @@ import { BachsGateway } from '../../services/paymentGateway';
 describe('Payment History & Admin Payment Queries - Integration Tests', () => {
   let prisma: MockPrismaClient;
   let server: http.Server;
-  let paymentsBaseUrl: string;
   let adminBaseUrl: string;
 
   let adminUser: any;
@@ -24,7 +23,6 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
   let customer1Token: string;
 
   let customer2: any;
-  let customer2Token: string;
 
   let testRouter: any;
   let plan1: any;
@@ -56,7 +54,6 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
       server.listen(0, () => resolve());
     });
     const port = (server.address() as AddressInfo).port;
-    paymentsBaseUrl = `http://127.0.0.1:${port}/api/payments`;
     adminBaseUrl = `http://127.0.0.1:${port}/api/admin`;
 
     adminUser = await prisma.user.create({
@@ -72,8 +69,6 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
       data: {
         phone: `+254711${Math.floor(100000 + Math.random() * 900000)}`,
         email: `cust1_${Date.now()}@example.com`,
-        firstName: 'Farah',
-        lastName: 'Ahmed',
         role: 'CUSTOMER',
         isActive: true,
       },
@@ -84,13 +79,10 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
       data: {
         phone: `+254722${Math.floor(100000 + Math.random() * 900000)}`,
         email: `cust2_${Date.now()}@example.com`,
-        firstName: 'Hassan',
-        lastName: 'Noor',
         role: 'CUSTOMER',
         isActive: true,
       },
     });
-    customer2Token = jwt.sign({ userId: customer2.id }, JWT_SECRET);
 
     testRouter = await prisma.router.create({
       data: {
@@ -191,83 +183,6 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
     });
   });
 
-  test('GET /api/payments rejects unauthenticated requests with 401', async () => {
-    const res = await fetch(paymentsBaseUrl);
-    assert.equal(res.status, 401);
-  });
-
-  test('GET /api/payments returns user-scoped payments ordered by createdAt desc with plan name and duration', async () => {
-    const res = await fetch(paymentsBaseUrl, {
-      headers: { Authorization: `Bearer ${customer1Token}` },
-    });
-    assert.equal(res.status, 200);
-    const body: any = await res.json();
-    assert.equal(body.success, true);
-    assert.ok(Array.isArray(body.data));
-
-    assert.equal(body.data.length, 2);
-    assert.equal(body.data[0].id, payment2Customer1.id);
-    assert.equal(body.data[0].plan.name, 'Speedy Daily');
-    assert.equal(body.data[0].plan.duration, 1440);
-
-    assert.equal(body.data[1].id, payment1Customer1.id);
-    assert.equal(body.data[1].plan.name, 'Speedy Hourly');
-    assert.equal(body.data[1].plan.duration, 60);
-  });
-
-  test('GET /api/payments enforces user isolation between different accounts', async () => {
-    const res1 = await fetch(paymentsBaseUrl, {
-      headers: { Authorization: `Bearer ${customer1Token}` },
-    });
-    const body1: any = await res1.json();
-    assert.ok(!body1.data.some((p: any) => p.id === payment1Customer2.id));
-
-    const res2 = await fetch(paymentsBaseUrl, {
-      headers: { Authorization: `Bearer ${customer2Token}` },
-    });
-    const body2: any = await res2.json();
-    assert.equal(body2.data.length, 1);
-    assert.equal(body2.data[0].id, payment1Customer2.id);
-  });
-
-  test('GET /api/payments/:id rejects unauthenticated requests with 401', async () => {
-    const res = await fetch(`${paymentsBaseUrl}/${payment1Customer1.id}`);
-    assert.equal(res.status, 401);
-  });
-
-  test('GET /api/payments/:id returns payment with full plan details when owned by authenticated user', async () => {
-    const res = await fetch(`${paymentsBaseUrl}/${payment2Customer1.id}`, {
-      headers: { Authorization: `Bearer ${customer1Token}` },
-    });
-    assert.equal(res.status, 200);
-    const body: any = await res.json();
-    assert.equal(body.success, true);
-    assert.equal(body.data.id, payment2Customer1.id);
-    assert.equal(body.data.userId, customer1.id);
-    assert.equal(body.data.plan.name, 'Speedy Daily');
-    assert.equal(body.data.plan.dataLimit, '10GB');
-  });
-
-  test('GET /api/payments/:id returns 404 when payment belongs to a different customer', async () => {
-    const res = await fetch(`${paymentsBaseUrl}/${payment1Customer2.id}`, {
-      headers: { Authorization: `Bearer ${customer1Token}` },
-    });
-    assert.equal(res.status, 404);
-    const body: any = await res.json();
-    assert.equal(body.success, false);
-    assert.equal(body.error, 'Payment not found');
-  });
-
-  test('GET /api/payments/:id returns 404 when payment ID does not exist', async () => {
-    const res = await fetch(`${paymentsBaseUrl}/non-existent-payment-id`, {
-      headers: { Authorization: `Bearer ${customer1Token}` },
-    });
-    assert.equal(res.status, 404);
-    const body: any = await res.json();
-    assert.equal(body.success, false);
-    assert.equal(body.error, 'Payment not found');
-  });
-
   test('GET /api/admin/payments rejects unauthenticated requests with 401', async () => {
     const res = await fetch(`${adminBaseUrl}/payments`);
     assert.equal(res.status, 401);
@@ -350,13 +265,13 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
   });
 
   test('GET /api/admin/payments filters by customer search', async () => {
-    const resName = await fetch(`${adminBaseUrl}/payments?search=Farah`, {
+    const resEmail = await fetch(`${adminBaseUrl}/payments?search=${encodeURIComponent(customer1.email)}`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    assert.equal(resName.status, 200);
-    const bodyName: any = await resName.json();
-    assert.ok(bodyName.data.payments.length > 0);
-    assert.ok(bodyName.data.payments.every((p: any) => p.userId === customer1.id));
+    assert.equal(resEmail.status, 200);
+    const bodyEmail: any = await resEmail.json();
+    assert.ok(bodyEmail.data.payments.length > 0);
+    assert.ok(bodyEmail.data.payments.every((p: any) => p.userId === customer1.id));
 
     const phoneSub = customer2.phone.slice(-5);
     const resPhone = await fetch(`${adminBaseUrl}/payments?search=${phoneSub}`, {
@@ -369,12 +284,11 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
   });
 });
 
-describe('POST /api/payments/webhook & reserved segments - Integration Tests', () => {
+describe('POST /api/payments/webhook - Integration Tests', () => {
   let prisma: MockPrismaClient;
   let server: http.Server;
   let webhookBaseUrl: string;
   let customer: any;
-  let customerToken: string;
   let testRouter: any;
   let plan: any;
   const createdPaymentIds: string[] = [];
@@ -460,7 +374,6 @@ describe('POST /api/payments/webhook & reserved segments - Integration Tests', (
         isActive: true,
       },
     });
-    customerToken = jwt.sign({ userId: customer.id }, JWT_SECRET);
 
     testRouter = await prisma.router.create({
       data: {
@@ -499,15 +412,6 @@ describe('POST /api/payments/webhook & reserved segments - Integration Tests', (
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
-  });
-
-  test('GET /api/payments/webhook hits reserved segment check and returns 400 Invalid payment ID', async () => {
-    const res = await fetch(`${webhookBaseUrl}/webhook`, {
-      headers: { Authorization: `Bearer ${customerToken}` },
-    });
-    assert.equal(res.status, 400);
-    const body: any = await res.json();
-    assert.equal(body.error, 'Invalid payment ID');
   });
 
   test('POST /api/payments/webhook rejects invalid signature and expired timestamp with 401', async () => {

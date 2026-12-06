@@ -18,8 +18,6 @@ function makeUser(overrides: Partial<User> = {}): User {
     id: 'user-1',
     email: 'admin@majalisp.com',
     phone: '0712345678',
-    firstName: 'Admin',
-    lastName: 'User',
     role: 'ADMIN',
     isActive: true,
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -223,8 +221,8 @@ describe('adminAuthModule', () => {
   })
 
   it('hydrates cached user immediately and refreshes profile when verification timestamp is stale, missing, or non-numeric', async () => {
-    const cachedUser = makeUser({ firstName: 'Cached' })
-    const freshUser = makeUser({ firstName: 'Refreshed' })
+    const cachedUser = makeUser({ email: 'cached@majalisp.com' })
+    const freshUser = makeUser({ email: 'refreshed@majalisp.com' })
 
     for (const lastVerifiedRaw of [String(1_700_000_000_000), null, 'invalid-ts', '123abc']) {
       const clock = createFakeClock(1_700_000_300_001)
@@ -487,9 +485,9 @@ describe('adminAuthModule', () => {
   })
 
   it('discards stale in-flight initialize responses and errors when logout, handleUnauthorized, or login ran first', async () => {
-    const oldUser = makeUser({ id: 'old-1', firstName: 'Old' })
-    const refreshedOldUser = makeUser({ id: 'old-1', firstName: 'StaleRefresh' })
-    const newUser = makeUser({ id: 'new-2', firstName: 'FreshLogin', role: 'SUPER_ADMIN' })
+    const oldUser = makeUser({ id: 'old-1', email: 'old@majalisp.com' })
+    const refreshedOldUser = makeUser({ id: 'old-1', email: 'stale@majalisp.com' })
+    const newUser = makeUser({ id: 'new-2', email: 'fresh@majalisp.com', role: 'SUPER_ADMIN' })
 
     const makePendingModule = () => {
       let resolveProfile!: (user: User) => void

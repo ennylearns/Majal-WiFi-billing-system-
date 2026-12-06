@@ -80,6 +80,7 @@ export function useCaptivePortal(overrides?: UseCaptivePortalOptions) {
       disposedOnUnmountRef.current = true
       module.dispose()
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [module, overrides?.module])
 
   const queryKey = searchParams.toString()

@@ -119,7 +119,6 @@ export interface UserSessionSummary {
   id: string;
   userId?: string | null;
   status: string;
-  dataUsed: number;
   sessionToken?: string;
   startTime?: Date;
   endTime?: Date | null;
@@ -152,7 +151,6 @@ export interface UserSessionRecord extends UserSessionSummary {
   startTime: Date;
   endTime: Date | null;
   sessionToken: string;
-  routerSessionId: string | null;
   isTrial: boolean;
   wasTrial: boolean;
   plan: UserSessionPlanSummary | null;
@@ -164,12 +162,9 @@ export interface ListSessionsParams {
   status?: string;
 }
 
-export type SessionListItem = Omit<Session, 'dataUsed'> & {
-  dataUsed: number;
+export type SessionListItem = Session & {
   user: {
     phone: string;
-    firstName: string | null;
-    lastName: string | null;
   } | null;
   plan: {
     name: string;
@@ -741,24 +736,10 @@ export class SessionService {
           startTime: 'desc',
         },
       });
-      return sessions.map((s: any) => ({
-        ...s,
-        ...(s.dataUsed != null ? { dataUsed: Number(s.dataUsed) } : {}),
-      }));
+      return sessions;
     } catch (error) {
       console.error('Error getting user sessions:', error);
       return [];
-    }
-  }
-
-  async updateSessionUsage(sessionToken: string, dataUsed: number): Promise<void> {
-    try {
-      await this.prisma.session.update({
-        where: { sessionToken },
-        data: { dataUsed },
-      });
-    } catch (error) {
-      console.error('Error updating session usage:', error);
     }
   }
 
@@ -785,8 +766,6 @@ export class SessionService {
           user: {
             select: {
               phone: true,
-              firstName: true,
-              lastName: true,
             },
           },
           plan: {
@@ -800,13 +779,8 @@ export class SessionService {
       this.prisma.session.count({ where }),
     ]);
 
-    const formattedSessions: SessionListItem[] = sessions.map((session) => ({
-      ...session,
-      dataUsed: Number(session.dataUsed),
-    }));
-
     return {
-      sessions: formattedSessions,
+      sessions,
       pagination: {
         page,
         limit,
@@ -841,10 +815,7 @@ export class SessionService {
       },
     });
 
-    return sessions.map((session) => ({
-      ...session,
-      dataUsed: Number(session.dataUsed),
-    }));
+    return sessions;
   }
 
   async terminateActiveSessions(userId: string): Promise<number> {

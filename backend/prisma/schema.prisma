@@ -12,8 +12,6 @@ model User {
   email       String?  @unique
   phone       String   @unique
   password    String?
-  firstName   String?
-  lastName    String?
   role        String   @default("CUSTOMER")
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
@@ -21,7 +19,6 @@ model User {
 
   sessions    Session[]
   payments    Payment[]
-  vouchers    Voucher[]
   
   @@map("users")
 }
@@ -83,9 +80,7 @@ model Session {
   startTime       DateTime      @default(now())
   endTime         DateTime?
   status          String        @default("ACTIVE")
-  dataUsed        BigInt        @default(0)
   sessionToken    String        @unique
-  routerSessionId String?
   isTrial         Boolean       @default(false)
   wasTrial        Boolean       @default(false)
   
@@ -114,32 +109,3 @@ model Payment {
   
   @@map("payments")
 }
-
-model Voucher {
-  id          String        @id @default(uuid())
-  code        String        @unique
-  planId      String?
-  userId      String?
-  amount      Float?
-  isRedeemed  Boolean       @default(false)
-  redeemedAt  DateTime?
-  expiresAt   DateTime
-  createdAt   DateTime      @default(now())
-  
-  user User? @relation(fields: [userId], references: [id])
-  
-  @@map("vouchers")
-}
-
-model SystemConfig {
-  id    String @id @default(uuid())
-  key   String @unique
-  value String
-  
-  @@map("system_config")
-}
-
-// Enums replaced with strings for SQLite compatibility
-// UserRole: CUSTOMER, ADMIN, SUPER_ADMIN, TECHNICIAN, SUPPORT
-// SessionStatus: ACTIVE, EXPIRED, TERMINATED  
-// PaymentStatus: PENDING, COMPLETED, FAILED, CANCELLED

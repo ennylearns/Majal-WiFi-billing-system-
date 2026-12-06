@@ -60,35 +60,6 @@ export function createAuthRouter(deps: AuthRouterDeps = {}) {
     }
   });
 
-  router.put(
-    '/profile',
-    authenticate,
-    [
-      body('firstName').optional().isLength({ min: 2 }),
-      body('lastName').optional().isLength({ min: 2 }),
-      body('email').optional().isEmail(),
-    ],
-    async (req: AuthRequest, res: Response) => {
-      try {
-        const errors = validationResult(req);
-        if (!errors.isEmpty()) {
-          return res.status(400).json({ success: false, errors: errors.array() });
-        }
-
-        const { firstName, lastName, email } = req.body;
-        const user = await userAuthService.updateProfile(req.user!.id, {
-          firstName,
-          lastName,
-          email,
-        });
-
-        res.json({ success: true, data: user });
-      } catch (error) {
-        res.status(500).json({ success: false, error: 'Failed to update profile' });
-      }
-    }
-  );
-
   return router;
 }
 

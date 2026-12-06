@@ -16,15 +16,9 @@ import { adminEndpoints } from '../runtime'
 import toast from 'react-hot-toast'
 import type { User, Session, MacBinding } from '../types'
 
-function userDisplayName(user: User): string {
-  if (user.firstName && user.lastName) return `${user.firstName} ${user.lastName}`
-  if (user.firstName) return user.firstName
-  return 'Unnamed Customer'
-}
-
 function formatDate(iso: string): string {
   try {
-    return new Date(iso).toLocaleDateString('en-KE', {
+    return new Date(iso).toLocaleDateString('en-NG', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -36,7 +30,7 @@ function formatDate(iso: string): string {
 
 function formatDateTime(iso: string): string {
   try {
-    return new Date(iso).toLocaleString('en-KE', {
+    return new Date(iso).toLocaleString('en-NG', {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
@@ -230,7 +224,7 @@ const UsersManagement: React.FC = () => {
               type="text"
               value={searchTerm}
               onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Search name, phone, or email…"
+              placeholder="Search phone or email…"
               className="w-full h-9 pl-9 pr-3 rounded-control bg-admin-surface border border-admin-border text-xs text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-accent"
             />
           </div>
@@ -267,8 +261,7 @@ const UsersManagement: React.FC = () => {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-admin-border text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted h-10">
-                    <th className="px-5 font-medium">Customer</th>
-                    <th className="px-4 font-medium">Phone</th>
+                    <th className="px-5 font-medium">Phone</th>
                     <th className="px-4 font-medium">Email</th>
                     <th className="px-4 font-medium">Status</th>
                     <th className="px-5 font-medium text-right">Joined</th>
@@ -286,10 +279,7 @@ const UsersManagement: React.FC = () => {
                           isSelected ? 'bg-admin-accent-bg/35' : 'hover:bg-admin-control/50'
                         }`}
                       >
-                        <td className="px-5 text-[13px] font-medium text-admin-text whitespace-nowrap">
-                          {userDisplayName(user)}
-                        </td>
-                        <td className="px-4 font-mono text-xs text-admin-text-secondary whitespace-nowrap">
+                        <td className="px-5 font-mono text-[13px] font-medium text-admin-text whitespace-nowrap">
                           {user.phone}
                         </td>
                         <td className="px-4 text-xs text-admin-text-muted whitespace-nowrap">
@@ -353,11 +343,11 @@ const UsersManagement: React.FC = () => {
           <div className="relative z-10 w-full max-w-[420px] bg-admin-surface border-l border-admin-border h-full flex flex-col">
             <div className="px-5 py-4 border-b border-admin-border bg-admin-canvas flex items-start justify-between gap-3">
               <div>
-                <h2 className="font-display text-base font-semibold text-admin-text">
-                  {userDisplayName(selectedUser)}
-                </h2>
-                <p className="text-xs font-mono text-admin-text-muted mt-0.5">
+                <h2 className="font-display text-base font-semibold font-mono text-admin-text">
                   {selectedUser.phone}
+                </h2>
+                <p className="text-xs text-admin-text-muted mt-0.5">
+                  {selectedUser.email || 'No email'}
                 </p>
               </div>
               <button

@@ -58,6 +58,7 @@ export function useRouterFleet(options?: UseRouterFleetOptions) {
       disposedOnUnmountRef.current = true
       module.dispose()
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [module, options?.module])
 
   const snapshot = useSyncExternalStore(module.subscribe, module.getSnapshot, module.getSnapshot)

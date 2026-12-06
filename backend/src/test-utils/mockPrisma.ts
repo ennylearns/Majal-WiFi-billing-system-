@@ -7,8 +7,6 @@ export interface MockStore {
   plans: any[];
   sessions: any[];
   payments: any[];
-  vouchers: any[];
-  systemConfigs: any[];
 }
 
 export type MockPrismaClient = PrismaClient & {
@@ -29,7 +27,6 @@ const RELATIONS: Record<ModelName, Record<string, RelationDef>> = {
   users: {
     sessions: { type: 'many', target: 'sessions', foreignKey: 'userId', localKey: 'id' },
     payments: { type: 'many', target: 'payments', foreignKey: 'userId', localKey: 'id' },
-    vouchers: { type: 'many', target: 'vouchers', foreignKey: 'userId', localKey: 'id' },
   },
   routers: {
     plans: { type: 'many', target: 'plans', foreignKey: 'routerId', localKey: 'id' },
@@ -49,10 +46,6 @@ const RELATIONS: Record<ModelName, Record<string, RelationDef>> = {
     user: { type: 'one', target: 'users', foreignKey: 'id', localKey: 'userId' },
     plan: { type: 'one', target: 'plans', foreignKey: 'id', localKey: 'planId' },
   },
-  vouchers: {
-    user: { type: 'one', target: 'users', foreignKey: 'id', localKey: 'userId' },
-  },
-  systemConfigs: {},
 };
 
 function compareValues(a: any, b: any): number {
@@ -295,8 +288,6 @@ function applyDefaults(model: ModelName, data: any): any {
       return {
         email: null,
         password: null,
-        firstName: null,
-        lastName: null,
         role: 'CUSTOMER',
         isActive: true,
         createdAt: now,
@@ -341,8 +332,6 @@ function applyDefaults(model: ModelName, data: any): any {
         startTime: now,
         endTime: null,
         status: 'ACTIVE',
-        dataUsed: BigInt(0),
-        routerSessionId: null,
         isTrial: false,
         wasTrial: false,
         ...clean,
@@ -357,22 +346,6 @@ function applyDefaults(model: ModelName, data: any): any {
         macAddress: null,
         createdAt: now,
         updatedAt: now,
-        ...clean,
-        id,
-      };
-    case 'vouchers':
-      return {
-        planId: null,
-        userId: null,
-        amount: null,
-        isRedeemed: false,
-        redeemedAt: null,
-        createdAt: now,
-        ...clean,
-        id,
-      };
-    case 'systemConfigs':
-      return {
         ...clean,
         id,
       };
@@ -491,8 +464,6 @@ export function createMockPrisma(seed?: Partial<MockStore>): MockPrismaClient {
     plans: [...(seed?.plans ?? [])],
     sessions: [...(seed?.sessions ?? [])],
     payments: [...(seed?.payments ?? [])],
-    vouchers: [...(seed?.vouchers ?? [])],
-    systemConfigs: [...(seed?.systemConfigs ?? [])],
   };
 
   const client: any = {
@@ -503,16 +474,12 @@ export function createMockPrisma(seed?: Partial<MockStore>): MockPrismaClient {
       store.plans.length = 0;
       store.sessions.length = 0;
       store.payments.length = 0;
-      store.vouchers.length = 0;
-      store.systemConfigs.length = 0;
     },
     user: createModelDelegate('users', store),
     router: createModelDelegate('routers', store),
     plan: createModelDelegate('plans', store),
     session: createModelDelegate('sessions', store),
     payment: createModelDelegate('payments', store),
-    voucher: createModelDelegate('vouchers', store),
-    systemConfig: createModelDelegate('systemConfigs', store),
     $transaction: async (fnOrArray: any) => {
       if (typeof fnOrArray === 'function') {
         return fnOrArray(client);

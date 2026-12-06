@@ -46,8 +46,6 @@ function makeUser(overrides: Partial<User> = {}): User {
     id: 'admin-1',
     email: 'admin@majalisp.com',
     phone: '0712345678',
-    firstName: 'Admin',
-    lastName: 'User',
     role: 'ADMIN',
     isActive: true,
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -60,19 +58,20 @@ function createWiredAdminAuth(
   initialStorage: Record<string, string> = {},
   nowMs = 1_700_000_000_000
 ) {
-  let authModule!: AdminAuthModule
+  const authModuleRef: { current?: AdminAuthModule } = {}
   const storageBacking = createMemoryStorageLike(initialStorage)
   const storage = createBrowserAdminAuthStorage(storageBacking)
   const client = createHttpClient({
     transport: httpTransport,
-    getToken: () => authModule.getToken(),
-    onUnauthorized: () => authModule.handleUnauthorized(),
+    getToken: () => authModuleRef.current!.getToken(),
+    onUnauthorized: () => authModuleRef.current!.handleUnauthorized(),
   })
-  authModule = createAdminAuthModule({
+  const authModule = createAdminAuthModule({
     transport: createHttpAdminAuthTransport(client),
     storage,
     clock: { now: () => nowMs },
   })
+  authModuleRef.current = authModule
   return { authModule, client, storageBacking }
 }
 
@@ -130,8 +129,8 @@ describe('httpTransport', () => {
   })
 
   it('sends Bearer token on GET /auth/me and clears all three keys when any protected request returns 401', async () => {
-    const cachedUser = makeUser({ firstName: 'Cached' })
-    const refreshedUser = makeUser({ firstName: 'Refreshed' })
+    const cachedUser = makeUser({ email: 'cached@majalisp.com' })
+    const refreshedUser = makeUser({ email: 'refreshed@majalisp.com' })
 
     const { transport, requests } = createStubHttpTransport(async ({ method, url }) => {
       if (method === 'GET' && url === '/auth/me') {

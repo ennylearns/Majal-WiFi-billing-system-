@@ -21,9 +21,6 @@ const ELEVATED_CARD =
   'bg-admin-surface border border-admin-border rounded-[10px] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
 
 function subscriberLabel(session: Session): string {
-  if (session.user?.firstName && session.user?.lastName) {
-    return `${session.user.firstName} ${session.user.lastName}`
-  }
   return session.user?.phone || session.phone || 'Guest Device'
 }
 
@@ -34,13 +31,6 @@ function formatElapsed(start: string, end?: string): string {
   const hours = Math.floor(diff / (1000 * 60 * 60))
   const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60))
   return `${hours}h ${minutes}m`
-}
-
-function formatDataUsed(bytes?: number): string {
-  if (!bytes) return '0.00 MB'
-  const mb = Number(bytes) / (1024 * 1024)
-  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`
-  return `${mb.toFixed(2)} MB`
 }
 
 function formatTimestamp(iso?: string): string {
@@ -127,8 +117,7 @@ const SessionsManagement: React.FC = () => {
 
   const stats = useMemo(() => {
     const activeCount = sessions.filter((s) => s.status === 'ACTIVE').length
-    const totalBytes = sessions.reduce((sum, s) => sum + (Number(s.dataUsed) || 0), 0)
-    return { activeCount, totalBytes, totalCount: sessions.length }
+    return { activeCount, totalCount: sessions.length }
   }, [sessions])
 
   return (
@@ -139,7 +128,7 @@ const SessionsManagement: React.FC = () => {
             Sessions
           </h1>
           <p className="text-[13px] text-admin-text-muted mt-1">
-            Monitor connected devices, data usage, and active WiFi access.
+            Monitor connected devices and active WiFi access.
           </p>
         </div>
         <button
@@ -159,7 +148,7 @@ const SessionsManagement: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className={`${ELEVATED_CARD} p-5`}>
               <div className="text-xs font-medium text-admin-text-muted">Connected Now</div>
               <div className="font-display text-[28px] font-semibold text-admin-text tabular-nums tracking-[-0.02em] mt-2 leading-none">
@@ -167,16 +156,6 @@ const SessionsManagement: React.FC = () => {
               </div>
               <div className="text-xs text-admin-text-muted mt-2">
                 Devices currently online
-              </div>
-            </div>
-
-            <div className={`${ELEVATED_CARD} p-5`}>
-              <div className="text-xs font-medium text-admin-text-muted">Data Consumed</div>
-              <div className="font-display text-[28px] font-semibold text-admin-text tabular-nums tracking-[-0.02em] mt-2 leading-none">
-                {formatDataUsed(stats.totalBytes)}
-              </div>
-              <div className="text-xs text-admin-text-muted mt-2">
-                Across listed sessions
               </div>
             </div>
 
@@ -237,7 +216,6 @@ const SessionsManagement: React.FC = () => {
                         </span>
                       )}
                       <span>{formatElapsed(session.startTime, session.endTime)}</span>
-                      <span className="font-mono">{formatDataUsed(session.dataUsed)}</span>
                     </div>
                   </div>
 
@@ -341,12 +319,6 @@ const SessionsManagement: React.FC = () => {
                   </span>
                 </div>
                 <div className="py-3 flex items-center justify-between">
-                  <span className="text-admin-text-muted">Data Used</span>
-                  <span className="font-mono text-admin-text">
-                    {formatDataUsed(selectedSession.dataUsed)}
-                  </span>
-                </div>
-                <div className="py-3 flex items-center justify-between">
                   <span className="text-admin-text-muted">Started</span>
                   <span className="font-mono text-admin-text-secondary">
                     {formatTimestamp(selectedSession.startTime)}
@@ -362,12 +334,6 @@ const SessionsManagement: React.FC = () => {
                   <span className="text-admin-text-muted shrink-0">Session Token</span>
                   <span className="font-mono text-admin-text-secondary truncate">
                     {selectedSession.sessionToken}
-                  </span>
-                </div>
-                <div className="py-3 flex items-center justify-between">
-                  <span className="text-admin-text-muted">Router Session ID</span>
-                  <span className="font-mono text-admin-text-secondary">
-                    {selectedSession.routerSessionId || '—'}
                   </span>
                 </div>
               </div>

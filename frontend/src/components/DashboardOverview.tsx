@@ -67,7 +67,7 @@ function PaymentStatusDot({ status }: { status: Payment['status'] }) {
 
 function formatTimestamp(iso: string): string {
   try {
-    return new Date(iso).toLocaleString('en-KE', {
+    return new Date(iso).toLocaleString('en-NG', {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
@@ -403,10 +403,7 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           {!paymentsLoading &&
             !paymentsError &&
             payments.map((p) => {
-              const identifier =
-                p.user?.firstName && p.user?.lastName
-                  ? `${p.user.firstName} ${p.user.lastName}`
-                  : p.user?.phone || p.user?.email || 'Guest'
+              const identifier = p.user?.phone || p.user?.email || 'Guest'
               const plan = p.plan?.name || '—'
               const ref = p.paymentReference || p.checkoutRequestId
               const amount = formatCurrency(p.amount)

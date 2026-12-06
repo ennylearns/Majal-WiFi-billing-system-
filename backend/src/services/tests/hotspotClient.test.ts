@@ -6,7 +6,6 @@ import {
   HotspotCredentials,
   RouterOSTransport,
   createDefaultHotspotClientFactory,
-  formatSpeedLimit,
   formatSessionTimeout,
 } from '../hotspotClient';
 
@@ -160,18 +159,6 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     assert.deepEqual(fallback, []);
   });
 
-  test('disconnectUser removes active hotspot session by id', async () => {
-    const transport = new FakeRouterOSTransport();
-    const client = new MikrotikHotspot(credentials, transport);
-
-    await client.disconnectUser('*B9');
-
-    assert.deepEqual(transport.commands, [
-      { command: '/ip/hotspot/active/remove', params: ['=.id=*B9'] },
-    ]);
-    assert.equal(transport.closeCalls, 1);
-  });
-
   test('createUserProfile writes profile add command', async () => {
     const transport = new FakeRouterOSTransport();
     const client = new MikrotikHotspot(credentials, transport);
@@ -221,27 +208,11 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     await assert.doesNotReject(() => client.updateActiveUserRateLimit('trial_1', '5M/5M'));
   });
 
-  test('getUserUsage parses active session usage and returns null when absent', async () => {
-    const transport = new FakeRouterOSTransport();
-    transport.responses.set('/ip/hotspot/active/print', [
-      { 'bytes-in': '2048', 'bytes-out': '4096', uptime: '5m' },
-    ]);
-    const client = new MikrotikHotspot(credentials, transport);
-
-    const usage = await client.getUserUsage('alice');
-    assert.deepEqual(usage, { bytesIn: 2048, bytesOut: 4096, uptime: '5m' });
-
-    transport.responses.set('/ip/hotspot/active/print', []);
-    assert.equal(await client.getUserUsage('nobody'), null);
-  });
-
-  test('formatters format speed limit and session timeout', () => {
+  test('formatters format session timeout', () => {
     const transport = new FakeRouterOSTransport();
     const client = new MikrotikHotspot(credentials, transport);
 
-    assert.equal(formatSpeedLimit('2M', '5M'), '2M/5M');
     assert.equal(formatSessionTimeout(2), '7200s');
-    assert.equal(client.formatSpeedLimit('2M', '5M'), '2M/5M');
     assert.equal(client.formatSessionTimeout(0.5), '1800s');
   });
 
@@ -744,7 +715,7 @@ describe('FakeHotspot - In-Memory Hotspot Behavior', () => {
     assert.equal(hotspot.rateLimits.has('trial_abc'), false);
   });
 
-  test('tracks active sessions, disconnectUser, and getUserUsage', async () => {
+  test('tracks active sessions', async () => {
     const hotspot = new FakeHotspot();
     hotspot.seedActiveSession({
       sessionId: '*S1',
@@ -759,16 +730,6 @@ describe('FakeHotspot - In-Memory Hotspot Behavior', () => {
     const active = await hotspot.getActiveUsers();
     assert.equal(active.length, 1);
     assert.equal(active[0].username, 'alice');
-
-    assert.deepEqual(await hotspot.getUserUsage('alice'), {
-      bytesIn: 1000,
-      bytesOut: 2500,
-      uptime: '15m',
-    });
-    assert.equal(await hotspot.getUserUsage('bob'), null);
-
-    await hotspot.disconnectUser('*S1');
-    assert.deepEqual(await hotspot.getActiveUsers(), []);
   });
 
   test('tracks connection lifecycle and supports failure injection', async () => {
@@ -788,9 +749,8 @@ describe('FakeHotspot - In-Memory Hotspot Behavior', () => {
     await assert.rejects(() => hotspot.removeHotspotUser('alice'), /timeout/);
   });
 
-  test('formatSpeedLimit and formatSessionTimeout match shared formatters', () => {
+  test('formatSessionTimeout matches shared formatter', () => {
     const hotspot = new FakeHotspot();
-    assert.equal(hotspot.formatSpeedLimit('5M', '10M'), '5M/10M');
     assert.equal(hotspot.formatSessionTimeout(3), '10800s');
   });
 

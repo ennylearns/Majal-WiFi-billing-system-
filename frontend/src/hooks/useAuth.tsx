@@ -64,6 +64,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
   const context = useContext(AuthContext)
   if (!context) {
@@ -72,4 +73,5 @@ export const useAuth = () => {
   return context
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export default useAuth

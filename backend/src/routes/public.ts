@@ -2,7 +2,7 @@ import express, { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { prisma as defaultPrisma } from '../database/db';
 import { body, validationResult } from 'express-validator';
-import defaultSessionService, { SessionService, isValidMac, normalizeMac, TrialCooldownError } from '../services/sessionService';
+import defaultSessionService, { SessionService, isValidMac, TrialCooldownError } from '../services/sessionService';
 import defaultPaymentsRouter, { createPaymentsRouter } from './payments';
 import { PaymentService } from '../services/paymentService';
 import defaultRouterService, {
@@ -12,10 +12,6 @@ import defaultRouterService, {
   RouterService,
   resolveProvisioningConfigFromEnv,
 } from '../services/routerService';
-import defaultUserAuthService, {
-  InactiveOrMissingUserError,
-  UserAuthService,
-} from '../services/userAuthService';
 
 export interface PublicRouterDeps {
   prisma?: PrismaClient;
@@ -23,15 +19,11 @@ export interface PublicRouterDeps {
   paymentService?: PaymentService;
   paymentsRouter?: express.Router;
   routerService?: RouterService;
-  userAuthService?: UserAuthService;
 }
 
 export function createPublicRouter(deps: PublicRouterDeps = {}) {
   const prisma = deps.prisma ?? defaultPrisma;
   const sessionService = deps.sessionService ?? defaultSessionService;
-  const userAuthService =
-    deps.userAuthService ??
-    (deps.prisma ? new UserAuthService(prisma) : defaultUserAuthService);
   const routerService =
     deps.routerService ??
     (deps.prisma
@@ -120,31 +112,6 @@ router.get('/plans', async (req: Request, res: Response) => {
     res.json({ success: true, data: plans });
   } catch (error) {
     res.status(500).json({ success: false, error: 'Failed to fetch plans' });
-  }
-});
-
-router.post('/login', [
-  body('phone').isMobilePhone('any').withMessage('Valid phone number required')
-], async (req: Request, res: Response) => {
-  try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({ success: false, errors: errors.array() });
-    }
-
-    const { phone } = req.body;
-    const data = await userAuthService.customerLogin({ phone });
-
-    res.json({
-      success: true,
-      data,
-    });
-  } catch (error) {
-    if (error instanceof InactiveOrMissingUserError) {
-      return res.status(401).json({ success: false, error: error.message });
-    }
-    console.error('Login error:', error);
-    res.status(500).json({ success: false, error: 'Login failed' });
   }
 });
 

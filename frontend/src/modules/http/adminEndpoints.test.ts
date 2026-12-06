@@ -22,8 +22,6 @@ const sampleUser = {
   id: 'user-1',
   phone: '+254712345678',
   email: 'admin@majalisp.com',
-  firstName: 'Admin',
-  lastName: 'User',
   role: 'ADMIN' as const,
   isActive: true,
   createdAt: '2026-01-01T00:00:00.000Z',

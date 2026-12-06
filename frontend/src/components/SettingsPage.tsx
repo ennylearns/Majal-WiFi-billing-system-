@@ -4,7 +4,6 @@ import {
   Settings,
   Wifi,
   DollarSign,
-  Bell,
   ArrowRight,
   Copy,
   Check,
@@ -14,7 +13,6 @@ const SECTION_NAV = [
   { id: 'general', name: 'General', icon: Settings },
   { id: 'bachs', name: 'Bachs', icon: DollarSign },
   { id: 'router', name: 'Routers', icon: Wifi },
-  { id: 'notifications', name: 'Notifications', icon: Bell },
 ] as const
 
 type SectionId = (typeof SECTION_NAV)[number]['id']
@@ -36,14 +34,6 @@ function CopyInlineButton({ value }: { value: string }) {
       {copied ? <Check className="w-3 h-3 text-admin-accent" /> : <Copy className="w-3 h-3" />}
       {copied ? 'Copied' : 'Copy'}
     </button>
-  )
-}
-
-function ActiveEnvBadge() {
-  return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded-badge bg-admin-accent-bg border border-admin-accent/30 text-[11px] font-mono font-medium tracking-[0.04em] text-admin-text">
-      ACTIVE (ENV)
-    </span>
   )
 }
 
@@ -178,36 +168,6 @@ const SettingsPage: React.FC = () => {
                 Go to Routers Management
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
-            </div>
-          )}
-
-          {active === 'notifications' && (
-            <div className="space-y-4">
-              <div className="text-xs text-admin-text-muted">
-                Notification channels are configured via server environment variables.
-              </div>
-              <div className="border-y border-admin-border divide-y divide-admin-border">
-                <div className="py-3.5 flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-[13px] font-medium text-admin-text">
-                      Email Notifications
-                    </div>
-                    <div className="text-xs text-admin-text-muted">
-                      Alerts sent via configured SMTP provider
-                    </div>
-                  </div>
-                  <ActiveEnvBadge />
-                </div>
-                <div className="py-3.5 flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-[13px] font-medium text-admin-text">SMS Notifications</div>
-                    <div className="text-xs text-admin-text-muted">
-                      Alerts sent via Africa's Talking provider
-                    </div>
-                  </div>
-                  <ActiveEnvBadge />
-                </div>
-              </div>
             </div>
           )}
         </div>

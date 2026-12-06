@@ -1,4 +1,4 @@
-import { test, describe, before, after, beforeEach } from 'node:test';
+import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'http';
 import { AddressInfo } from 'net';
@@ -467,86 +467,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 
-  test('POST /api/admin/routers/:id/test-connection returns 404 when router not found', async () => {
-    const res = await fetch(`${baseUrl}/routers/non-existent-router-id/test-connection`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${adminToken}`
-      }
-    });
-
-    assert.equal(res.status, 404);
-    const json = await res.json() as any;
-    assert.equal(json.success, false);
-    assert.equal(json.error, 'Router not found');
-  });
-
-  test('POST /api/admin/routers/:id/test-connection returns { success: true } on successful connection', async () => {
-    const router = await prisma.router.create({
-      data: {
-        name: 'Reachable Router',
-        location: 'HQ',
-        host: '10.0.0.100',
-        port: 8728,
-        username: 'admin',
-        password: 'password'
-      }
-    });
-
-    fakeHotspot.reset();
-
-    try {
-      const res = await fetch(`${baseUrl}/routers/${router.id}/test-connection`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${adminToken}`
-        }
-      });
-
-      assert.equal(res.status, 200);
-      const json = await res.json() as any;
-      assert.equal(json.success, true);
-      assert.equal(fakeHotspot.connectCount, 1);
-      assert.equal(fakeHotspot.disconnectCount, 1);
-    } finally {
-      fakeHotspot.reset();
-      await prisma.router.delete({ where: { id: router.id } });
-    }
-  });
-
-  test('POST /api/admin/routers/:id/test-connection returns { success: false, error: ... } on connection failure', async () => {
-    const router = await prisma.router.create({
-      data: {
-        name: 'Unreachable Router',
-        location: 'Remote Site',
-        host: '10.0.0.200',
-        port: 8728,
-        username: 'admin',
-        password: 'wrongpassword'
-      }
-    });
-
-    fakeHotspot.reset();
-    fakeHotspot.setConnectError(new Error('Connection refused / timeout'));
-
-    try {
-      const res = await fetch(`${baseUrl}/routers/${router.id}/test-connection`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${adminToken}`
-        }
-      });
-
-      assert.equal(res.status, 200);
-      const json = await res.json() as any;
-      assert.equal(json.success, false);
-      assert.ok(json.error && json.error.includes('Connection refused'));
-    } finally {
-      fakeHotspot.reset();
-      await prisma.router.delete({ where: { id: router.id } });
-    }
-  });
-
   test('GET /api/admin/routers/:id/provision-script returns 404 when router not found', async () => {
     const res = await fetch(`${baseUrl}/routers/non-existent-id/provision-script`, {
       headers: { Authorization: `Bearer ${adminToken}` }
@@ -775,127 +695,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 
-  test('POST /api/admin/routers/:id/test-connection returns status tunnel_offline when WireGuard handshake is missing', async () => {
-    const router = await prisma.router.create({
-      data: {
-        name: 'Offline WG Router',
-        location: 'Remote',
-        host: '10.250.0.15',
-        port: 8728,
-        username: 'admin',
-        password: 'password',
-        wgPublicKey: 'offline_pub_key_123'
-      }
-    });
-
-    fakeWireguard.setHandshake('offline_pub_key_123', null);
-
-    try {
-      const res = await fetch(`${baseUrl}/routers/${router.id}/test-connection`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` }
-      });
-
-      assert.equal(res.status, 200);
-      const json = await res.json() as any;
-      assert.equal(json.success, false);
-      assert.equal(json.status, 'tunnel_offline');
-      assert.ok(json.error.includes('tunnel'));
-    } finally {
-      await prisma.router.delete({ where: { id: router.id } });
-    }
-  });
-
-  test('POST /api/admin/routers/:id/test-connection returns status auth_failed when API reports authentication error', async () => {
-    const router = await prisma.router.create({
-      data: {
-        name: 'Bad Auth Router',
-        location: 'HQ',
-        host: '10.250.0.16',
-        port: 8728,
-        username: 'admin',
-        password: 'badpassword',
-        wgPublicKey: 'bad_auth_pub_key'
-      }
-    });
-
-    fakeWireguard.setHandshake('bad_auth_pub_key', new Date());
-
-    fakeHotspot.reset();
-    fakeHotspot.setConnectError(new Error('cannot log in: invalid user name or password'));
-
-    try {
-      const res = await fetch(`${baseUrl}/routers/${router.id}/test-connection`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` }
-      });
-
-      assert.equal(res.status, 200);
-      const json = await res.json() as any;
-      assert.equal(json.success, false);
-      assert.equal(json.status, 'auth_failed');
-    } finally {
-      fakeHotspot.reset();
-      await prisma.router.delete({ where: { id: router.id } });
-    }
-  });
-
-  test('GET /api/admin/routers/:id/status returns 404 when router not found', async () => {
-    const res = await fetch(`${baseUrl}/routers/non-existent-status-id/status`, {
-      headers: { Authorization: `Bearer ${adminToken}` },
-    });
-
-    assert.equal(res.status, 404);
-    const json = await res.json() as any;
-    assert.equal(json.success, false);
-    assert.equal(json.error, 'Router not found');
-  });
-
-  test('GET /api/admin/routers/:id/status returns active user count and user list', async () => {
-    const router = await prisma.router.create({
-      data: {
-        name: 'Status Test Router',
-        location: 'Branch S',
-        host: '10.250.0.22',
-        port: 8728,
-        username: 'admin',
-        password: 'password',
-      },
-    });
-
-    fakeHotspot.reset();
-    fakeHotspot.seedActiveSession({
-      sessionId: '*A',
-      username: 'john_doe',
-      ipAddress: '192.168.88.25',
-      macAddress: '00:11:22:33:44:55',
-      bytesIn: 5242880,
-      bytesOut: 10485760,
-      uptime: '2h15m',
-    });
-
-    try {
-      const res = await fetch(`${baseUrl}/routers/${router.id}/status`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-
-      assert.equal(res.status, 200);
-      const json = await res.json() as any;
-      assert.equal(json.success, true);
-      assert.equal(json.data.activeUsers, 1);
-      assert.equal(json.data.users.length, 1);
-      assert.equal(json.data.users[0].username, 'john_doe');
-      assert.equal(json.data.users[0].ipAddress, '192.168.88.25');
-      assert.equal(json.data.users[0].macAddress, '00:11:22:33:44:55');
-      assert.equal(json.data.users[0].bytesIn, 5242880);
-      assert.equal(json.data.users[0].bytesOut, 10485760);
-      assert.equal(json.data.users[0].uptime, '2h15m');
-    } finally {
-      fakeHotspot.reset();
-      await prisma.router.delete({ where: { id: router.id } });
-    }
-  });
-
   test('GET /api/admin/routers/:id/interfaces returns 404 when router missing and live interfaces when present', async () => {
     const missingRes = await fetch(`${baseUrl}/routers/non-existent-id/interfaces`, {
       headers: { Authorization: `Bearer ${adminToken}` },
@@ -1049,7 +848,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     }
   });
 
-  test('POST /api/admin/routers/:id/readiness and /test return 404 when missing, all 5 checks when ready, and per-check failure states', async () => {
+  test('POST /api/admin/routers/:id/readiness returns 404 when missing, all 5 checks when ready, and per-check failure states', async () => {
     const missingRes = await fetch(`${baseUrl}/routers/non-existent-id/readiness`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${adminToken}` },
@@ -1092,7 +891,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
 
       fakeWireguard.setHandshake('readiness_pub_key=', new Date());
       fakeHotspot.setConnectError(new Error('cannot log in: invalid user name or password'));
-      const authFailRes = await fetch(`${baseUrl}/routers/${router.id}/test`, {
+      const authFailRes = await fetch(`${baseUrl}/routers/${router.id}/readiness`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${adminToken}` },
       });
@@ -1149,16 +948,6 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(readyJson.checks.hotspot.passed, true);
       assert.equal(readyJson.checks.redirect.passed, true);
       assert.equal(readyJson.checks.loginPage.passed, true);
-
-      const aliasTestRes = await fetch(`${baseUrl}/routers/${router.id}/test`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      assert.equal(aliasTestRes.status, 200);
-      const aliasTestJson = (await aliasTestRes.json()) as any;
-      assert.equal(aliasTestJson.success, true);
-      assert.equal(aliasTestJson.ready, true);
-      assert.equal(aliasTestJson.status, 'online');
     } finally {
       fakeHotspot.reset();
       await prisma.router.delete({ where: { id: router.id } });

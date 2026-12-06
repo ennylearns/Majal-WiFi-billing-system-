@@ -16,12 +16,12 @@ const API_BASE_URL =
     ? import.meta.env.VITE_API_URL
     : '/api'
 
-let adminAuthRef: AdminAuthModule | undefined
+const adminAuthRef: { current?: AdminAuthModule } = {}
 
 export const httpClient = createHttpClient({
   transport: createAxiosTransport(API_BASE_URL),
-  getToken: () => adminAuthRef?.getToken() ?? null,
-  onUnauthorized: () => adminAuthRef?.handleUnauthorized(),
+  getToken: () => adminAuthRef.current?.getToken() ?? null,
+  onUnauthorized: () => adminAuthRef.current?.handleUnauthorized(),
 })
 
 export const adminAuth: AdminAuthModule = createAdminAuthModule({
@@ -30,6 +30,6 @@ export const adminAuth: AdminAuthModule = createAdminAuthModule({
   clock: createBrowserAdminAuthClock(),
 })
 
-adminAuthRef = adminAuth
+adminAuthRef.current = adminAuth
 
 export const adminEndpoints = createAdminEndpoints(httpClient)

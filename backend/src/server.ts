@@ -6,9 +6,6 @@ import rateLimit from 'express-rate-limit';
 import cron from 'node-cron';
 
 import authRoutes from './routes/auth';
-import planRoutes from './routes/plans';
-import paymentRoutes from './routes/payments';
-import sessionRoutes from './routes/sessions';
 import adminRoutes from './routes/admin';
 import publicRoutes from './routes/public';
 
@@ -44,9 +41,6 @@ app.use(express.json({
 app.use(express.urlencoded({ extended: true }));
 
 app.use('/api/auth', authRoutes);
-app.use('/api/plans', planRoutes);
-app.use('/api/payments', paymentRoutes);
-app.use('/api/sessions', sessionRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/public', publicRoutes);
 

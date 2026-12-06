@@ -402,7 +402,7 @@ export class RouterService {
     };
 
     if (routerRecord.wgPublicKey) {
-      let isConnected = false;
+      let isConnected: boolean;
       let lastHandshakeTime: Date | null = null;
       try {
         const handshake = await this.wireguard.getPeerHandshake(routerRecord.wgPublicKey);
@@ -650,11 +650,6 @@ export class RouterService {
 
   private renderScriptFor(record: ProvisioningRouterInfo): string {
     return this.provisioningScriptGenerator(record, this.buildProvisioningScriptOptions());
-  }
-
-  async generateProvisioningScript(id: string): Promise<string> {
-    const routerRecord = await this.requireRouter(id);
-    return this.renderScriptFor(routerRecord);
   }
 
   async getProvisioningBundle(

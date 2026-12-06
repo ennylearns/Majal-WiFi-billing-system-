@@ -1,13 +1,13 @@
-import { test, describe, beforeEach, afterEach } from 'node:test';
+import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
 import {
   PaymentGateway,
   BachsGateway,
-  FakePaymentGateway,
   parseInitiatePaymentParams,
   createInitiatePaymentResult
 } from '../paymentGateway';
+import { FakePaymentGateway } from '../../test-utils/fakePaymentGateway';
 
 describe('PaymentGateway - Parameter Parsing & Result Creation', () => {
   test('parseInitiatePaymentParams handles object argument', () => {

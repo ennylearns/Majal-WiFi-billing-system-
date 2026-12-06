@@ -92,12 +92,10 @@ describe('Admin Session Endpoints - Integration Tests', () => {
     }
   });
 
-  test('GET /api/admin/sessions supports pagination, status filtering, and numeric dataUsed', async () => {
+  test('GET /api/admin/sessions supports pagination and status filtering', async () => {
     const sessionUser = await prisma.user.create({
       data: {
         phone: '+254700500010',
-        firstName: 'Grace',
-        lastName: 'Hopper',
         role: 'CUSTOMER',
         isActive: true,
       },
@@ -118,7 +116,6 @@ describe('Admin Session Endpoints - Integration Tests', () => {
         planId: plan.id,
         sessionToken: 'admin-sess-1',
         status: 'ACTIVE',
-        dataUsed: BigInt(1000),
         startTime: new Date('2026-03-01T10:00:00Z'),
       },
     });
@@ -128,7 +125,6 @@ describe('Admin Session Endpoints - Integration Tests', () => {
         planId: plan.id,
         sessionToken: 'admin-sess-2',
         status: 'TERMINATED',
-        dataUsed: BigInt(2000),
         startTime: new Date('2026-03-02T10:00:00Z'),
       },
     });
@@ -138,7 +134,6 @@ describe('Admin Session Endpoints - Integration Tests', () => {
         planId: plan.id,
         sessionToken: 'admin-sess-3',
         status: 'ACTIVE',
-        dataUsed: BigInt(3000),
         startTime: new Date('2026-03-03T10:00:00Z'),
       },
     });
@@ -157,11 +152,8 @@ describe('Admin Session Endpoints - Integration Tests', () => {
       pages: 2,
     });
     assert.equal(pageBody.data.sessions[0].sessionToken, 'admin-sess-3');
-    assert.equal(pageBody.data.sessions[0].dataUsed, 3000);
     assert.deepEqual(pageBody.data.sessions[0].user, {
       phone: '+254700500010',
-      firstName: 'Grace',
-      lastName: 'Hopper',
     });
     assert.deepEqual(pageBody.data.sessions[0].plan, {
       name: 'Pro 24h',

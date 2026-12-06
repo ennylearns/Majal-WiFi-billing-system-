@@ -148,25 +148,6 @@ describe('SessionService - custom Prisma client injection', () => {
     assert.equal(capturedArgs?.where?.status, 'ACTIVE');
   });
 
-  test('uses injected prisma client for updateSessionUsage', async () => {
-    let updatedArgs: any;
-
-    const mockPrisma = {
-      session: {
-        update: async (args: any) => {
-          updatedArgs = args;
-          return {};
-        },
-      },
-    } as any;
-
-    const svc = new SessionService(mockPrisma);
-    await svc.updateSessionUsage('tok-abc', 1024);
-
-    assert.equal(updatedArgs?.where?.sessionToken, 'tok-abc');
-    assert.equal(updatedArgs?.data?.dataUsed, 1024);
-  });
-
   test('two instances with different prisma clients operate independently', async () => {
     const callsA: string[] = [];
     const callsB: string[] = [];
@@ -480,7 +461,7 @@ describe('SessionService.cleanupExpiredSessions', () => {
 });
 
 describe('SessionService - UserSessionCollaborator methods', () => {
-  test('listUserSessions returns all user sessions ordered by startTime desc with plan, router, and numeric dataUsed', async () => {
+  test('listUserSessions returns all user sessions ordered by startTime desc with plan and router', async () => {
     const mockPrisma = createMockPrisma();
     const user = await mockPrisma.user.create({
       data: { phone: '+254700200001', role: 'CUSTOMER', isActive: true },
@@ -515,7 +496,6 @@ describe('SessionService - UserSessionCollaborator methods', () => {
         routerId: router.id,
         sessionToken: 'sess-older',
         status: 'TERMINATED',
-        dataUsed: BigInt(1024),
         startTime: new Date('2026-01-01T10:00:00Z'),
         endTime: new Date('2026-01-01T11:00:00Z'),
       },
@@ -527,7 +507,6 @@ describe('SessionService - UserSessionCollaborator methods', () => {
         routerId: router.id,
         sessionToken: 'sess-newer',
         status: 'ACTIVE',
-        dataUsed: BigInt(2048),
         startTime: new Date('2026-01-02T10:00:00Z'),
       },
     });
@@ -536,7 +515,6 @@ describe('SessionService - UserSessionCollaborator methods', () => {
         userId: otherUser.id,
         sessionToken: 'sess-other-user',
         status: 'ACTIVE',
-        dataUsed: BigInt(999),
       },
     });
 
@@ -545,12 +523,9 @@ describe('SessionService - UserSessionCollaborator methods', () => {
 
     assert.equal(sessions.length, 2);
     assert.equal(sessions[0].sessionToken, 'sess-newer');
-    assert.equal(sessions[0].dataUsed, 2048);
-    assert.equal(typeof sessions[0].dataUsed, 'number');
     assert.equal(sessions[0].plan?.name, '2hr Express');
     assert.equal(sessions[0].router?.name, 'Main Hotspot');
     assert.equal(sessions[1].sessionToken, 'sess-older');
-    assert.equal(sessions[1].dataUsed, 1024);
   });
 
   test('terminateActiveSessions terminates only ACTIVE sessions for target user and falls back to DB update if terminateSession throws', async () => {
@@ -600,13 +575,11 @@ describe('SessionService - UserSessionCollaborator methods', () => {
 });
 
 describe('SessionService.listSessions', () => {
-  test('returns paginated sessions ordered by startTime desc with user/plan summaries, status filtering, and numeric dataUsed', async () => {
+  test('returns paginated sessions ordered by startTime desc with user/plan summaries and status filtering', async () => {
     const mockPrisma = createMockPrisma();
     const user = await mockPrisma.user.create({
       data: {
         phone: '+254700300001',
-        firstName: 'Ada',
-        lastName: 'Lovelace',
         role: 'CUSTOMER',
         isActive: true,
       },
@@ -627,7 +600,6 @@ describe('SessionService.listSessions', () => {
         planId: plan.id,
         sessionToken: 'tok-1',
         status: 'ACTIVE',
-        dataUsed: BigInt(100),
         startTime: new Date('2026-02-01T10:00:00Z'),
       },
     });
@@ -637,7 +609,6 @@ describe('SessionService.listSessions', () => {
         planId: plan.id,
         sessionToken: 'tok-2',
         status: 'TERMINATED',
-        dataUsed: BigInt(2048),
         startTime: new Date('2026-02-02T10:00:00Z'),
       },
     });
@@ -647,7 +618,6 @@ describe('SessionService.listSessions', () => {
         planId: plan.id,
         sessionToken: 'tok-3',
         status: 'ACTIVE',
-        dataUsed: BigInt(4096),
         startTime: new Date('2026-02-03T10:00:00Z'),
       },
     });
@@ -658,12 +628,8 @@ describe('SessionService.listSessions', () => {
     assert.equal(page1.sessions.length, 2);
     assert.deepEqual(page1.pagination, { page: 1, limit: 2, total: 3, pages: 2 });
     assert.equal(page1.sessions[0].sessionToken, 'tok-3');
-    assert.equal(page1.sessions[0].dataUsed, 4096);
-    assert.equal(typeof page1.sessions[0].dataUsed, 'number');
     assert.deepEqual(page1.sessions[0].user, {
       phone: '+254700300001',
-      firstName: 'Ada',
-      lastName: 'Lovelace',
     });
     assert.deepEqual(page1.sessions[0].plan, {
       name: 'Daily Unlimited',

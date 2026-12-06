@@ -2,7 +2,8 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
 import { PaymentService, SessionServiceLike } from '../paymentService';
-import { BachsGateway, FakePaymentGateway } from '../paymentGateway';
+import { BachsGateway } from '../paymentGateway';
+import { FakePaymentGateway } from '../../test-utils/fakePaymentGateway';
 
 function makeId(): string {
   return Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
@@ -14,8 +15,6 @@ interface FakeUser {
   email: string | null;
   role: string;
   isActive: boolean;
-  firstName: string | null;
-  lastName: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -38,7 +37,6 @@ interface FakeSession {
   routerId: string | null;
   sessionToken: string;
   status: string;
-  dataUsed: bigint;
   startTime: Date;
   endTime: Date | null;
   phone?: string | null;
@@ -109,8 +107,6 @@ function makeFakePrisma(seed?: {
           email: args.data.email ?? null,
           role: args.data.role ?? 'CUSTOMER',
           isActive: true,
-          firstName: args.data.firstName ?? null,
-          lastName: args.data.lastName ?? null,
           createdAt: new Date(),
           updatedAt: new Date(),
         };
@@ -209,8 +205,6 @@ function makeFakePrisma(seed?: {
               const matched = args.where.user.OR.some((clause: any) => {
                 if (clause.phone?.contains && !u.phone?.toLowerCase().includes(clause.phone.contains.toLowerCase())) return false;
                 if (clause.email?.contains && !u.email?.toLowerCase().includes(clause.email.contains.toLowerCase())) return false;
-                if (clause.firstName?.contains && !u.firstName?.toLowerCase().includes(clause.firstName.contains.toLowerCase())) return false;
-                if (clause.lastName?.contains && !u.lastName?.toLowerCase().includes(clause.lastName.contains.toLowerCase())) return false;
                 return true;
               });
               if (!matched) return false;
@@ -275,8 +269,6 @@ function makeFakePrisma(seed?: {
               const matched = args.where.user.OR.some((clause: any) => {
                 if (clause.phone?.contains && !u.phone?.toLowerCase().includes(clause.phone.contains.toLowerCase())) return false;
                 if (clause.email?.contains && !u.email?.toLowerCase().includes(clause.email.contains.toLowerCase())) return false;
-                if (clause.firstName?.contains && !u.firstName?.toLowerCase().includes(clause.firstName.contains.toLowerCase())) return false;
-                if (clause.lastName?.contains && !u.lastName?.toLowerCase().includes(clause.lastName.contains.toLowerCase())) return false;
                 return true;
               });
               if (!matched) return false;
@@ -356,7 +348,6 @@ function makeFakePrisma(seed?: {
           routerId: args.data.routerId ?? null,
           sessionToken: args.data.sessionToken,
           status: args.data.status ?? 'ACTIVE',
-          dataUsed: BigInt(0),
           startTime: new Date(),
           endTime: args.data.endTime ?? null,
         };
@@ -390,8 +381,6 @@ function existingUser(overrides?: Partial<FakeUser>): FakeUser {
     email: null,
     role: 'CUSTOMER',
     isActive: true,
-    firstName: null,
-    lastName: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
@@ -655,7 +644,6 @@ class FakeSessionService implements SessionServiceLike {
       status: 'ACTIVE',
       startTime: new Date(),
       endTime: new Date(Date.now() + 3600000),
-      dataUsed: BigInt(0),
       routerId: null,
     };
     this.sessions.push(sess);
@@ -680,7 +668,7 @@ describe('PaymentService.handleWebhook — signature verification & rejection', 
   });
 
   test('rejects unverified requests with invalid signature', async () => {
-    const payload = JSON.stringify({ event: 'charge.success', data: { reference: 'ref_123' } });
+    const payload = JSON.stringify({ event: 'collection.succeeded', data: { checkout_id: 'ref_123' } });
     await assert.rejects(
       () => service.handleWebhook(payload, 'invalid_signature_hex'),
       { message: /invalid webhook signature/i }
@@ -725,9 +713,9 @@ describe('PaymentService.handleWebhook & fulfillPayment — successful charge fu
     });
 
     const payload = JSON.stringify({
-      event: 'charge.success',
+      event: 'collection.succeeded',
       data: {
-        reference: 'checkout_ref_001',
+        checkout_id: 'checkout_ref_001',
         amount: 20000,
         metadata: { paymentId: payment.id }
       }
@@ -749,7 +737,7 @@ describe('PaymentService.handleWebhook & fulfillPayment — successful charge fu
   test('stores customer phone and email on session record on fulfillment', async () => {
     const userWithEmail = existingUser({ phone: '+254799887766', email: 'guest@example.com' });
     prisma._users.push(userWithEmail);
-    const payment = await prisma.payment.create({
+    await prisma.payment.create({
       data: {
         userId: userWithEmail.id,
         planId: plan.id,
@@ -760,9 +748,9 @@ describe('PaymentService.handleWebhook & fulfillPayment — successful charge fu
     });
 
     const payload = JSON.stringify({
-      event: 'charge.success',
+      event: 'collection.succeeded',
       data: {
-        reference: 'checkout_identity_001',
+        checkout_id: 'checkout_identity_001',
         amount: 25000,
         customer: {
           phone: '+254799887766',
@@ -790,9 +778,9 @@ describe('PaymentService.handleWebhook & fulfillPayment — successful charge fu
     });
 
     const payload = JSON.stringify({
-      event: 'charge.success',
+      event: 'collection.succeeded',
       data: {
-        reference: 'external_gateway_ref_999',
+        checkout_id: 'external_gateway_ref_999',
         metadata: { paymentId: payment.id }
       }
     });
@@ -935,8 +923,8 @@ describe('PaymentService — idempotent fulfillment & concurrency race safety', 
     });
 
     const payload = JSON.stringify({
-      event: 'charge.success',
-      data: { reference: 'repeat_ref_1', metadata: { paymentId: payment.id } }
+      event: 'collection.succeeded',
+      data: { checkout_id: 'repeat_ref_1', metadata: { paymentId: payment.id } }
     });
     const sig = gateway.createWebhookSignature(payload);
 
@@ -965,8 +953,8 @@ describe('PaymentService — idempotent fulfillment & concurrency race safety', 
     });
 
     const payload = JSON.stringify({
-      event: 'charge.success',
-      data: { reference: 'concurrent_ref_99', metadata: { paymentId: payment.id } }
+      event: 'collection.succeeded',
+      data: { checkout_id: 'concurrent_ref_99', metadata: { paymentId: payment.id } }
     });
     const sig = gateway.createWebhookSignature(payload);
 
@@ -1004,8 +992,6 @@ describe('PaymentService.getUserPayments — customer payment history', () => {
       email: 'user1@example.com',
       role: 'CUSTOMER',
       isActive: true,
-      firstName: 'Alice',
-      lastName: 'Smith',
       createdAt: new Date('2026-01-01T00:00:00Z'),
       updatedAt: new Date('2026-01-01T00:00:00Z'),
     };
@@ -1015,8 +1001,6 @@ describe('PaymentService.getUserPayments — customer payment history', () => {
       email: 'user2@example.com',
       role: 'CUSTOMER',
       isActive: true,
-      firstName: 'Bob',
-      lastName: 'Jones',
       createdAt: new Date('2026-01-01T00:00:00Z'),
       updatedAt: new Date('2026-01-01T00:00:00Z'),
     };
@@ -1131,8 +1115,6 @@ describe('PaymentService.getUserPaymentById — single payment lookup', () => {
       email: 'user1@example.com',
       role: 'CUSTOMER',
       isActive: true,
-      firstName: 'Alice',
-      lastName: 'Smith',
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -1142,8 +1124,6 @@ describe('PaymentService.getUserPaymentById — single payment lookup', () => {
       email: 'user2@example.com',
       role: 'CUSTOMER',
       isActive: true,
-      firstName: 'Bob',
-      lastName: 'Jones',
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -1215,8 +1195,6 @@ describe('PaymentService.listPayments — administrative queries & filtering', (
       email: 'alice@example.com',
       role: 'CUSTOMER',
       isActive: true,
-      firstName: 'Alice',
-      lastName: 'Smith',
       createdAt: new Date('2026-01-01T00:00:00Z'),
       updatedAt: new Date('2026-01-01T00:00:00Z'),
     };
@@ -1226,8 +1204,6 @@ describe('PaymentService.listPayments — administrative queries & filtering', (
       email: 'bob@example.com',
       role: 'CUSTOMER',
       isActive: true,
-      firstName: 'Bob',
-      lastName: 'Jones',
       createdAt: new Date('2026-01-01T00:00:00Z'),
       updatedAt: new Date('2026-01-01T00:00:00Z'),
     };
@@ -1354,14 +1330,14 @@ describe('PaymentService.listPayments — administrative queries & filtering', (
     assert.equal(febOnly.payments[0].id, 'pay-feb-1');
   });
 
-  test('filters payments by customer search (phone, email, names)', async () => {
+  test('filters payments by customer search (phone and email)', async () => {
     const searchPhone = await service.listPayments({ search: '80111' });
     assert.equal(searchPhone.payments.length, 2);
     assert.ok(searchPhone.payments.every((p: any) => p.userId === user1.id));
 
-    const searchName = await service.listPayments({ search: 'Bob' });
-    assert.equal(searchName.payments.length, 1);
-    assert.equal(searchName.payments[0].id, 'pay-jan-2');
+    const searchBobEmail = await service.listPayments({ search: 'bob@' });
+    assert.equal(searchBobEmail.payments.length, 1);
+    assert.equal(searchBobEmail.payments[0].id, 'pay-jan-2');
 
     const searchEmail = await service.listPayments({ search: 'alice@' });
     assert.equal(searchEmail.payments.length, 2);
@@ -1415,8 +1391,6 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
       email: 'trialup@test.com',
       role: 'CUSTOMER',
       isActive: true,
-      firstName: 'Trial',
-      lastName: 'User',
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -1538,7 +1512,6 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
       isTrial: true,
       startTime: new Date(Date.now() - 3 * 60 * 1000),
       endTime: new Date(Date.now() + 7 * 60 * 1000),
-      dataUsed: BigInt(0),
     };
 
     fakePrisma = makeFakePrisma({
@@ -1584,7 +1557,6 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
       isTrial: true,
       startTime: new Date(Date.now() - 2 * 60 * 1000),
       endTime: new Date(Date.now() + 8 * 60 * 1000),
-      dataUsed: BigInt(0),
     };
 
     fakePrisma = makeFakePrisma({
@@ -1627,7 +1599,6 @@ describe('Payment fulfillment - Seamless In-Session Trial Upgrade', () => {
       isTrial: true,
       startTime: new Date(Date.now() - 15 * 60 * 1000),
       endTime: new Date(Date.now() - 5 * 60 * 1000),
-      dataUsed: BigInt(0),
     };
 
     fakePrisma = makeFakePrisma({
