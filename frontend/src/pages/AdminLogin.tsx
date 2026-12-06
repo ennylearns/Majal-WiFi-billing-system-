@@ -11,10 +11,10 @@ const AdminLogin: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const { login, isAuthenticated } = useAuth()
+  const { login, isAdmin } = useAuth()
   const navigate = useNavigate()
 
-  if (isAuthenticated) {
+  if (isAdmin) {
     return <Navigate to="/admin" replace />
   }
 

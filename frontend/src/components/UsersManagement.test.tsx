@@ -3,21 +3,18 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import toast from 'react-hot-toast'
 import UsersManagement from './UsersManagement'
-import { adminEndpoints, HttpError } from '../modules/http'
+import { HttpError } from '../modules/http'
+import { adminEndpoints } from '../runtime'
 
-vi.mock('../modules/http', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../modules/http')>()
-  return {
-    ...actual,
-    adminEndpoints: {
-      getUsers: vi.fn(),
-      getUserSessions: vi.fn(),
-      terminateUserSessions: vi.fn(),
-      toggleUserActive: vi.fn(),
-      getUserMacBindings: vi.fn(),
-    },
-  }
-})
+vi.mock('../runtime', () => ({
+  adminEndpoints: {
+    getUsers: vi.fn(),
+    getUserSessions: vi.fn(),
+    terminateUserSessions: vi.fn(),
+    toggleUserActive: vi.fn(),
+    getUserMacBindings: vi.fn(),
+  },
+}))
 
 vi.mock('react-hot-toast', () => ({
   default: {

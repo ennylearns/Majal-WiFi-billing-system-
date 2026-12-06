@@ -45,8 +45,7 @@ const CustomerPortal: React.FC = () => {
     dismissPayment,
   } = useCaptivePortal()
 
-  const { user } = useAuth()
-  const isAdmin = Boolean(user && ['ADMIN', 'SUPER_ADMIN'].includes(user.role))
+  const { isAdmin } = useAuth()
 
   useEffect(() => {
     document.documentElement.classList.add('admin-scrollbar')

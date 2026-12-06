@@ -3,26 +3,48 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import toast from 'react-hot-toast'
 import App from './App'
-import { adminEndpoints, HttpError } from './modules/http'
+import { useAuth } from './hooks/useAuth'
+import {
+  createAdminAuthModule,
+  createHttpAdminAuthTransport,
+} from './modules/admin-auth'
+import type {
+  AdminAuthModule,
+  AdminAuthStorage,
+  AdminAuthStorageRecord,
+  AdminAuthStorageWriteInput,
+} from './modules/admin-auth'
+import { createAdminEndpoints, createHttpClient } from './modules/http'
+import type {
+  AdminEndpoints,
+  HttpTransport,
+  HttpTransportRequest,
+  HttpTransportResponse,
+} from './modules/http'
+import type { User } from './types'
 
-vi.mock('./modules/http', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./modules/http')>()
+let activeAdminEndpoints: AdminEndpoints | null = null
+
+vi.mock('./runtime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./runtime')>()
   return {
     ...actual,
-    adminEndpoints: {
-      login: vi.fn(),
-      getProfile: vi.fn(),
-      getDashboardStats: vi.fn(),
-      getPayments: vi.fn().mockResolvedValue({
-        items: [],
-        pagination: { page: 1, limit: 5, total: 0, pages: 0 },
-      }),
-      getHealth: vi.fn().mockResolvedValue({
-        postgres: { status: 'ok', message: 'Connected' },
-        bachs: { status: 'ok', message: 'Configured' },
-        wireguard: { status: 'ok', message: 'Interface active' },
-      }),
-    },
+    adminEndpoints: new Proxy({} as AdminEndpoints, {
+      get(_target, prop) {
+        if (typeof prop === 'symbol' || prop === 'then') {
+          return undefined
+        }
+        return (...args: unknown[]) => {
+          if (!activeAdminEndpoints) {
+            throw new Error(`adminEndpoints.${prop} called without active test harness`)
+          }
+          const fn = activeAdminEndpoints[prop as keyof AdminEndpoints] as (
+            ...fnArgs: unknown[]
+          ) => unknown
+          return fn(...args)
+        }
+      },
+    }),
   }
 })
 
@@ -33,80 +55,187 @@ vi.mock('react-hot-toast', () => ({
   },
 }))
 
-describe('Admin Login Navigation Loop', () => {
-  let store: Record<string, string> = {}
+const NOW_MS = 1_700_000_000_000
 
+function makeUser(overrides: Partial<User> = {}): User {
+  return {
+    id: 'user-1',
+    phone: '1234567890',
+    email: 'admin@majalisp.com',
+    firstName: 'Admin',
+    lastName: 'User',
+    role: 'ADMIN',
+    isActive: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+function createFakeStorage(initial: Partial<AdminAuthStorageRecord> = {}): AdminAuthStorage & {
+  snapshot: () => AdminAuthStorageRecord
+} {
+  let current: AdminAuthStorageRecord = {
+    token: initial.token ?? null,
+    userJson: initial.userJson ?? null,
+    lastVerifiedRaw: initial.lastVerifiedRaw ?? null,
+  }
+  return {
+    read() {
+      return { ...current }
+    },
+    write(record: AdminAuthStorageWriteInput) {
+      current = {
+        token: record.token,
+        userJson: record.userJson,
+        lastVerifiedRaw: record.lastVerifiedRaw,
+      }
+    },
+    clear() {
+      current = {
+        token: null,
+        userJson: null,
+        lastVerifiedRaw: null,
+      }
+    },
+    snapshot() {
+      return { ...current }
+    },
+  }
+}
+
+function createAppHarness(options: {
+  initialStorage?: Partial<AdminAuthStorageRecord>
+  responder?: (request: HttpTransportRequest) => Promise<HttpTransportResponse> | HttpTransportResponse
+} = {}) {
+  const requests: HttpTransportRequest[] = []
+  const storage = createFakeStorage(options.initialStorage)
+
+  const defaultResponder = async (request: HttpTransportRequest): Promise<HttpTransportResponse> => {
+    if (request.method === 'GET' && request.url === '/admin/dashboard') {
+      return {
+        status: 200,
+        data: {
+          success: true,
+          data: {
+            totalRevenue: 1000,
+            todayRevenue: 100,
+            activeSessions: 5,
+            totalSessions: 20,
+            totalUsers: 10,
+            activeUsers: 8,
+          },
+        },
+      }
+    }
+    if (request.method === 'GET' && request.url === '/admin/payments') {
+      return {
+        status: 200,
+        data: {
+          success: true,
+          data: {
+            payments: [],
+            pagination: { page: 1, limit: 5, total: 0, pages: 0 },
+          },
+        },
+      }
+    }
+    if (request.method === 'GET' && request.url === '/admin/health') {
+      return {
+        status: 200,
+        data: {
+          postgres: { status: 'ok', message: 'Connected' },
+          bachs: { status: 'ok', message: 'Configured' },
+          wireguard: { status: 'ok', message: 'Interface active' },
+        },
+      }
+    }
+    return { status: 404, data: { error: 'Not found' } }
+  }
+
+  const transport: HttpTransport = async (request) => {
+    requests.push(request)
+    if (options.responder) {
+      return options.responder(request)
+    }
+    return defaultResponder(request)
+  }
+
+  let authModule!: AdminAuthModule
+  const httpClient = createHttpClient({
+    transport,
+    getToken: () => authModule.getToken(),
+    onUnauthorized: () => authModule.handleUnauthorized(),
+  })
+  authModule = createAdminAuthModule({
+    transport: createHttpAdminAuthTransport(httpClient),
+    storage,
+    clock: { now: () => NOW_MS },
+  })
+  activeAdminEndpoints = createAdminEndpoints(httpClient)
+
+  return { authModule, storage, requests, defaultResponder }
+}
+
+describe('Admin Auth App Integration', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    store = {}
-    Object.defineProperty(window, 'localStorage', {
-      value: {
-        getItem: vi.fn((key: string) => store[key] || null),
-        setItem: vi.fn((key: string, val: string) => {
-          store[key] = val
-        }),
-        removeItem: vi.fn((key: string) => {
-          delete store[key]
-        }),
-        clear: vi.fn(() => {
-          store = {}
-        }),
-      },
-      writable: true,
-      configurable: true,
-    })
+    activeAdminEndpoints = null
   })
 
-  it('successfully transitions from login to admin dashboard without infinite redirect loop', async () => {
-    vi.mocked(adminEndpoints.login).mockResolvedValueOnce({
-      token: 'test-token',
-      user: {
-        id: 'user-1',
-        phone: '1234567890',
-        email: 'admin@majalisp.com',
-        firstName: 'Admin',
-        lastName: 'User',
-        role: 'ADMIN',
-        isActive: true,
-        createdAt: '2026-01-01',
+  it('transitions from login to admin dashboard without infinite redirect loop', async () => {
+    const adminUser = makeUser()
+    const { authModule, storage, requests, defaultResponder } = createAppHarness({
+      responder: async (request) => {
+        if (request.method === 'POST' && request.url === '/auth/admin/login') {
+          return {
+            status: 200,
+            data: { success: true, data: { token: 'test-token', user: adminUser } },
+          }
+        }
+        return defaultResponder(request)
       },
-    })
-    vi.mocked(adminEndpoints.getDashboardStats).mockResolvedValue({
-      totalRevenue: 1000,
-      todayRevenue: 100,
-      activeSessions: 5,
-      totalSessions: 20,
-      totalUsers: 10,
-      activeUsers: 8,
     })
 
     render(
       <MemoryRouter initialEntries={['/admin/login']}>
-        <App />
+        <App authModule={authModule} />
       </MemoryRouter>
     )
 
-    const emailInput = screen.getByLabelText(/^email$/i)
-    const passwordInput = screen.getByLabelText(/password/i)
-    const submitButton = screen.getByRole('button', { name: /sign in/i })
-
-    fireEvent.change(emailInput, { target: { value: 'admin@majalisp.com' } })
-    fireEvent.change(passwordInput, { target: { value: 'admin123' } })
-    fireEvent.click(submitButton)
+    fireEvent.change(screen.getByLabelText(/^email$/i), {
+      target: { value: 'admin@majalisp.com' },
+    })
+    fireEvent.change(screen.getByLabelText(/password/i), {
+      target: { value: 'admin123' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
 
     await waitFor(() => {
       expect(screen.getByText(/Majal ISP/i)).toBeInTheDocument()
     })
+
+    expect(storage.snapshot().token).toBe('test-token')
+    expect(requests.find((r) => r.url === '/admin/dashboard')?.headers?.Authorization).toBe(
+      'Bearer test-token'
+    )
   })
 
-  it('displays backend error inline without reloading when login fails with HttpError', async () => {
-    vi.mocked(adminEndpoints.login).mockRejectedValueOnce(
-      new HttpError({ status: 401, message: 'Invalid admin credentials' })
-    )
+  it('displays backend error inline without reloading when login fails with 401', async () => {
+    const { authModule } = createAppHarness({
+      responder: async (request) => {
+        if (request.method === 'POST' && request.url === '/auth/admin/login') {
+          return {
+            status: 401,
+            data: { success: false, error: 'Invalid admin credentials' },
+          }
+        }
+        return { status: 404, data: { error: 'Not found' } }
+      },
+    })
 
     render(
       <MemoryRouter initialEntries={['/admin/login']}>
-        <App />
+        <App authModule={authModule} />
       </MemoryRouter>
     )
 
@@ -125,10 +254,44 @@ describe('Admin Login Navigation Loop', () => {
     expect(toast.error).toHaveBeenCalledWith('Invalid admin credentials')
   })
 
+  it('signs out from admin dashboard, clears storage, and navigates to /admin/login', async () => {
+    const adminUser = makeUser()
+    const { authModule, storage } = createAppHarness({
+      initialStorage: {
+        token: 'existing-token',
+        userJson: JSON.stringify(adminUser),
+        lastVerifiedRaw: String(NOW_MS),
+      },
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/admin']}>
+        <App authModule={authModule} />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /sign out/i })).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /sign out/i }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument()
+    })
+    expect(storage.snapshot()).toEqual({
+      token: null,
+      userJson: null,
+      lastVerifiedRaw: null,
+    })
+  })
+
   it('redirects unauthenticated user accessing /admin to /admin/login', async () => {
+    const { authModule } = createAppHarness()
+
     render(
       <MemoryRouter initialEntries={['/admin']}>
-        <App />
+        <App authModule={authModule} />
       </MemoryRouter>
     )
 
@@ -137,56 +300,88 @@ describe('Admin Login Navigation Loop', () => {
     })
   })
 
-  it('clears auth storage and redirects to /admin/login when stale profile check returns 401 HttpError', async () => {
-    store['auth_token'] = 'expired-token'
-    store['user'] = JSON.stringify({
-      id: 'user-1',
-      email: 'admin@majalisp.com',
-      role: 'ADMIN',
-      firstName: 'Admin',
+  it('clears auth storage and redirects to /admin/login when stale profile check returns 401', async () => {
+    const { authModule, storage } = createAppHarness({
+      initialStorage: {
+        token: 'expired-token',
+        userJson: JSON.stringify(makeUser()),
+        lastVerifiedRaw: '0',
+      },
+      responder: async (request) => {
+        if (request.method === 'GET' && request.url === '/auth/me') {
+          return {
+            status: 401,
+            data: { success: false, error: 'Token expired' },
+          }
+        }
+        return { status: 404, data: { error: 'Not found' } }
+      },
     })
-    store['last_token_verified'] = '0'
-
-    vi.mocked(adminEndpoints.getProfile).mockRejectedValueOnce(
-      new HttpError({ status: 401, message: 'Token expired' })
-    )
 
     render(
       <MemoryRouter initialEntries={['/admin']}>
-        <App />
+        <App authModule={authModule} />
       </MemoryRouter>
     )
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument()
     })
-    expect(store['auth_token']).toBeUndefined()
-    expect(store['user']).toBeUndefined()
-    expect(store['last_token_verified']).toBeUndefined()
+    expect(storage.snapshot()).toEqual({
+      token: null,
+      userJson: null,
+      lastVerifiedRaw: null,
+    })
   })
 
-  it('redirects authenticated user accessing /admin/login to /admin', async () => {
-    store['auth_token'] = 'existing-token'
-    store['user'] = JSON.stringify({
-      id: 'user-1',
-      email: 'admin@majalisp.com',
-      role: 'ADMIN',
-      firstName: 'Admin',
+  it('clears auth storage and redirects reactively to /admin/login without page reload when a protected admin call returns 401', async () => {
+    const initialHref = window.location.href
+    const { authModule, storage } = createAppHarness({
+      initialStorage: {
+        token: 'revoked-token',
+        userJson: JSON.stringify(makeUser()),
+        lastVerifiedRaw: String(NOW_MS),
+      },
+      responder: async (request) => {
+        if (request.method === 'GET' && request.url === '/admin/dashboard') {
+          return {
+            status: 401,
+            data: { success: false, error: 'Token revoked' },
+          }
+        }
+        return { status: 200, data: { success: true, data: {} } }
+      },
     })
-    store['last_token_verified'] = Date.now().toString()
 
-    vi.mocked(adminEndpoints.getDashboardStats).mockResolvedValue({
-      totalRevenue: 1000,
-      todayRevenue: 100,
-      activeSessions: 5,
-      totalSessions: 20,
-      totalUsers: 10,
-      activeUsers: 8,
+    render(
+      <MemoryRouter initialEntries={['/admin']}>
+        <App authModule={authModule} />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument()
+    })
+    expect(storage.snapshot()).toEqual({
+      token: null,
+      userJson: null,
+      lastVerifiedRaw: null,
+    })
+    expect(window.location.href).toBe(initialHref)
+  })
+
+  it('redirects authenticated admin accessing /admin/login to /admin', async () => {
+    const { authModule } = createAppHarness({
+      initialStorage: {
+        token: 'existing-token',
+        userJson: JSON.stringify(makeUser({ role: 'SUPER_ADMIN' })),
+        lastVerifiedRaw: String(NOW_MS),
+      },
     })
 
     render(
       <MemoryRouter initialEntries={['/admin/login']}>
-        <App />
+        <App authModule={authModule} />
       </MemoryRouter>
     )
 
@@ -195,28 +390,112 @@ describe('Admin Login Navigation Loop', () => {
     })
   })
 
-  it('surfaces HttpError.message in toast when loading dashboard stats fails', async () => {
-    store['auth_token'] = 'existing-token'
-    store['user'] = JSON.stringify({
-      id: 'user-1',
-      email: 'admin@majalisp.com',
-      role: 'ADMIN',
-      firstName: 'Admin',
-    })
-    store['last_token_verified'] = Date.now().toString()
+  it('enforces isAdmin guards so a cached CUSTOMER user stays on /admin/login and is redirected away from /admin', async () => {
+    const customer = makeUser({ id: 'cust-1', role: 'CUSTOMER' })
 
-    vi.mocked(adminEndpoints.getDashboardStats).mockRejectedValueOnce(
-      new HttpError({ status: 500, message: 'Database unavailable' })
+    const loginHarness = createAppHarness({
+      initialStorage: {
+        token: 'customer-token',
+        userJson: JSON.stringify(customer),
+        lastVerifiedRaw: String(NOW_MS),
+      },
+    })
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/admin/login']}>
+        <App authModule={loginHarness.authModule} />
+      </MemoryRouter>
     )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument()
+    })
+    expect(screen.queryByText(/Majal ISP/i)).not.toBeInTheDocument()
+
+    unmount()
+
+    const adminHarness = createAppHarness({
+      initialStorage: {
+        token: 'customer-token',
+        userJson: JSON.stringify(customer),
+        lastVerifiedRaw: String(NOW_MS),
+      },
+    })
 
     render(
       <MemoryRouter initialEntries={['/admin']}>
-        <App />
+        <App authModule={adminHarness.authModule} />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument()
+    })
+    expect(screen.queryByText(/Majal ISP/i)).not.toBeInTheDocument()
+  })
+
+  it('surfaces HttpError.message in toast when loading dashboard stats fails', async () => {
+    const { authModule } = createAppHarness({
+      initialStorage: {
+        token: 'existing-token',
+        userJson: JSON.stringify(makeUser()),
+        lastVerifiedRaw: String(NOW_MS),
+      },
+      responder: async (request) => {
+        if (request.method === 'GET' && request.url === '/admin/dashboard') {
+          return {
+            status: 500,
+            data: { success: false, error: 'Database unavailable' },
+          }
+        }
+        if (request.method === 'GET' && request.url === '/admin/payments') {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                payments: [],
+                pagination: { page: 1, limit: 5, total: 0, pages: 0 },
+              },
+            },
+          }
+        }
+        return {
+          status: 200,
+          data: {
+            postgres: { status: 'ok', message: 'Connected' },
+            bachs: { status: 'ok', message: 'Configured' },
+            wireguard: { status: 'ok', message: 'Interface active' },
+          },
+        }
+      },
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/admin']}>
+        <App authModule={authModule} />
       </MemoryRouter>
     )
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('Database unavailable')
     })
+  })
+
+  it('throws when useAuth is called outside AuthProvider', () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    function ConsumerOutsideProvider() {
+      useAuth()
+      return null
+    }
+
+    try {
+      expect(() => render(<ConsumerOutsideProvider />)).toThrow(
+        'useAuth must be used within an AuthProvider'
+      )
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
   })
 })

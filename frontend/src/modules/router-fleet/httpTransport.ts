@@ -1,4 +1,4 @@
-import { getErrorMessage, httpClient, isRecord, readNonEmptyString } from '../http'
+import { getErrorMessage, isRecord, readNonEmptyString } from '../http'
 import type { HttpClient } from '../http'
 import type {
   ApiResponse,
@@ -84,7 +84,7 @@ function normalizeReadinessResponse(response: RouterReadinessResponse): RouterRe
 }
 
 export function createHttpRouterFleetTransport(
-  client: HttpClient = httpClient
+  client: HttpClient
 ): RouterFleetTransport {
   return {
     getRouters() {

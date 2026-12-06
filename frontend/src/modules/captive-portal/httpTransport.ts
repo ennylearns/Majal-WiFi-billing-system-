@@ -1,4 +1,4 @@
-import { httpClient, isHttpError, isRecord, readNonEmptyString } from '../http'
+import { isHttpError, isRecord, readNonEmptyString } from '../http'
 import type { HttpClient } from '../http'
 import type {
   Payment,
@@ -55,7 +55,7 @@ function toCooldownOutcome(data: CooldownPayload): TrialStartOutcome {
 }
 
 export function createHttpCaptivePortalTransport(
-  client: HttpClient = httpClient
+  client: HttpClient
 ): CaptivePortalTransport {
   return {
     getRouters() {
