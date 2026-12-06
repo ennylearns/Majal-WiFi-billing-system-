@@ -1,4 +1,4 @@
-import { extractErrorMessage, HttpError, isHttpError } from './httpError'
+import { extractErrorMessage, HttpError, isHttpError, isRecord } from './httpError'
 import type {
   HttpClient,
   HttpClientOptions,
@@ -8,10 +8,6 @@ import type {
   PaginationMeta,
   PaymentTotals,
 } from './types'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
 
 function assertSuccessStatus(
   response: HttpTransportResponse,
@@ -49,6 +45,20 @@ function assertEnvelopeSuccess(
       payload: body,
     })
   }
+}
+
+function buildMissingPayloadError(
+  status: number,
+  body: unknown,
+  fallbackMessage?: string
+): HttpError {
+  return new HttpError({
+    status,
+    message: extractErrorMessage({
+      fallbackMessage,
+    }),
+    payload: body,
+  })
 }
 
 function extractPaginatedItems<T>(payload: Record<string, unknown>): T[] {
@@ -127,24 +137,12 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       assertEnvelopeSuccess(body, response.status, config.fallbackMessage)
       if (isRecord(body) && 'success' in body) {
         if (body.data === undefined) {
-          throw new HttpError({
-            status: response.status,
-            message: extractErrorMessage({
-              fallbackMessage: config.fallbackMessage,
-            }),
-            payload: body,
-          })
+          throw buildMissingPayloadError(response.status, body, config.fallbackMessage)
         }
         return body.data as T
       }
       if (body === undefined || body === null) {
-        throw new HttpError({
-          status: response.status,
-          message: extractErrorMessage({
-            fallbackMessage: config.fallbackMessage,
-          }),
-          payload: body,
-        })
+        throw buildMissingPayloadError(response.status, body, config.fallbackMessage)
       }
       return body as T
     },
@@ -174,25 +172,13 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
 
       if (isRecord(body) && 'success' in body) {
         if (!isRecord(body.data)) {
-          throw new HttpError({
-            status: response.status,
-            message: extractErrorMessage({
-              fallbackMessage: config.fallbackMessage,
-            }),
-            payload: body,
-          })
+          throw buildMissingPayloadError(response.status, body, config.fallbackMessage)
         }
         payload = body.data
       } else if (isRecord(body)) {
         payload = body
       } else {
-        throw new HttpError({
-          status: response.status,
-          message: extractErrorMessage({
-            fallbackMessage: config.fallbackMessage,
-          }),
-          payload: body,
-        })
+        throw buildMissingPayloadError(response.status, body, config.fallbackMessage)
       }
 
       const items = extractPaginatedItems<T>(payload)
@@ -202,6 +188,12 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       return totals !== undefined
         ? { items, pagination, totals }
         : { items, pagination }
+    },
+
+    async requestEnvelope<T>(config: HttpRequestConfig): Promise<T> {
+      const response = await send(config)
+      assertEnvelopeSuccess(response.data, response.status, config.fallbackMessage)
+      return response.data as T
     },
 
     async requestRaw<T>(config: HttpRequestConfig): Promise<T> {

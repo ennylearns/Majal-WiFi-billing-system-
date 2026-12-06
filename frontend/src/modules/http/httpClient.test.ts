@@ -198,6 +198,81 @@ describe('httpClient', () => {
     })
   })
 
+  it('preserves top-level fields in requestEnvelope on success and throws HttpError with real status on success: false', async () => {
+    const { transport } = createStubTransport(async ({ url }) => {
+      if (url === '/action-ok') {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            terminatedCount: 3,
+            message: '3 active session(s) terminated',
+            data: { extra: true },
+          },
+        }
+      }
+      if (url === '/action-fail-202') {
+        return {
+          status: 202,
+          data: {
+            success: false,
+            error: 'Router busy',
+          },
+        }
+      }
+      return {
+        status: 200,
+        data: {
+          success: false,
+        },
+      }
+    })
+
+    const client = createHttpClient({ transport })
+
+    await expect(
+      client.requestEnvelope<{
+        success: boolean
+        terminatedCount: number
+        message: string
+        data: { extra: boolean }
+      }>({
+        method: 'POST',
+        url: '/action-ok',
+        fallbackMessage: 'Action failed',
+      })
+    ).resolves.toEqual({
+      success: true,
+      terminatedCount: 3,
+      message: '3 active session(s) terminated',
+      data: { extra: true },
+    })
+
+    await expect(
+      client.requestEnvelope({
+        method: 'POST',
+        url: '/action-fail-202',
+        fallbackMessage: 'Action failed',
+      })
+    ).rejects.toMatchObject({
+      status: 202,
+      message: 'Router busy',
+      payload: { success: false, error: 'Router busy' },
+    })
+
+    await expect(
+      client.requestEnvelope({
+        method: 'POST',
+        url: '/action-fail-fallback',
+        fallbackMessage: 'Action fallback',
+      })
+    ).rejects.toMatchObject({
+      status: 200,
+      message: 'Action fallback',
+      payload: { success: false },
+    })
+  })
+
   it('normalizes all nine backend error shapes, preserves 429 cooldown payload, and follows the 6-step fallback chain', async () => {
     const cooldownPayload = {
       success: false,

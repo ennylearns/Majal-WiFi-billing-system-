@@ -1,8 +1,9 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import toast from 'react-hot-toast'
 import DashboardOverview from './DashboardOverview'
-import { adminEndpoints } from '../modules/http'
+import { adminEndpoints, HttpError } from '../modules/http'
 import type { DashboardStats } from '../types'
 
 vi.mock('../modules/http', async (importOriginal) => {
@@ -15,6 +16,13 @@ vi.mock('../modules/http', async (importOriginal) => {
     },
   }
 })
+
+vi.mock('react-hot-toast', () => ({
+  default: {
+    success: vi.fn(),
+    error: vi.fn(),
+  },
+}))
 
 describe('DashboardOverview Component - Infrastructure Status', () => {
   const mockStats: DashboardStats = {
@@ -235,5 +243,28 @@ describe('DashboardOverview Component - Infrastructure Status', () => {
     expect(screen.getByText('Weekly Unlimited')).toBeInTheDocument()
     expect(screen.getByText('REF-099')).toBeInTheDocument()
     expect(adminEndpoints.getPayments).toHaveBeenCalledWith({ limit: 5, page: 1 })
+  })
+
+  it('surfaces HttpError.message in error toasts when loading payments or health fails', async () => {
+    vi.mocked(adminEndpoints.getHealth).mockRejectedValueOnce(
+      new HttpError({ status: 503, message: 'Health probe unavailable' })
+    )
+    vi.mocked(adminEndpoints.getPayments).mockRejectedValueOnce(
+      new HttpError({ status: 502, message: 'Payments ledger unreachable' })
+    )
+
+    render(
+      <MemoryRouter>
+        <DashboardOverview stats={mockStats} />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Health probe unavailable')
+      expect(toast.error).toHaveBeenCalledWith('Payments ledger unreachable')
+    })
+
+    expect(screen.getByText('Failed to load recent transactions.')).toBeInTheDocument()
+    expect(screen.getAllByText('Failed to fetch status')).toHaveLength(3)
   })
 })

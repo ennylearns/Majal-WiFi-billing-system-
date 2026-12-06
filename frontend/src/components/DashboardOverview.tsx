@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
+import toast from 'react-hot-toast'
 import {
   Activity,
   ArrowUpRight,
@@ -15,7 +16,7 @@ import {
   Users,
 } from 'lucide-react'
 import { formatCurrency } from '../utils/formatters'
-import { adminEndpoints } from '../modules/http'
+import { adminEndpoints, getErrorMessage } from '../modules/http'
 import type { DashboardStats, Payment, HealthCheckResponse } from '../types'
 
 interface DashboardOverviewProps {
@@ -120,7 +121,8 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       .then((res) => {
         setHealth(res)
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        toast.error(getErrorMessage(error, 'Failed to fetch infrastructure status'))
         setHealth({
           postgres: { status: 'error', message: 'Failed to fetch status' },
           bachs: { status: 'error', message: 'Failed to fetch status' },
@@ -138,7 +140,8 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       .then((res) => {
         setPayments(res.items)
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        toast.error(getErrorMessage(error, 'Failed to load recent transactions'))
         setPaymentsError(true)
       })
       .finally(() => setPaymentsLoading(false))

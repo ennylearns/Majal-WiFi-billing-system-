@@ -21,7 +21,14 @@ export {
 } from './browserAdapters'
 export type { BrowserUnauthorizedHandlerOptions, StorageLike } from './browserAdapters'
 export { createHttpClient } from './httpClient'
-export { extractErrorMessage, getErrorMessage, HttpError, isHttpError } from './httpError'
+export {
+  extractErrorMessage,
+  getErrorMessage,
+  HttpError,
+  isHttpError,
+  isRecord,
+  readNonEmptyString,
+} from './httpError'
 export type { ExtractErrorMessageInput, HttpErrorOptions } from './httpError'
 export type {
   HttpClient,

@@ -1,4 +1,4 @@
-import { extractErrorMessage, getErrorMessage, httpClient, HttpError } from '../http'
+import { getErrorMessage, httpClient, isRecord, readNonEmptyString } from '../http'
 import type { HttpClient } from '../http'
 import type {
   ApiResponse,
@@ -17,32 +17,15 @@ import type {
   UpdateRouterData,
 } from './types'
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
-function assertRawEnvelopeSuccess(body: unknown, fallbackMessage: string): void {
-  if (isRecord(body) && body.success === false) {
-    throw new HttpError({
-      status: 200,
-      message: extractErrorMessage({
-        data: body,
-        fallbackMessage,
-      }),
-      payload: body,
-    })
-  }
-}
-
 function resolveDeleteOutcome(response: ApiResponse<unknown> & { message?: unknown }): DeleteRouterOutcome {
   if (!isRecord(response)) {
     return 'deleted'
   }
-  const topMessage = typeof response.message === 'string' ? response.message : undefined
+  const topMessage = readNonEmptyString(response.message)
   const dataRecord = isRecord(response.data)
     ? (response.data as { message?: unknown; isActive?: unknown })
     : undefined
-  const dataMessage = typeof dataRecord?.message === 'string' ? dataRecord.message : undefined
+  const dataMessage = readNonEmptyString(dataRecord?.message)
 
   if (
     (topMessage && /deactivat/i.test(topMessage)) ||
@@ -52,10 +35,6 @@ function resolveDeleteOutcome(response: ApiResponse<unknown> & { message?: unkno
     return 'deactivated'
   }
   return 'deleted'
-}
-
-function nonEmptyText(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value : undefined
 }
 
 const READINESS_ERROR_FALLBACKS = {
@@ -75,14 +54,14 @@ function normalizeReadinessResponse(response: RouterReadinessResponse): RouterRe
   if (response.status === 'online' || (response.success && !response.status)) {
     return {
       status: 'online',
-      message: nonEmptyText(response.message) ?? 'Router online',
+      message: readNonEmptyString(response.message) ?? 'Router online',
       ready: response.ready ?? true,
       boardModel,
       routerOsVersion,
       ...checksPatch,
     }
   }
-  const errorMessage = nonEmptyText(response.error) ?? nonEmptyText(response.message)
+  const errorMessage = readNonEmptyString(response.error) ?? readNonEmptyString(response.message)
   if (response.status && response.status in READINESS_ERROR_FALLBACKS) {
     const status = response.status as ReadinessErrorStatus
     return {
@@ -138,13 +117,12 @@ export function createHttpRouterFleetTransport(
     },
 
     async deleteRouter(id: string): Promise<DeleteRouterOutcome> {
-      const response = await client.requestRaw<ApiResponse<unknown> & { message?: unknown }>({
+      const response = await client.requestEnvelope<ApiResponse<unknown> & { message?: unknown }>({
         method: 'DELETE',
         url: `/admin/routers/${encodeURIComponent(id)}`,
         authenticated: true,
         fallbackMessage: 'Failed to delete router',
       })
-      assertRawEnvelopeSuccess(response, 'Failed to delete router')
       return resolveDeleteOutcome(response)
     },
 
@@ -167,13 +145,12 @@ export function createHttpRouterFleetTransport(
     },
 
     async getProvisionScript(id: string): Promise<ProvisioningScriptPayload> {
-      const response = await client.requestRaw<ProvisionScriptResponse>({
+      const response = await client.requestEnvelope<ProvisionScriptResponse>({
         method: 'GET',
         url: `/admin/routers/${encodeURIComponent(id)}/provision-script`,
         authenticated: true,
         fallbackMessage: 'Failed to load provisioning script',
       })
-      assertRawEnvelopeSuccess(response, 'Failed to load provisioning script')
       const script = response?.data?.script || response?.script || ''
       if (script.trim() === '') {
         throw new Error('Empty script returned from server')

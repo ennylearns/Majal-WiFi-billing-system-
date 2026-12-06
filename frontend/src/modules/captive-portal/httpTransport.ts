@@ -1,4 +1,4 @@
-import { extractErrorMessage, httpClient, HttpError, isHttpError } from '../http'
+import { httpClient, isHttpError, isRecord, readNonEmptyString } from '../http'
 import type { HttpClient } from '../http'
 import type {
   Payment,
@@ -38,21 +38,9 @@ type CooldownPayload = {
 }
 
 type RawPaymentInitiateResponse = {
-  success?: boolean
-  error?: unknown
-  errors?: unknown
-  message?: unknown
   data?: { reference?: unknown; authorization_url?: unknown }
   reference?: unknown
   authorization_url?: unknown
-}
-
-function readNonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value : undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
 }
 
 function toCooldownOutcome(data: CooldownPayload): TrialStartOutcome {
@@ -123,23 +111,13 @@ export function createHttpCaptivePortalTransport(
     },
 
     async initiatePayment(request: PaymentRequest): Promise<PaymentInitiateOutcome> {
-      const raw = await client.requestRaw<RawPaymentInitiateResponse>({
+      const raw = await client.requestEnvelope<RawPaymentInitiateResponse>({
         method: 'POST',
         url: '/public/payment',
         data: request,
         authenticated: false,
         fallbackMessage: 'Payment initiation failed',
       })
-      if (isRecord(raw) && raw.success === false) {
-        throw new HttpError({
-          status: 200,
-          message: extractErrorMessage({
-            data: raw,
-            fallbackMessage: 'Payment initiation failed',
-          }),
-          payload: raw,
-        })
-      }
       const reference =
         readNonEmptyString(raw?.data?.reference) ?? readNonEmptyString(raw?.reference)
       if (!reference) {

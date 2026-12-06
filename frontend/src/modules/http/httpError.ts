@@ -12,7 +12,11 @@ export interface ExtractErrorMessageInput {
 
 const DEFAULT_FALLBACK_MESSAGE = 'Request failed'
 
-function readNonEmptyString(value: unknown): string | undefined {
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+export function readNonEmptyString(value: unknown): string | undefined {
   if (typeof value !== 'string') {
     return undefined
   }
@@ -27,7 +31,7 @@ function isHtmlBody(text: string): boolean {
 export function extractErrorMessage(input: ExtractErrorMessageInput): string {
   const { data, errorMessage, fallbackMessage } = input
 
-  if (typeof data === 'object' && data !== null) {
+  if (isRecord(data)) {
     const record = data as {
       error?: unknown
       errors?: unknown
@@ -41,8 +45,8 @@ export function extractErrorMessage(input: ExtractErrorMessageInput): string {
 
     if (Array.isArray(record.errors) && record.errors.length > 0) {
       const firstError = record.errors[0]
-      if (typeof firstError === 'object' && firstError !== null) {
-        const validatorMessage = readNonEmptyString((firstError as { msg?: unknown }).msg)
+      if (isRecord(firstError)) {
+        const validatorMessage = readNonEmptyString(firstError.msg)
         if (validatorMessage) {
           return validatorMessage
         }

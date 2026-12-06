@@ -8,8 +8,8 @@ import type {
   Session,
   User,
 } from '../../types'
-import { extractErrorMessage, HttpError } from './httpError'
-import type { HttpClient, HttpRequestConfig, PaginatedList } from './types'
+import { readNonEmptyString } from './httpError'
+import type { HttpClient, PaginatedList } from './types'
 
 export interface AdminLoginCredentials {
   email: string
@@ -67,28 +67,7 @@ export interface AdminEndpoints {
 }
 
 interface ActionEnvelope {
-  success?: boolean
-  error?: unknown
-  errors?: unknown
   message?: unknown
-}
-
-async function requestActionEnvelope<T extends ActionEnvelope>(
-  client: HttpClient,
-  config: HttpRequestConfig
-): Promise<T> {
-  const response = await client.requestRaw<T>(config)
-  if (typeof response === 'object' && response !== null && response.success === false) {
-    throw new HttpError({
-      status: 200,
-      message: extractErrorMessage({
-        data: response,
-        fallbackMessage: config.fallbackMessage,
-      }),
-      payload: response,
-    })
-  }
-  return response
 }
 
 export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
@@ -141,9 +120,9 @@ export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
     },
 
     async terminateUserSessions(userId) {
-      const response = await requestActionEnvelope<
+      const response = await client.requestEnvelope<
         ActionEnvelope & { terminatedCount?: unknown }
-      >(client, {
+      >({
         method: 'POST',
         url: `/admin/users/${encodeURIComponent(userId)}/terminate-sessions`,
         authenticated: true,
@@ -152,16 +131,15 @@ export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
       const terminatedCount =
         typeof response.terminatedCount === 'number' ? response.terminatedCount : 0
       const message =
-        typeof response.message === 'string' && response.message.trim() !== ''
-          ? response.message
-          : `${terminatedCount} active session(s) terminated`
+        readNonEmptyString(response.message) ??
+        `${terminatedCount} active session(s) terminated`
       return { terminatedCount, message }
     },
 
     async toggleUserActive(userId) {
-      const response = await requestActionEnvelope<
+      const response = await client.requestEnvelope<
         ActionEnvelope & { isActive?: unknown; data?: User }
-      >(client, {
+      >({
         method: 'POST',
         url: `/admin/users/${encodeURIComponent(userId)}/toggle-active`,
         authenticated: true,
@@ -172,9 +150,8 @@ export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
           ? response.isActive
           : Boolean(response.data?.isActive)
       const message =
-        typeof response.message === 'string' && response.message.trim() !== ''
-          ? response.message
-          : `User ${isActive ? 'activated' : 'deactivated'} successfully`
+        readNonEmptyString(response.message) ??
+        `User ${isActive ? 'activated' : 'deactivated'} successfully`
       return {
         isActive,
         user: response.data,
@@ -221,16 +198,14 @@ export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
     },
 
     async deletePlan(id) {
-      const response = await requestActionEnvelope<ActionEnvelope>(client, {
+      const response = await client.requestEnvelope<ActionEnvelope>({
         method: 'DELETE',
         url: `/admin/plans/${encodeURIComponent(id)}`,
         authenticated: true,
         fallbackMessage: 'Failed to delete plan',
       })
       const message =
-        typeof response.message === 'string' && response.message.trim() !== ''
-          ? response.message
-          : 'Plan deleted successfully'
+        readNonEmptyString(response.message) ?? 'Plan deleted successfully'
       return { message }
     },
 
@@ -245,16 +220,14 @@ export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
     },
 
     async terminateSession(id) {
-      const response = await requestActionEnvelope<ActionEnvelope>(client, {
+      const response = await client.requestEnvelope<ActionEnvelope>({
         method: 'POST',
         url: `/admin/sessions/${encodeURIComponent(id)}/terminate`,
         authenticated: true,
         fallbackMessage: 'Failed to disconnect session',
       })
       const message =
-        typeof response.message === 'string' && response.message.trim() !== ''
-          ? response.message
-          : 'Session terminated successfully'
+        readNonEmptyString(response.message) ?? 'Session terminated successfully'
       return { message }
     },
 

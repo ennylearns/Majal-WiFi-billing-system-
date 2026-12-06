@@ -57,5 +57,6 @@ export interface HttpClient {
   requestPaginated<T, TTotals = PaymentTotals>(
     config: HttpRequestConfig
   ): Promise<PaginatedList<T, TTotals>>
+  requestEnvelope<T>(config: HttpRequestConfig): Promise<T>
   requestRaw<T>(config: HttpRequestConfig): Promise<T>
 }
