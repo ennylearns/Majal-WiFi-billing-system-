@@ -16,8 +16,24 @@ _Avoid_: Payment provider, billing aggregator
 The automated process of activating network access (creating or upgrading an active session) once **Payment** settlement is confirmed.
 _Avoid_: Activation, completion flow
 
+**Operator**:
+A WiFi business or micro-ISP tenant on the platform that owns **Routers**, plans, **Sessions**, **Payments**, and captive-portal branding.
+_Avoid_: Tenant, workspace, organization, merchant
+
+**Platform Admin**:
+A system-wide administrator who manages all **Operators**, billing exemptions, and platform operations.
+_Avoid_: Superadmin, root admin
+
+**Subscription**:
+An **Operator**'s 30-day prepaid platform billing pass (₦8,000/month), starting with a 7-day trial and entering a 3-day grace period on expiry before **Soft Lock** enforcement.
+_Avoid_: Platform plan, membership, billing cycle
+
+**Soft Lock**:
+The restricted state after an **Operator**'s **Subscription** and grace period expire: dashboard access is limited to billing renewal and new captive-portal purchases are paused, while active WiFi **Sessions** and **WireGuard Tunnels** remain undisturbed.
+_Avoid_: Suspension, freeze, hard lock
+
 **User**:
-A person with an account in the system, either a WiFi customer or an administrator.
+A person with an account in the system, either a WiFi customer, an **Operator** owner, or a **Platform Admin**.
 _Avoid_: Customer, account, member, subscriber
 
 **MAC Binding**:
