@@ -23,6 +23,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
   let customerToken: string;
   let adminUserId: string;
   let customerUserId: string;
+  let testOperatorId: string;
   const originalEnv = { ...process.env };
   const JWT_SECRET = 'test_jwt_secret_for_admin_tests';
 
@@ -51,25 +52,32 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     baseUrl = `http://127.0.0.1:${port}/api/admin`;
     publicBaseUrl = `http://127.0.0.1:${port}/api/public`;
 
+    const operator = await prisma.operator.create({
+      data: { name: 'Routers Test Op', slug: `routers-op-${Date.now()}` },
+    });
+    testOperatorId = operator.id;
+
     const adminUser = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: `+254700${Math.floor(100000 + Math.random() * 900000)}`,
-        role: 'ADMIN',
+        role: 'OPERATOR',
         isActive: true
       }
     });
     adminUserId = adminUser.id;
-    adminToken = jwt.sign({ userId: adminUser.id }, JWT_SECRET);
+    adminToken = jwt.sign({ userId: adminUser.id, role: 'OPERATOR', operatorId: testOperatorId }, JWT_SECRET);
 
     const customerUser = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: `+254711${Math.floor(100000 + Math.random() * 900000)}`,
         role: 'CUSTOMER',
         isActive: true
       }
     });
     customerUserId = customerUser.id;
-    customerToken = jwt.sign({ userId: customerUser.id }, JWT_SECRET);
+    customerToken = jwt.sign({ userId: customerUser.id, role: 'CUSTOMER', operatorId: testOperatorId }, JWT_SECRET);
   });
 
   after(async () => {
@@ -97,7 +105,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
 
   test('GET /api/admin/routers returns list of all router records', async () => {
     const routerA = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Test Router 1',
         location: 'Branch A',
         host: '192.168.10.1',
@@ -129,7 +137,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     const staleHandshake = new Date(Date.now() - 10 * 60_000);
 
     const pendingRouter = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Lifecycle Pending',
         location: 'Zone 1',
         host: '10.250.0.101',
@@ -142,7 +150,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       },
     });
     const unconfiguredRouter = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Lifecycle Unconfigured',
         location: 'Zone 2',
         host: '10.250.0.102',
@@ -155,7 +163,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       },
     });
     const onlineRouter = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Lifecycle Online',
         location: 'Zone 3',
         host: '10.250.0.103',
@@ -168,7 +176,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       },
     });
     const offlineRouter = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Lifecycle Offline',
         location: 'Zone 4',
         host: '10.250.0.104',
@@ -181,7 +189,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       },
     });
     const inactiveRouter = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Lifecycle Inactive',
         location: 'Zone 5',
         host: '10.250.0.105',
@@ -328,7 +336,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
 
   test('PUT /api/admin/routers/:id updates any subset of router fields and returns updated record', async () => {
     const router = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Initial Name',
         location: 'Initial Loc',
         host: '10.10.10.1',
@@ -412,7 +420,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
 
   test('DELETE /api/admin/routers/:id soft-deletes the router when active sessions reference it', async () => {
     const router = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Router with Active Session',
         location: 'Branch D',
         host: '10.30.40.1',
@@ -426,7 +434,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     const plan =
       (await prisma.plan.findFirst({ where: { isActive: true } })) ??
       (await prisma.plan.create({
-        data: {
+        data: { operatorId: testOperatorId,
           name: 'Test Plan',
           price: 20,
           duration: 1,
@@ -437,7 +445,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       }));
 
     const session = await prisma.session.create({
-      data: {
+      data: { operatorId: testOperatorId,
         userId: customerUserId,
         planId: plan.id,
         routerId: router.id,
@@ -479,7 +487,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
 
   test('GET /api/admin/routers/:id/provision-script returns generated RouterOS script as JSON by default', async () => {
     const router = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Provisioned Router',
         location: 'West Branch',
         host: '10.250.0.8',
@@ -517,7 +525,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
 
   test('GET /api/admin/routers/:id/provision-script uses apiDomain for oneLiner when configured', async () => {
     const router = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Domain OneLiner Router',
         location: 'East Branch',
         host: '10.250.0.9',
@@ -569,7 +577,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
 
   test('GET /api/public/provision/:token returns 200 text/plain with script and self-cleanup command', async () => {
     const router = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Public Provision Router',
         location: 'North Branch',
         host: '10.250.0.40',
@@ -627,7 +635,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
 
   test('GET /api/admin/routers/:id/provision-script returns plain text when Accept header is text/plain', async () => {
     const router = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Plain Text Accept Router',
         location: 'Branch T',
         host: '10.250.0.31',
@@ -662,7 +670,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
 
   test('GET /api/admin/routers/:id/provision-script returns plain text when query param format=text', async () => {
     const router = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Plain Text Query Router',
         location: 'Branch Q',
         host: '10.250.0.32',
@@ -702,7 +710,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     assert.equal(missingRes.status, 404);
 
     const router = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Interfaces Router',
         location: 'HQ',
         host: '10.250.0.50',
@@ -749,7 +757,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     assert.equal(missingRes.status, 404);
 
     const router = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Stage2 Router',
         location: 'Westgate',
         host: '10.250.0.51',
@@ -856,7 +864,7 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     assert.equal(missingRes.status, 404);
 
     const router = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Readiness Router',
         location: 'Westgate',
         host: '10.250.0.52',
@@ -962,6 +970,7 @@ describe('Provisioning Routes with FakeWireguard and Injected Config', () => {
   let adminBaseUrl: string;
   let publicBaseUrl: string;
   let adminToken: string;
+  let testOperatorId: string;
   const AUTH_SECRET = 'auth_secret_for_injected_prov_tests';
   const PROVISION_SECRET = 'injected_provisioning_jwt_secret';
   const originalJwtSecret = process.env.JWT_SECRET;
@@ -1000,14 +1009,20 @@ describe('Provisioning Routes with FakeWireguard and Injected Config', () => {
     adminBaseUrl = `http://127.0.0.1:${port}/api/admin`;
     publicBaseUrl = `http://127.0.0.1:${port}/api/public`;
 
+    const operator = await prisma.operator.create({
+      data: { name: 'Injected Prov Op', slug: `inj-prov-op-${Date.now()}` },
+    });
+    testOperatorId = operator.id;
+
     const adminUser = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: '+254700999888',
-        role: 'ADMIN',
+        role: 'OPERATOR',
         isActive: true,
       },
     });
-    adminToken = jwt.sign({ userId: adminUser.id }, AUTH_SECRET);
+    adminToken = jwt.sign({ userId: adminUser.id, role: 'OPERATOR', operatorId: testOperatorId }, AUTH_SECRET);
   });
 
   after(async () => {
@@ -1024,7 +1039,7 @@ describe('Provisioning Routes with FakeWireguard and Injected Config', () => {
 
   test('creates bundle with injected config and redeems token repeatedly with self-cleaning suffix', async () => {
     const router = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Injected Flow Router',
         location: 'West',
         host: '10.88.0.2',
@@ -1081,7 +1096,7 @@ describe('Provisioning Routes with FakeWireguard and Injected Config', () => {
 
   test('rejects public provisioning redemption for inactive router with 403', async () => {
     const router = await prisma.router.create({
-      data: {
+      data: { operatorId: testOperatorId,
         name: 'Inactive Provision Router',
         location: 'South',
         host: '10.88.0.3',

@@ -56,27 +56,35 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
     const port = (server.address() as AddressInfo).port;
     adminBaseUrl = `http://127.0.0.1:${port}/api/admin`;
 
+    const operator = await prisma.operator.create({
+      data: { name: 'Payments Test Op', slug: `pay-op-${Date.now()}` },
+    });
+    const testOperatorId = operator.id;
+
     adminUser = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: `+254700${Math.floor(100000 + Math.random() * 900000)}`,
-        role: 'ADMIN',
+        role: 'OPERATOR',
         isActive: true,
       },
     });
-    adminToken = jwt.sign({ userId: adminUser.id }, JWT_SECRET);
+    adminToken = jwt.sign({ userId: adminUser.id, role: 'OPERATOR', operatorId: testOperatorId }, JWT_SECRET);
 
     customer1 = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: `+254711${Math.floor(100000 + Math.random() * 900000)}`,
         email: `cust1_${Date.now()}@example.com`,
         role: 'CUSTOMER',
         isActive: true,
       },
     });
-    customer1Token = jwt.sign({ userId: customer1.id }, JWT_SECRET);
+    customer1Token = jwt.sign({ userId: customer1.id, role: 'CUSTOMER', operatorId: testOperatorId }, JWT_SECRET);
 
     customer2 = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: `+254722${Math.floor(100000 + Math.random() * 900000)}`,
         email: `cust2_${Date.now()}@example.com`,
         role: 'CUSTOMER',
@@ -86,6 +94,7 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
 
     testRouter = await prisma.router.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Payment Test Router',
         location: 'Zone 1',
         host: '192.168.88.10',
@@ -97,6 +106,7 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
 
     plan1 = await prisma.plan.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Speedy Hourly',
         description: '1 hour access',
         price: 50,
@@ -109,6 +119,7 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
 
     plan2 = await prisma.plan.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Speedy Daily',
         description: '24 hours access',
         price: 200,
@@ -123,6 +134,7 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
 
     payment1Customer1 = await prisma.payment.create({
       data: {
+        operatorId: testOperatorId,
         userId: customer1.id,
         planId: plan1.id,
         amount: 50,
@@ -136,6 +148,7 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
 
     payment1Customer2 = await prisma.payment.create({
       data: {
+        operatorId: testOperatorId,
         userId: customer2.id,
         planId: plan1.id,
         amount: 50,
@@ -149,6 +162,7 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
 
     payment2Customer1 = await prisma.payment.create({
       data: {
+        operatorId: testOperatorId,
         userId: customer1.id,
         planId: plan2.id,
         amount: 200,
@@ -335,6 +349,7 @@ describe('POST /api/payments/webhook - Integration Tests', () => {
         sessionCalls.push({ userId, planId, sessionToken, macAddress, phone, email });
         const session = await prisma.session.create({
           data: {
+            operatorId: plan.operatorId,
             userId,
             planId,
             macAddress: macAddress ?? null,
@@ -366,8 +381,13 @@ describe('POST /api/payments/webhook - Integration Tests', () => {
     const port = (server.address() as AddressInfo).port;
     webhookBaseUrl = `http://127.0.0.1:${port}/api/payments`;
 
+    const op = await prisma.operator.create({
+      data: { name: 'Webhook Op', slug: `wh-op-${Date.now()}` },
+    });
+
     customer = await prisma.user.create({
       data: {
+        operatorId: op.id,
         phone: `+254733${Math.floor(100000 + Math.random() * 900000)}`,
         email: `wh_cust_${Date.now()}@example.com`,
         role: 'CUSTOMER',
@@ -377,6 +397,7 @@ describe('POST /api/payments/webhook - Integration Tests', () => {
 
     testRouter = await prisma.router.create({
       data: {
+        operatorId: op.id,
         name: 'Webhook Test Router',
         location: 'Zone W',
         host: '192.168.88.20',
@@ -388,6 +409,7 @@ describe('POST /api/payments/webhook - Integration Tests', () => {
 
     plan = await prisma.plan.create({
       data: {
+        operatorId: op.id,
         name: 'Webhook Plan',
         description: '1 hour',
         price: 100,
@@ -450,6 +472,7 @@ describe('POST /api/payments/webhook - Integration Tests', () => {
 
     const payment = await prisma.payment.create({
       data: {
+        operatorId: plan.operatorId,
         userId: customer.id,
         planId: plan.id,
         amount: 100,

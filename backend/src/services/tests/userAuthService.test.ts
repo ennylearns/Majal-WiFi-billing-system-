@@ -34,7 +34,7 @@ describe('UserAuthService', () => {
           email: 'admin@majal.test',
           phone: '+254700000001',
           password: passwordHash,
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: true,
         },
       });
@@ -47,7 +47,8 @@ describe('UserAuthService', () => {
       assert.deepEqual(result.user, {
         id: admin.id,
         email: 'admin@majal.test',
-        role: 'ADMIN',
+        role: 'OPERATOR',
+        operatorId: null,
       });
       const decoded = jwt.verify(result.token, TEST_SECRET) as jwt.JwtPayload;
       assert.equal(decoded.userId, admin.id);
@@ -62,7 +63,7 @@ describe('UserAuthService', () => {
           email: 'super@majal.test',
           phone: '+254700000002',
           password: passwordHash,
-          role: 'SUPER_ADMIN',
+          role: 'PLATFORM_ADMIN',
           isActive: true,
         },
       });
@@ -73,7 +74,7 @@ describe('UserAuthService', () => {
       });
 
       assert.equal(result.user.id, superAdmin.id);
-      assert.equal(result.user.role, 'SUPER_ADMIN');
+      assert.equal(result.user.role, 'PLATFORM_ADMIN');
       const decoded = jwt.verify(result.token, TEST_SECRET) as jwt.JwtPayload;
       assert.equal(decoded.userId, superAdmin.id);
     });
@@ -85,7 +86,7 @@ describe('UserAuthService', () => {
           email: 'disabled@majal.test',
           phone: '+254700000003',
           password: passwordHash,
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: false,
         },
       });
@@ -121,7 +122,7 @@ describe('UserAuthService', () => {
           email: 'admin@majal.test',
           phone: '+254700000005',
           password: passwordHash,
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: true,
         },
       });
@@ -130,7 +131,7 @@ describe('UserAuthService', () => {
           email: 'nopass@majal.test',
           phone: '+254700000006',
           password: null,
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: true,
         },
       });
@@ -157,7 +158,7 @@ describe('UserAuthService', () => {
           email: 'admin@majal.test',
           phone: '+254700000007',
           password: passwordHash,
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: true,
         },
       });
@@ -175,7 +176,7 @@ describe('UserAuthService', () => {
         data: {
           email: 'active@majal.test',
           phone: '+254700000008',
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: true,
         },
       });
@@ -187,7 +188,8 @@ describe('UserAuthService', () => {
         id: user.id,
         email: 'active@majal.test',
         phone: '+254700000008',
-        role: 'ADMIN',
+        role: 'OPERATOR',
+        operatorId: null,
       });
     });
 
@@ -195,7 +197,7 @@ describe('UserAuthService', () => {
       const user = await prisma.user.create({
         data: {
           phone: '+254700000009',
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: true,
         },
       });
@@ -216,7 +218,7 @@ describe('UserAuthService', () => {
       const inactiveUser = await prisma.user.create({
         data: {
           phone: '+254700000010',
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: false,
         },
       });
@@ -254,7 +256,7 @@ describe('UserAuthService', () => {
           email: 'lazy@majal.test',
           phone: '+254700000011',
           password: passwordHash,
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: true,
         },
       });
@@ -275,7 +277,7 @@ describe('UserAuthService', () => {
           email: 'profile@majal.test',
           phone: '+254700000012',
           password: passwordHash,
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: true,
         },
       });
@@ -286,7 +288,7 @@ describe('UserAuthService', () => {
       assert.equal(profile.id, user.id);
       assert.equal(profile.email, 'profile@majal.test');
       assert.equal(profile.phone, '+254700000012');
-      assert.equal(profile.role, 'ADMIN');
+      assert.equal(profile.role, 'OPERATOR');
       assert.ok(profile.createdAt instanceof Date);
       assert.equal((profile as any).password, undefined);
     });
@@ -322,7 +324,7 @@ describe('UserAuthService', () => {
         },
       });
       const plan = await prisma.plan.create({
-        data: {
+        data: { operatorId: 'op-1',
           name: 'Daily',
           price: 100,
           duration: 24,
@@ -332,7 +334,7 @@ describe('UserAuthService', () => {
       });
 
       await prisma.session.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: user.id,
           planId: plan.id,
           sessionToken: 'tok-mac-1',
@@ -343,7 +345,7 @@ describe('UserAuthService', () => {
         },
       });
       await prisma.session.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: user.id,
           planId: plan.id,
           sessionToken: 'tok-mac-2',
@@ -354,7 +356,7 @@ describe('UserAuthService', () => {
         },
       });
       await prisma.payment.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: user.id,
           planId: plan.id,
           amount: 100,
@@ -363,7 +365,7 @@ describe('UserAuthService', () => {
         },
       });
       await prisma.payment.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: user.id,
           planId: plan.id,
           amount: 100,
@@ -390,7 +392,7 @@ describe('UserAuthService', () => {
         },
       });
       const plan = await prisma.plan.create({
-        data: {
+        data: { operatorId: 'op-1',
           name: 'Hourly',
           price: 50,
           duration: 1,
@@ -400,7 +402,7 @@ describe('UserAuthService', () => {
       });
 
       await prisma.session.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: user.id,
           planId: plan.id,
           sessionToken: 'tok-older-session',
@@ -411,7 +413,7 @@ describe('UserAuthService', () => {
         },
       });
       await prisma.session.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: user.id,
           planId: plan.id,
           sessionToken: 'tok-newer-session',
@@ -422,7 +424,7 @@ describe('UserAuthService', () => {
         },
       });
       await prisma.payment.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: user.id,
           planId: plan.id,
           amount: 50,
@@ -431,7 +433,7 @@ describe('UserAuthService', () => {
         },
       });
       await prisma.payment.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: user.id,
           planId: plan.id,
           amount: 50,
@@ -464,7 +466,7 @@ describe('UserAuthService', () => {
         },
       });
       const plan = await prisma.plan.create({
-        data: {
+        data: { operatorId: 'op-1',
           name: 'Weekly',
           price: 500,
           duration: 168,
@@ -474,7 +476,7 @@ describe('UserAuthService', () => {
       });
 
       await prisma.session.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: user.id,
           planId: plan.id,
           sessionToken: 'tok-invalid-mac',
@@ -485,7 +487,7 @@ describe('UserAuthService', () => {
         },
       });
       await prisma.session.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: user.id,
           planId: plan.id,
           sessionToken: 'tok-blank-mac',
@@ -494,7 +496,7 @@ describe('UserAuthService', () => {
         },
       });
       await prisma.payment.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: user.id,
           planId: plan.id,
           amount: 500,
@@ -516,7 +518,7 @@ describe('UserAuthService', () => {
   describe('listUsers', () => {
     test('paginates users and includes active sessions and session/payment counts', async () => {
       const plan = await prisma.plan.create({
-        data: { name: '1hr', price: 20, duration: 1, dataLimit: '500MB', speedLimit: '5Mbps' },
+        data: { operatorId: 'op-1', name: '1hr', price: 20, duration: 1, dataLimit: '500MB', speedLimit: '5Mbps' },
       });
       const u1 = await prisma.user.create({
         data: {
@@ -541,7 +543,7 @@ describe('UserAuthService', () => {
       });
 
       await prisma.session.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: u2.id,
           planId: plan.id,
           sessionToken: 'u2-active',
@@ -549,7 +551,7 @@ describe('UserAuthService', () => {
         },
       });
       await prisma.session.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: u2.id,
           planId: plan.id,
           sessionToken: 'u2-expired',
@@ -557,7 +559,7 @@ describe('UserAuthService', () => {
         },
       });
       await prisma.payment.create({
-        data: { userId: u2.id, planId: plan.id, amount: 20, status: 'COMPLETED' },
+        data: { operatorId: 'op-1', userId: u2.id, planId: plan.id, amount: 20, status: 'COMPLETED' },
       });
 
       const page1 = await service.listUsers({ page: 1, limit: 2 });
@@ -711,7 +713,7 @@ describe('UserAuthService', () => {
         data: { phone: '+254700004002', role: 'CUSTOMER', isActive: false },
       });
       const historical = await prisma.session.create({
-        data: {
+        data: { operatorId: 'op-1',
           userId: user.id,
           sessionToken: 'historical-terminated',
           status: 'TERMINATED',

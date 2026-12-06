@@ -7,31 +7,99 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model User {
-  id          String   @id @default(uuid())
-  email       String?  @unique
-  phone       String   @unique
-  password    String?
-  role        String   @default("CUSTOMER")
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+model Operator {
+  id                       String   @id @default(uuid())
+  name                     String
+  slug                     String   @unique
+  supportPhone             String?
+  logoUrl                  String?
+  freeTrialEnabled         Boolean  @default(true)
+  freeTrialDurationMinutes Int      @default(10)
+  maxRouters               Int      @default(5)
+  billingExempt            Boolean  @default(false)
+  subscriptionStatus       String   @default("TRIAL")
+  trialEndsAt              DateTime?
+  subscriptionExpiresAt    DateTime?
+  graceEndsAt              DateTime?
+  reminderMilestonesSent   String[] @default([])
+  activePaymentProvider    String?
+  encryptedPaymentConfig   String?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
 
-  sessions    Session[]
-  payments    Payment[]
-  
+  users                User[]
+  routers              Router[]
+  plans                Plan[]
+  sessions             Session[]
+  payments             Payment[]
+  subscriptionPayments SubscriptionPayment[]
+
+  @@map("operators")
+}
+
+model SubscriptionPayment {
+  id                String    @id @default(uuid())
+  operatorId        String
+  amount            Float
+  status            String    @default("PENDING")
+  providerReference String?   @unique
+  checkoutUrl       String?
+  periodDays        Int       @default(30)
+  paidAt            DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  operator Operator @relation(fields: [operatorId], references: [id])
+
+  @@index([operatorId])
+  @@map("subscription_payments")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model User {
+  id         String   @id @default(uuid())
+  operatorId String?
+  email      String?  @unique
+  phone      String
+  password   String?
+  role       String   @default("CUSTOMER")
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  operator            Operator?            @relation(fields: [operatorId], references: [id])
+  sessions            Session[]
+  payments            Payment[]
+  passwordResetTokens PasswordResetToken[]
+
+  @@unique([operatorId, phone])
+  @@index([operatorId])
   @@map("users")
 }
 
 model Router {
-  id          String   @id @default(uuid())
-  name        String
-  location    String
-  host        String
-  port        Int      @default(8728)
-  username    String
-  password    String
-  isActive    Boolean  @default(true)
+  id           String    @id @default(uuid())
+  operatorId   String
+  name         String
+  location     String
+  host         String
+  port         Int       @default(8728)
+  username     String
+  password     String
+  isActive     Boolean   @default(true)
   wgPublicKey  String?
   wgPrivateKey String?
   wgTunnelIp   String?
@@ -41,71 +109,85 @@ model Router {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  plans       Plan[]
-  sessions    Session[]
+  operator Operator  @relation(fields: [operatorId], references: [id])
+  plans    Plan[]
+  sessions Session[]
 
+  @@index([operatorId])
   @@map("routers")
 }
 
 model Plan {
   id          String   @id @default(uuid())
+  operatorId  String
   name        String
   description String?
   price       Float
-  duration    Int      // in hours
-  dataLimit   String   // e.g., "1GB", "unlimited"
-  speedLimit  String   // e.g., "10Mbps"
+  duration    Int
+  dataLimit   String
+  speedLimit  String
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  routerId    String?
-  router      Router?  @relation(fields: [routerId], references: [id])
+  routerId String?
+  operator Operator @relation(fields: [operatorId], references: [id])
+  router   Router?  @relation(fields: [routerId], references: [id])
 
-  sessions    Session[]
-  payments    Payment[]
-  
+  sessions Session[]
+  payments Payment[]
+
+  @@index([operatorId])
+  @@index([operatorId, routerId])
   @@map("plans")
 }
 
 model Session {
-  id              String        @id @default(uuid())
-  userId          String?
-  planId          String?
-  routerId        String?
-  macAddress      String?
-  ipAddress       String?
-  phone           String?
-  email           String?
-  startTime       DateTime      @default(now())
-  endTime         DateTime?
-  status          String        @default("ACTIVE")
-  sessionToken    String        @unique
-  isTrial         Boolean       @default(false)
-  wasTrial        Boolean       @default(false)
-  
-  user   User?   @relation(fields: [userId], references: [id])
-  plan   Plan?   @relation(fields: [planId], references: [id])
-  router Router? @relation(fields: [routerId], references: [id])
-  
+  id           String    @id @default(uuid())
+  operatorId   String
+  userId       String?
+  planId       String?
+  routerId     String?
+  macAddress   String?
+  ipAddress    String?
+  phone        String?
+  email        String?
+  startTime    DateTime  @default(now())
+  endTime      DateTime?
+  status       String    @default("ACTIVE")
+  sessionToken String    @unique
+  isTrial      Boolean   @default(false)
+  wasTrial     Boolean   @default(false)
+
+  operator Operator @relation(fields: [operatorId], references: [id])
+  user     User?    @relation(fields: [userId], references: [id])
+  plan     Plan?    @relation(fields: [planId], references: [id])
+  router   Router?  @relation(fields: [routerId], references: [id])
+
+  @@index([operatorId])
+  @@index([operatorId, macAddress, startTime])
   @@map("sessions")
 }
 
 model Payment {
-  id                String        @id @default(uuid())
+  id                String   @id @default(uuid())
+  operatorId        String
   userId            String
   planId            String
   amount            Float
-  paymentReference  String?       @unique
-  checkoutRequestId String?       @unique
-  status            String        @default("PENDING")
-  paymentMethod     String        @default("BACHS")
+  paymentReference  String?  @unique
+  checkoutRequestId String?  @unique
+  status            String   @default("PENDING")
+  paymentMethod     String   @default("BACHS")
   macAddress        String?
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
-  
-  user User @relation(fields: [userId], references: [id])
-  plan Plan @relation(fields: [planId], references: [id])
-  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  operator Operator @relation(fields: [operatorId], references: [id])
+  user     User     @relation(fields: [userId], references: [id])
+  plan     Plan     @relation(fields: [planId], references: [id])
+
+  @@index([operatorId])
+  @@index([operatorId, status, createdAt])
   @@map("payments")
 }

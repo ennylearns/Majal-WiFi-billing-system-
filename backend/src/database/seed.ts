@@ -13,23 +13,37 @@ async function main() {
 
   const hashedPassword = await bcrypt.hash(rawPassword, 10);
 
+  const majalOperator = await prisma.operator.upsert({
+    where: { slug: 'majal' },
+    update: {},
+    create: {
+      name: 'MAJAL ISP',
+      slug: 'majal',
+      billingExempt: true,
+      subscriptionStatus: 'ACTIVE',
+    },
+  });
+
   const admin = await prisma.user.upsert({
     where: { email },
     update: {
       password: hashedPassword,
-      role: 'ADMIN',
+      role: 'PLATFORM_ADMIN',
+      operatorId: null,
       isActive: true,
     },
     create: {
       email,
       phone: '+2340000000000',
       password: hashedPassword,
-      role: 'ADMIN',
+      role: 'PLATFORM_ADMIN',
+      operatorId: null,
       isActive: true,
     },
   });
 
-  console.log('✅ Admin user ready:', admin.email);
+  console.log('✅ Operator ready:', majalOperator.slug);
+  console.log('✅ Platform Admin user ready:', admin.email);
   console.log('🎉 Database seeded successfully!');
 }
 

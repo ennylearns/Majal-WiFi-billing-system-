@@ -14,6 +14,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
   let server: http.Server;
   let baseUrl: string;
   let testPlanId: string;
+  let testOperatorId: string;
   const originalEnv = { ...process.env };
   let origConnect: any;
   let origClose: any;
@@ -60,8 +61,14 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     const port = (server.address() as AddressInfo).port;
     baseUrl = `http://127.0.0.1:${port}/api/public`;
 
+    const operator = await prisma.operator.create({
+      data: { name: 'Public Test Op', slug: `public-op-${Date.now()}` },
+    });
+    testOperatorId = operator.id;
+
     const router = await prisma.router.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Public Test Router',
         location: 'Test Zone',
         host: '10.250.0.10',
@@ -73,6 +80,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     });
     const plan = await prisma.plan.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Public Test Plan',
         price: 20,
         duration: 1,
@@ -141,6 +149,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
 
     const payment = await prisma.payment.create({
       data: {
+        operatorId: testOperatorId,
         userId: user.id,
         planId: testPlanId,
         amount: 20,
@@ -204,6 +213,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
 
     await prisma.payment.create({
       data: {
+        operatorId: testOperatorId,
         userId: user.id,
         planId: testPlanId,
         amount: 20,
@@ -232,6 +242,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
 
     await prisma.payment.create({
       data: {
+        operatorId: testOperatorId,
         userId: user.id,
         planId: testPlanId,
         amount: 20,
@@ -243,6 +254,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
 
     const existingSession = await prisma.session.create({
       data: {
+        operatorId: testOperatorId,
         userId: user.id,
         planId: testPlanId,
         sessionToken: 'token_' + Date.now(),
@@ -367,6 +379,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
   test('GET /api/public/routers returns active routers without exposing credentials', async () => {
     const activeRouter = await prisma.router.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Public Test Active Router',
         location: 'Downtown Branch',
         host: '192.168.10.1',
@@ -379,6 +392,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
 
     const inactiveRouter = await prisma.router.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Public Test Inactive Router',
         location: 'Old Branch',
         host: '192.168.10.2',
@@ -409,6 +423,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
   test('GET /api/public/plans filters by routerId and router query params', async () => {
     const routerA = await prisma.router.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Router Alpha',
         location: 'North Zone',
         host: '10.0.1.1',
@@ -421,6 +436,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
 
     const routerB = await prisma.router.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Router Beta',
         location: 'South Zone',
         host: '10.0.2.1',
@@ -433,6 +449,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
 
     const planA = await prisma.plan.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Plan Alpha Only',
         price: 30,
         duration: 2,
@@ -445,6 +462,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
 
     const planB = await prisma.plan.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Plan Beta Only',
         price: 60,
         duration: 5,

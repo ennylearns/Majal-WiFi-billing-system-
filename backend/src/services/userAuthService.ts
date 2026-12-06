@@ -9,7 +9,7 @@ import defaultSessionService, {
   normalizeMac,
 } from './sessionService';
 
-const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN'];
+const ADMIN_ROLES = ['OPERATOR', 'PLATFORM_ADMIN'];
 const DEFAULT_JWT_EXPIRES_IN = '7d';
 
 export class AuthConfigurationError extends Error {
@@ -66,6 +66,7 @@ export interface AuthenticatedUser {
   email?: string | null;
   phone: string;
   role: string;
+  operatorId: string | null;
 }
 
 export interface AdminLoginInput {
@@ -78,6 +79,7 @@ export interface AdminLoginResult {
     id: string;
     email: string | null;
     role: string;
+    operatorId: string | null;
   };
   token: string;
 }
@@ -87,6 +89,7 @@ export interface UserProfile {
   email: string | null;
   phone: string;
   role: string;
+  operatorId: string | null;
   createdAt: Date;
 }
 
@@ -94,6 +97,7 @@ export interface ListUsersInput {
   page?: number;
   limit?: number;
   search?: string;
+  operatorId?: string;
 }
 
 export type UserListItem = User & {
@@ -198,9 +202,13 @@ export class UserAuthService {
     };
   }
 
-  private issueToken(userId: string): string {
+  private issueToken(user: { id: string; role: string; operatorId: string | null }): string {
     const { jwtSecret, jwtExpiresIn } = this.resolveJwtConfig();
-    return jwt.sign({ userId }, jwtSecret, { expiresIn: jwtExpiresIn } as jwt.SignOptions);
+    return jwt.sign(
+      { userId: user.id, role: user.role, operatorId: user.operatorId },
+      jwtSecret,
+      { expiresIn: jwtExpiresIn } as jwt.SignOptions
+    );
   }
 
   async verifyToken(token: string): Promise<AuthenticatedUser> {
@@ -222,6 +230,7 @@ export class UserAuthService {
       email: string | null;
       phone: string;
       role: string;
+      operatorId: string | null;
       isActive: boolean;
     } | null;
 
@@ -233,6 +242,7 @@ export class UserAuthService {
           email: true,
           phone: true,
           role: true,
+          operatorId: true,
           isActive: true,
         },
       });
@@ -249,6 +259,7 @@ export class UserAuthService {
       email: user.email,
       phone: user.phone,
       role: user.role,
+      operatorId: user.operatorId ?? null,
     };
   }
 
@@ -266,13 +277,18 @@ export class UserAuthService {
       throw new InvalidCredentialsError('Invalid credentials');
     }
 
-    const token = this.issueToken(user.id);
+    const token = this.issueToken({
+      id: user.id,
+      role: user.role,
+      operatorId: user.operatorId ?? null,
+    });
 
     return {
       user: {
         id: user.id,
         email: user.email,
         role: user.role,
+        operatorId: user.operatorId ?? null,
       },
       token,
     };
@@ -286,6 +302,7 @@ export class UserAuthService {
         email: true,
         phone: true,
         role: true,
+        operatorId: true,
         createdAt: true,
       },
     });
@@ -303,14 +320,16 @@ export class UserAuthService {
     const skip = (page - 1) * limit;
     const search = input.search?.trim();
 
-    const where = search
-      ? {
-          OR: [
-            { phone: { contains: search, mode: 'insensitive' as const } },
-            { email: { contains: search, mode: 'insensitive' as const } },
-          ],
-        }
-      : {};
+    const where: any = {};
+    if (input.operatorId) {
+      where.operatorId = input.operatorId;
+    }
+    if (search) {
+      where.OR = [
+        { phone: { contains: search, mode: 'insensitive' as const } },
+        { email: { contains: search, mode: 'insensitive' as const } },
+      ];
+    }
 
     const [users, total] = await Promise.all([
       this.prisma.user.findMany({
@@ -345,27 +364,30 @@ export class UserAuthService {
     };
   }
 
-  private async requireUser(userId: string) {
+  private async requireUser(userId: string, operatorId?: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
+    if (!user || (operatorId && user.operatorId !== operatorId)) {
       throw new UserNotFoundError('User not found');
     }
     return user;
   }
 
-  async listUserSessions(userId: string): Promise<UserSessionSummary[]> {
-    await this.requireUser(userId);
+  async listUserSessions(userId: string, operatorId?: string): Promise<UserSessionSummary[]> {
+    await this.requireUser(userId, operatorId);
     return this.sessionCollaborator.listUserSessions(userId);
   }
 
-  async terminateUserSessions(userId: string): Promise<TerminateUserSessionsResult> {
-    await this.requireUser(userId);
+  async terminateUserSessions(
+    userId: string,
+    operatorId?: string
+  ): Promise<TerminateUserSessionsResult> {
+    await this.requireUser(userId, operatorId);
     const terminatedCount = await this.sessionCollaborator.terminateActiveSessions(userId);
     return { terminatedCount };
   }
 
-  async toggleUserActive(userId: string): Promise<ToggleUserActiveResult> {
-    const user = await this.requireUser(userId);
+  async toggleUserActive(userId: string, operatorId?: string): Promise<ToggleUserActiveResult> {
+    const user = await this.requireUser(userId, operatorId);
     const nextIsActive = !user.isActive;
 
     const updatedUser = await this.prisma.user.update({
@@ -426,8 +448,8 @@ export class UserAuthService {
     }
   }
 
-  async getUserMacBindings(userId: string): Promise<MacBinding[]> {
-    await this.requireUser(userId);
+  async getUserMacBindings(userId: string, operatorId?: string): Promise<MacBinding[]> {
+    await this.requireUser(userId, operatorId);
 
     const [sessions, payments] = await Promise.all([
       this.prisma.session.findMany({

@@ -16,6 +16,7 @@ describe('Public Trial Routes - /api/public/trial', () => {
   let server: http.Server;
   let baseUrl: string;
   let testRouterId: string;
+  let testOperatorId: string;
 
   before(async () => {
     fakeHotspot = new FakeHotspot();
@@ -36,10 +37,16 @@ describe('Public Trial Routes - /api/public/trial', () => {
     const port = (server.address() as AddressInfo).port;
     baseUrl = `http://127.0.0.1:${port}/api/public/trial`;
 
+    const operator = await prisma.operator.create({
+      data: { name: 'Trial Op', slug: `trial-op-${Date.now()}` },
+    });
+    testOperatorId = operator.id;
+
     let router = await prisma.router.findFirst({ where: { isActive: true } });
     if (!router) {
       router = await prisma.router.create({
         data: {
+          operatorId: testOperatorId,
           name: 'Trial Test Router',
           location: 'Test Zone',
           host: '10.250.0.1',
@@ -193,6 +200,7 @@ describe('Public Trial Routes - /api/public/trial', () => {
     if (!paidPlan) {
       paidPlan = await prisma.plan.create({
         data: {
+          operatorId: testOperatorId,
           name: '1 Hour Fast Pass',
           price: 20,
           duration: 1,

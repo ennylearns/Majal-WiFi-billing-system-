@@ -40,28 +40,36 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     const port = (server.address() as AddressInfo).port;
     baseUrl = `http://127.0.0.1:${port}/api/admin`;
 
+    const operator = await prisma.operator.create({
+      data: { name: 'Users Test Op', slug: `users-op-${Date.now()}` },
+    });
+    const testOperatorId = operator.id;
+
     const adminUser = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: `+254700${Math.floor(100000 + Math.random() * 900000)}`,
-        role: 'ADMIN',
+        role: 'OPERATOR',
         isActive: true,
       },
     });
     adminUserId = adminUser.id;
-    adminToken = jwt.sign({ userId: adminUser.id }, JWT_SECRET);
+    adminToken = jwt.sign({ userId: adminUser.id, role: 'OPERATOR', operatorId: testOperatorId }, JWT_SECRET);
 
     const customerUser = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: `+254711${Math.floor(100000 + Math.random() * 900000)}`,
         role: 'CUSTOMER',
         isActive: true,
       },
     });
     customerUserId = customerUser.id;
-    customerToken = jwt.sign({ userId: customerUser.id }, JWT_SECRET);
+    customerToken = jwt.sign({ userId: customerUser.id, role: 'CUSTOMER', operatorId: testOperatorId }, JWT_SECRET);
 
     const targetUser = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: `+254722${Math.floor(100000 + Math.random() * 900000)}`,
         role: 'CUSTOMER',
         isActive: true,
@@ -121,6 +129,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
   test('POST /api/admin/users/:id/terminate-sessions sets all ACTIVE sessions to TERMINATED and returns count', async () => {
     await prisma.session.create({
       data: {
+        operatorId: (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!,
         userId: targetUserId,
         sessionToken: `token_active_1_${Date.now()}`,
         status: 'ACTIVE',
@@ -129,6 +138,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     });
     await prisma.session.create({
       data: {
+        operatorId: (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!,
         userId: targetUserId,
         sessionToken: `token_active_2_${Date.now()}`,
         status: 'ACTIVE',
@@ -137,6 +147,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     });
     await prisma.session.create({
       data: {
+        operatorId: (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!,
         userId: targetUserId,
         sessionToken: `token_expired_${Date.now()}`,
         status: 'EXPIRED',
@@ -192,8 +203,10 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
   });
 
   test('GET /api/admin/users/:id/sessions returns session history with plan name, start time, status, duration', async () => {
+    const opId = (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!;
     const plan = await prisma.plan.create({
       data: {
+        operatorId: opId,
         name: 'Super 1hr Plan',
         price: 50,
         duration: 1,
@@ -204,6 +217,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
 
     await prisma.session.create({
       data: {
+        operatorId: opId,
         userId: targetUserId,
         planId: plan.id,
         sessionToken: `token_hist_${Date.now()}`,
@@ -253,8 +267,10 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
   });
 
   test('GET /api/admin/users/:id/mac-bindings deduplicates mixed-format MACs across sessions and payments and retains latest lastSeen and metadata', async () => {
+    const opId = (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!;
     const macTestUser = await prisma.user.create({
       data: {
+        operatorId: opId,
         phone: `+254733${Math.floor(100000 + Math.random() * 900000)}`,
         role: 'CUSTOMER',
         isActive: true,
@@ -262,6 +278,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     });
     const plan = await prisma.plan.create({
       data: {
+        operatorId: opId,
         name: 'MAC Test Plan',
         price: 100,
         duration: 24,
@@ -272,6 +289,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
 
     await prisma.session.create({
       data: {
+        operatorId: opId,
         userId: macTestUser.id,
         planId: plan.id,
         sessionToken: `tok_mac_old_${Date.now()}`,
@@ -283,6 +301,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     });
     await prisma.session.create({
       data: {
+        operatorId: opId,
         userId: macTestUser.id,
         planId: plan.id,
         sessionToken: `tok_mac_new_${Date.now()}`,
@@ -294,6 +313,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     });
     await prisma.payment.create({
       data: {
+        operatorId: opId,
         userId: macTestUser.id,
         planId: plan.id,
         amount: 100,
@@ -357,6 +377,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
   test('GET /api/admin/users?page=1&limit=10 returns 200 and user list when user has active session', async () => {
     await prisma.session.create({
       data: {
+        operatorId: (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!,
         userId: targetUserId,
         sessionToken: `token_active_for_get_users_${Date.now()}`,
         status: 'ACTIVE',
@@ -375,11 +396,13 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
   });
 
   test('GET /api/admin/users supports search by phone/email, pagination metadata, and session/payment counts', async () => {
+    const opId = (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!;
     const plan = await prisma.plan.create({
-      data: { name: 'Search Plan', price: 30, duration: 1, dataLimit: '1GB', speedLimit: '5Mbps' },
+      data: { operatorId: opId, name: 'Search Plan', price: 30, duration: 1, dataLimit: '1GB', speedLimit: '5Mbps' },
     });
     const searchable = await prisma.user.create({
       data: {
+        operatorId: opId,
         phone: '+254799555001',
         email: 'findme@majal.test',
         role: 'CUSTOMER',
@@ -388,6 +411,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     });
     await prisma.session.create({
       data: {
+        operatorId: opId,
         userId: searchable.id,
         planId: plan.id,
         sessionToken: `search_active_${Date.now()}`,
@@ -396,6 +420,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     });
     await prisma.session.create({
       data: {
+        operatorId: opId,
         userId: searchable.id,
         planId: plan.id,
         sessionToken: `search_hist_${Date.now()}`,
@@ -404,6 +429,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     });
     await prisma.payment.create({
       data: {
+        operatorId: opId,
         userId: searchable.id,
         planId: plan.id,
         amount: 30,
@@ -453,8 +479,10 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
   });
 
   test('POST /api/admin/users/:id/toggle-active kill-switch terminates active sessions on deactivation and preserves history on reactivation', async () => {
+    const opId = (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!;
     const user = await prisma.user.create({
       data: {
+        operatorId: opId,
         phone: '+254788123456',
         role: 'CUSTOMER',
         isActive: true,
@@ -462,6 +490,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     });
     const activeSession = await prisma.session.create({
       data: {
+        operatorId: opId,
         userId: user.id,
         sessionToken: `killswitch_active_${Date.now()}`,
         status: 'ACTIVE',
@@ -469,6 +498,7 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     });
     const expiredSession = await prisma.session.create({
       data: {
+        operatorId: opId,
         userId: user.id,
         sessionToken: `killswitch_expired_${Date.now()}`,
         status: 'EXPIRED',
@@ -507,11 +537,14 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
 
   test('createAdminRouter delegates user session operations through injected userAuthService collaborator', async () => {
     const localPrisma = createMockPrisma();
+    const localOp = await localPrisma.operator.create({
+      data: { name: 'Local Op', slug: `local-op-${Date.now()}` },
+    });
     const admin = await localPrisma.user.create({
-      data: { phone: '+254700999001', role: 'ADMIN', isActive: true },
+      data: { operatorId: localOp.id, phone: '+254700999001', role: 'OPERATOR', isActive: true },
     });
     const customer = await localPrisma.user.create({
-      data: { phone: '+254700999002', role: 'CUSTOMER', isActive: true },
+      data: { operatorId: localOp.id, phone: '+254700999002', role: 'CUSTOMER', isActive: true },
     });
     const collaboratorCalls: string[] = [];
     const collaborator: UserSessionCollaborator = {

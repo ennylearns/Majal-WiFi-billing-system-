@@ -49,10 +49,37 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
 
 router.use('/payment', paymentsRouter);
 
+  const resolvePublicOperatorId = async (req: Request): Promise<string | null | undefined> => {
+    const slug = typeof req.query.slug === 'string' ? req.query.slug.trim() : '';
+    const operatorId = typeof req.query.operatorId === 'string' ? req.query.operatorId.trim() : '';
+
+    if (operatorId) {
+      return operatorId;
+    }
+
+    if (slug) {
+      const operator = await prisma.operator.findUnique({
+        where: { slug },
+        select: { id: true },
+      });
+      return operator ? operator.id : null;
+    }
+
+    return undefined;
+  };
+
 router.get('/routers', async (req: Request, res: Response) => {
   try {
+    const operatorId = await resolvePublicOperatorId(req);
+    if (operatorId === null) {
+      return res.json({ success: true, data: [] });
+    }
+
     const routers = await prisma.router.findMany({
-      where: { isActive: true },
+      where: {
+        isActive: true,
+        ...(operatorId ? { operatorId } : {}),
+      },
       select: {
         id: true,
         name: true,
@@ -70,15 +97,25 @@ router.get('/routers', async (req: Request, res: Response) => {
 router.get('/plans', async (req: Request, res: Response) => {
   try {
     const { routerId, router: routerQuery } = req.query;
+    const operatorId = await resolvePublicOperatorId(req);
+    if (operatorId === null) {
+      return res.json({ success: true, data: [] });
+    }
 
-    const where: any = { isActive: true };
+    const where: any = {
+      isActive: true,
+      ...(operatorId ? { operatorId } : {}),
+    };
 
     if (typeof routerId === 'string' && routerId.trim() !== '') {
       where.routerId = routerId.trim();
     } else if (typeof routerQuery === 'string' && routerQuery.trim() !== '') {
       const q = routerQuery.trim().toLowerCase();
       const activeRouters = await prisma.router.findMany({
-        where: { isActive: true },
+        where: {
+          isActive: true,
+          ...(operatorId ? { operatorId } : {}),
+        },
         select: { id: true, name: true, location: true }
       });
 
@@ -155,7 +192,21 @@ router.get('/trial/status', async (req: Request, res: Response) => {
       });
     }
 
-    const status = await sessionService.getTrialStatus(rawMac);
+    let operatorId = await resolvePublicOperatorId(req);
+    if (operatorId === null) {
+      operatorId = undefined;
+    }
+
+    const routerId = typeof req.query.routerId === 'string' ? req.query.routerId.trim() : '';
+    if (!operatorId && routerId) {
+      const targetRouter = await prisma.router.findUnique({
+        where: { id: routerId },
+        select: { operatorId: true },
+      });
+      operatorId = targetRouter?.operatorId;
+    }
+
+    const status = await sessionService.getTrialStatus(rawMac, operatorId);
     return res.json({ success: true, data: status });
   } catch (error: any) {
     console.error('Trial status error:', error);
