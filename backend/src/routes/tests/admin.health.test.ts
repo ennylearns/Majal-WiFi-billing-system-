@@ -46,7 +46,7 @@ describe('Admin Health Endpoint (GET /api/admin/health)', () => {
     const adminUser = await prisma.user.create({
       data: {
         phone: `+254700${Math.floor(100000 + Math.random() * 900000)}`,
-        role: 'ADMIN',
+        role: 'PLATFORM_ADMIN',
         isActive: true,
       },
     });

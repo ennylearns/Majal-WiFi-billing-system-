@@ -158,6 +158,32 @@ describe('adminAuthModule', () => {
     })
     expect(auth.getToken()).toBe('jwt-sa')
 
+    const operatorUser = makeUser({ id: 'op-1', role: 'OPERATOR', operatorId: 'op-tenant-1' })
+    const platformAdmin = makeUser({ id: 'pa-1', role: 'PLATFORM_ADMIN', operatorId: null })
+    const operatorAuth = createAdminAuthModule({
+      transport: createFakeTransport(),
+      storage: createFakeStorage({
+        token: 'jwt-op',
+        userJson: JSON.stringify(operatorUser),
+        lastVerifiedRaw: String(1_700_000_000_000),
+      }),
+      clock,
+    })
+    await operatorAuth.initialize()
+    expect(operatorAuth.getSnapshot().isAdmin).toBe(true)
+
+    const platformAuth = createAdminAuthModule({
+      transport: createFakeTransport(),
+      storage: createFakeStorage({
+        token: 'jwt-pa',
+        userJson: JSON.stringify(platformAdmin),
+        lastVerifiedRaw: String(1_700_000_000_000),
+      }),
+      clock,
+    })
+    await platformAuth.initialize()
+    expect(platformAuth.getSnapshot().isAdmin).toBe(true)
+
     const customer = makeUser({ id: 'cust-1', role: 'CUSTOMER' })
     const customerStorage = createFakeStorage({
       token: 'jwt-cust',

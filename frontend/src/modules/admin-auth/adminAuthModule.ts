@@ -33,7 +33,12 @@ function readErrorMessage(error: unknown, fallback: string): string {
 }
 
 function isAdminRole(role: User['role'] | undefined): boolean {
-  return role === 'ADMIN' || role === 'SUPER_ADMIN'
+  return (
+    role === 'OPERATOR' ||
+    role === 'PLATFORM_ADMIN' ||
+    role === 'ADMIN' ||
+    role === 'SUPER_ADMIN'
+  )
 }
 
 function buildSnapshot(user: User | null, loading: boolean): AdminAuthSnapshot {

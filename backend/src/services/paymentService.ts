@@ -49,6 +49,7 @@ export interface ListPaymentsParams {
   startDate?: Date | string;
   endDate?: Date | string;
   search?: string;
+  operatorId?: string;
 }
 
 export interface ListPaymentsResult {
@@ -111,7 +112,11 @@ export class PaymentService {
       throw new Error('Plan not found or inactive');
     }
 
-    const user = await this.resolveOrCreateGuest({ phone, email });
+    const user = await this.resolveOrCreateGuest({
+      phone,
+      email,
+      operatorId: plan.operatorId,
+    });
 
     const resolvedPhone = phone ?? user.phone ?? '';
     const gatewayEmail =
@@ -123,6 +128,7 @@ export class PaymentService {
 
     const payment = await this.prisma.payment.create({
       data: {
+        operatorId: plan.operatorId,
         userId: user.id,
         planId,
         amount,
@@ -476,6 +482,10 @@ export class PaymentService {
 
     const where: any = {};
 
+    if (params.operatorId) {
+      where.operatorId = params.operatorId;
+    }
+
     if (params.status) {
       where.status = params.status;
     }
@@ -512,6 +522,8 @@ export class PaymentService {
       };
     }
 
+    const baseOperatorWhere = params.operatorId ? { operatorId: params.operatorId } : {};
+
     const [payments, total, revenueAgg, totalCount, pendingCount, failedCount] = await Promise.all([
       this.prisma.payment.findMany({
         where,
@@ -534,12 +546,12 @@ export class PaymentService {
       }),
       this.prisma.payment.count({ where }),
       this.prisma.payment.aggregate({
-        where: { status: 'COMPLETED' },
+        where: { ...baseOperatorWhere, status: 'COMPLETED' },
         _sum: { amount: true },
       }),
-      this.prisma.payment.count(),
-      this.prisma.payment.count({ where: { status: 'PENDING' } }),
-      this.prisma.payment.count({ where: { status: 'FAILED' } }),
+      this.prisma.payment.count({ where: baseOperatorWhere }),
+      this.prisma.payment.count({ where: { ...baseOperatorWhere, status: 'PENDING' } }),
+      this.prisma.payment.count({ where: { ...baseOperatorWhere, status: 'FAILED' } }),
     ]);
 
     return {
@@ -562,8 +574,9 @@ export class PaymentService {
   private async resolveOrCreateGuest(contact: {
     phone?: string;
     email?: string;
+    operatorId: string;
   }): Promise<ResolvedUser> {
-    const { phone, email } = contact;
+    const { phone, email, operatorId } = contact;
 
     const orClauses: any[] = [];
     if (phone) orClauses.push({ phone });
@@ -571,7 +584,7 @@ export class PaymentService {
 
     if (orClauses.length > 0) {
       const existing = await this.prisma.user.findFirst({
-        where: { OR: orClauses },
+        where: { operatorId, OR: orClauses },
         select: { id: true, email: true, phone: true },
       });
       if (existing) return existing;
@@ -582,6 +595,7 @@ export class PaymentService {
 
     return this.prisma.user.create({
       data: {
+        operatorId,
         phone: syntheticPhone,
         email: email ?? undefined,
         role: 'CUSTOMER',

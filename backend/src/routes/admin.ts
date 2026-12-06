@@ -42,8 +42,34 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
 
   const router = express.Router();
 
+  const resolveScopedOperatorId = (req: AuthRequest): string | undefined => {
+    if (req.user?.role === 'OPERATOR') {
+      return req.user.operatorId ?? undefined;
+    }
+    if (typeof req.query.operatorId === 'string' && req.query.operatorId.trim() !== '') {
+      return req.query.operatorId.trim();
+    }
+    return req.user?.operatorId ?? undefined;
+  };
+
+  const resolveRequiredCreateOperatorId = (req: AuthRequest): string | null => {
+    if (req.user?.role === 'OPERATOR') {
+      return req.user.operatorId ?? null;
+    }
+    if (typeof req.body?.operatorId === 'string' && req.body.operatorId.trim() !== '') {
+      return req.body.operatorId.trim();
+    }
+    return req.user?.operatorId ?? null;
+  };
+
   router.use(authenticate);
-  router.use(requireRole(['ADMIN', 'SUPER_ADMIN']));
+  router.use(requireRole(['OPERATOR', 'PLATFORM_ADMIN']));
+  router.use((req: AuthRequest, res: Response, next) => {
+    if (req.user?.role === 'OPERATOR' && !req.user.operatorId) {
+      return res.status(403).json({ success: false, error: 'Operator tenant assignment required' });
+    }
+    next();
+  });
 
 router.get('/health', async (req: AuthRequest, res: Response) => {
   try {
@@ -60,6 +86,9 @@ router.get('/health', async (req: AuthRequest, res: Response) => {
 
 router.get('/dashboard', async (req: AuthRequest, res: Response) => {
   try {
+    const operatorId = resolveScopedOperatorId(req);
+    const tenantWhere = operatorId ? { operatorId } : {};
+
     const [
       totalUsers,
       activeUsers,
@@ -68,14 +97,15 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
       activeSessions,
       totalSessions
     ] = await Promise.all([
-      prisma.user.count({ where: { role: 'CUSTOMER' } }),
-      prisma.user.count({ where: { role: 'CUSTOMER', isActive: true } }),
+      prisma.user.count({ where: { ...tenantWhere, role: 'CUSTOMER' } }),
+      prisma.user.count({ where: { ...tenantWhere, role: 'CUSTOMER', isActive: true } }),
       prisma.payment.aggregate({
-        where: { status: 'COMPLETED' },
+        where: { ...tenantWhere, status: 'COMPLETED' },
         _sum: { amount: true }
       }),
       prisma.payment.aggregate({
         where: {
+          ...tenantWhere,
           status: 'COMPLETED',
           createdAt: {
             gte: new Date(new Date().setHours(0, 0, 0, 0))
@@ -83,8 +113,8 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
         },
         _sum: { amount: true }
       }),
-      prisma.session.count({ where: { status: 'ACTIVE' } }),
-      prisma.session.count()
+      prisma.session.count({ where: { ...tenantWhere, status: 'ACTIVE' } }),
+      prisma.session.count({ where: tenantWhere })
     ]);
 
     res.json({
@@ -109,7 +139,9 @@ router.get('/users', async (req: AuthRequest, res: Response) => {
     const limit = req.query.limit !== undefined ? Number(req.query.limit) : 20;
     const search = typeof req.query.search === 'string' ? req.query.search : undefined;
 
-    const result = await userAuthService.listUsers({ page, limit, search });
+    const operatorId = resolveScopedOperatorId(req);
+
+    const result = await userAuthService.listUsers({ page, limit, search, operatorId });
 
     res.json({
       success: true,
@@ -130,7 +162,10 @@ function handleUserActionError(res: Response, error: unknown, fallbackMessage: s
 
 router.get('/users/:id/sessions', async (req: AuthRequest, res: Response) => {
   try {
-    const sessions = await userAuthService.listUserSessions(req.params.id);
+    const sessions = await userAuthService.listUserSessions(
+      req.params.id,
+      resolveScopedOperatorId(req)
+    );
     res.json({ success: true, data: sessions });
   } catch (error) {
     handleUserActionError(res, error, 'Failed to get user sessions');
@@ -139,7 +174,10 @@ router.get('/users/:id/sessions', async (req: AuthRequest, res: Response) => {
 
 router.post('/users/:id/terminate-sessions', async (req: AuthRequest, res: Response) => {
   try {
-    const { terminatedCount } = await userAuthService.terminateUserSessions(req.params.id);
+    const { terminatedCount } = await userAuthService.terminateUserSessions(
+      req.params.id,
+      resolveScopedOperatorId(req)
+    );
     res.json({
       success: true,
       terminatedCount,
@@ -152,7 +190,10 @@ router.post('/users/:id/terminate-sessions', async (req: AuthRequest, res: Respo
 
 router.post('/users/:id/toggle-active', async (req: AuthRequest, res: Response) => {
   try {
-    const result = await userAuthService.toggleUserActive(req.params.id);
+    const result = await userAuthService.toggleUserActive(
+      req.params.id,
+      resolveScopedOperatorId(req)
+    );
     res.json({
       success: true,
       isActive: result.isActive,
@@ -166,7 +207,10 @@ router.post('/users/:id/toggle-active', async (req: AuthRequest, res: Response) 
 
 router.get('/users/:id/mac-bindings', async (req: AuthRequest, res: Response) => {
   try {
-    const bindings = await userAuthService.getUserMacBindings(req.params.id);
+    const bindings = await userAuthService.getUserMacBindings(
+      req.params.id,
+      resolveScopedOperatorId(req)
+    );
     res.json({ success: true, data: bindings });
   } catch (error) {
     handleUserActionError(res, error, 'Failed to get user MAC bindings');
@@ -175,7 +219,9 @@ router.get('/users/:id/mac-bindings', async (req: AuthRequest, res: Response) =>
 
 router.get('/plans', async (req: AuthRequest, res: Response) => {
   try {
+    const operatorId = resolveScopedOperatorId(req);
     const plans = await prisma.plan.findMany({
+      where: operatorId ? { operatorId } : undefined,
       orderBy: { createdAt: 'desc' },
       include: {
         router: {
@@ -214,18 +260,24 @@ router.post('/plans', [
       return res.status(400).json({ success: false, errors: errors.array() });
     }
 
+    const operatorId = resolveRequiredCreateOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'operatorId is required' });
+    }
+
     const { name, description, price, duration, dataLimit, speedLimit, routerId } = req.body;
 
-    const router = await prisma.router.findUnique({
+    const targetRouter = await prisma.router.findUnique({
       where: { id: routerId }
     });
 
-    if (!router) {
+    if (!targetRouter || targetRouter.operatorId !== operatorId) {
       return res.status(400).json({ success: false, error: 'Router not found' });
     }
 
     const plan = await prisma.plan.create({
       data: {
+        operatorId,
         name,
         description,
         price,
@@ -255,22 +307,23 @@ router.put('/plans/:id', [
     }
 
     const { id } = req.params;
-    const updates = req.body;
+    const operatorId = resolveScopedOperatorId(req);
+    const { operatorId: _ignoredOperatorId, ...updates } = req.body;
 
     const existingPlan = await prisma.plan.findUnique({
       where: { id }
     });
 
-    if (!existingPlan) {
+    if (!existingPlan || (operatorId && existingPlan.operatorId !== operatorId)) {
       return res.status(404).json({ success: false, error: 'Plan not found' });
     }
 
     if (updates.routerId !== undefined) {
-      const router = await prisma.router.findUnique({
+      const targetRouter = await prisma.router.findUnique({
         where: { id: updates.routerId }
       });
 
-      if (!router) {
+      if (!targetRouter || targetRouter.operatorId !== existingPlan.operatorId) {
         return res.status(400).json({ success: false, error: 'Router not found' });
       }
     }
@@ -289,6 +342,15 @@ router.put('/plans/:id', [
 router.delete('/plans/:id', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
+    const operatorId = resolveScopedOperatorId(req);
+
+    const existingPlan = await prisma.plan.findUnique({
+      where: { id }
+    });
+
+    if (!existingPlan || (operatorId && existingPlan.operatorId !== operatorId)) {
+      return res.status(404).json({ success: false, error: 'Plan not found' });
+    }
 
     await prisma.plan.update({
       where: { id },
@@ -306,8 +368,9 @@ router.get('/sessions', async (req: AuthRequest, res: Response) => {
     const page = req.query.page !== undefined ? Number(req.query.page) : 1;
     const limit = req.query.limit !== undefined ? Number(req.query.limit) : 20;
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const operatorId = resolveScopedOperatorId(req);
 
-    const result = await sessionService.listSessions({ page, limit, status });
+    const result = await sessionService.listSessions({ page, limit, status, operatorId });
 
     res.json({
       success: true,
@@ -323,7 +386,7 @@ router.post('/sessions/:id/terminate', async (req: AuthRequest, res: Response) =
   try {
     const { id } = req.params;
 
-    await sessionService.terminateSession(id);
+    await sessionService.terminateSession(id, resolveScopedOperatorId(req));
 
     res.json({ success: true, message: 'Session terminated successfully' });
   } catch (error) {
@@ -336,7 +399,11 @@ router.post('/sessions/:id/terminate', async (req: AuthRequest, res: Response) =
 
 router.get('/payments', async (req: AuthRequest, res: Response) => {
   try {
-    const result = await paymentService.listPayments(req.query as any);
+    const operatorId = resolveScopedOperatorId(req);
+    const result = await paymentService.listPayments({
+      ...(req.query as any),
+      operatorId,
+    });
 
     res.json({
       success: true,
@@ -353,7 +420,7 @@ router.get('/routers/:id/interfaces', async (req: AuthRequest, res: Response) =>
     const { id } = req.params;
 
     try {
-      const data = await routerService.getRouterInterfaces(id);
+      const data = await routerService.getRouterInterfaces(id, resolveScopedOperatorId(req));
       res.json({
         success: true,
         data,
@@ -387,10 +454,14 @@ router.post('/routers/:id/configure-hotspot', [
     const { ports, antiShare } = req.body;
 
     try {
-      const updated = await routerService.configureHotspot(id, {
-        ports,
-        antiShare: Boolean(antiShare),
-      });
+      const updated = await routerService.configureHotspot(
+        id,
+        {
+          ports,
+          antiShare: Boolean(antiShare),
+        },
+        resolveScopedOperatorId(req)
+      );
       res.json({
         success: true,
         data: updated,
@@ -414,7 +485,7 @@ router.post('/routers/:id/configure-hotspot', [
 
 router.get('/routers', async (req: AuthRequest, res: Response) => {
   try {
-    const routers = await routerService.listRouters();
+    const routers = await routerService.listRouters(resolveScopedOperatorId(req));
     res.json({ success: true, data: routers });
   } catch (error) {
     res.status(500).json({ success: false, error: 'Failed to get routers' });
@@ -432,9 +503,15 @@ router.post('/routers', [
       return res.status(400).json({ success: false, errors: errors.array() });
     }
 
+    const operatorId = resolveRequiredCreateOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'operatorId is required' });
+    }
+
     const { name, location, port, username, password, host } = req.body;
 
     const routerRecord = await routerService.createRouter({
+      operatorId,
       name,
       location,
       port,
@@ -468,15 +545,19 @@ router.put('/routers/:id', [
     const { name, location, host, port, username, password, isActive } = req.body;
 
     try {
-      const updatedRouter = await routerService.updateRouter(id, {
-        name,
-        location,
-        host,
-        port,
-        username,
-        password,
-        isActive
-      });
+      const updatedRouter = await routerService.updateRouter(
+        id,
+        {
+          name,
+          location,
+          host,
+          port,
+          username,
+          password,
+          isActive
+        },
+        resolveScopedOperatorId(req)
+      );
 
       res.json({ success: true, data: updatedRouter });
     } catch (err: any) {
@@ -495,7 +576,7 @@ router.delete('/routers/:id', async (req: AuthRequest, res: Response) => {
     const { id } = req.params;
 
     try {
-      const result = await routerService.deleteRouter(id);
+      const result = await routerService.deleteRouter(id, resolveScopedOperatorId(req));
 
       if (result.outcome === 'deactivated') {
         return res.json({
@@ -521,7 +602,11 @@ router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Respon
   try {
     const { id } = req.params;
     const fallbackBaseUrl = `${req.protocol}://${req.get('host')}`;
-    const bundle = await routerService.getProvisioningBundle(id, fallbackBaseUrl);
+    const bundle = await routerService.getProvisioningBundle(
+      id,
+      fallbackBaseUrl,
+      resolveScopedOperatorId(req)
+    );
 
     if (req.headers.accept === 'text/plain' || req.query.format === 'text') {
       return res.type('text/plain').send(bundle.script);
@@ -546,7 +631,7 @@ router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Respon
 
 router.post('/routers/:id/readiness', async (req: AuthRequest, res: Response) => {
   try {
-    const result = await routerService.checkReadiness(req.params.id);
+    const result = await routerService.checkReadiness(req.params.id, resolveScopedOperatorId(req));
     return res.json(result);
   } catch (err: any) {
     if (err instanceof RouterNotFoundError) {

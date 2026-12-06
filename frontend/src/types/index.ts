@@ -1,8 +1,9 @@
 export interface User {
   id: string
+  operatorId?: string | null
   email?: string
   phone: string
-  role: 'CUSTOMER' | 'ADMIN' | 'SUPER_ADMIN' | 'TECHNICIAN' | 'SUPPORT'
+  role: 'CUSTOMER' | 'OPERATOR' | 'PLATFORM_ADMIN' | 'ADMIN' | 'SUPER_ADMIN' | 'TECHNICIAN' | 'SUPPORT'
   isActive: boolean
   createdAt: string
 }

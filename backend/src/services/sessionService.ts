@@ -160,6 +160,7 @@ export interface ListSessionsParams {
   page?: number;
   limit?: number;
   status?: string;
+  operatorId?: string;
 }
 
 export type SessionListItem = Session & {
@@ -208,8 +209,9 @@ export class SessionService {
     userId: string;
     planId: string;
     macAddress?: string | null;
+    operatorId?: string;
   }): Promise<any | null> {
-    const { userId, planId, macAddress } = params;
+    const { userId, planId, macAddress, operatorId } = params;
     const now = new Date();
     const matchClauses: any[] = [{ userId }];
     const normalizedMac = normalizeValidMac(macAddress);
@@ -221,6 +223,7 @@ export class SessionService {
     return this.prisma.session.findFirst({
       where: {
         planId,
+        ...(operatorId ? { operatorId } : {}),
         status: 'ACTIVE',
         AND: [
           { OR: matchClauses },
@@ -233,10 +236,17 @@ export class SessionService {
 
   async fulfillPaidSession(params: FulfillPaidSessionParams): Promise<FulfillPaidSessionResult> {
     const { userId, planId, macAddress, phone, email } = params;
+    const plan = await this.prisma.plan.findUnique({
+      where: { id: planId },
+      select: { operatorId: true },
+    });
+    const operatorId = plan?.operatorId;
+
     const existingSession = await this.findActiveSessionForFulfillment({
       userId,
       planId,
       macAddress,
+      operatorId,
     });
 
     if (existingSession) {
@@ -247,7 +257,7 @@ export class SessionService {
       };
     }
 
-    const activeTrial = await this.findActiveTrialForFulfillment(userId, macAddress);
+    const activeTrial = await this.findActiveTrialForFulfillment(userId, macAddress, operatorId);
     if (activeTrial) {
       const upgradedSession = await this.upgradeTrialSession(
         activeTrial.id,
@@ -283,7 +293,8 @@ export class SessionService {
 
   private async findActiveTrialForFulfillment(
     userId?: string,
-    macAddress?: string | null
+    macAddress?: string | null,
+    operatorId?: string
   ): Promise<any | null> {
     const now = new Date();
     const normalizedMac = normalizeValidMac(macAddress);
@@ -292,6 +303,7 @@ export class SessionService {
       const trialByMac = await this.prisma.session.findFirst({
         where: {
           macAddress: normalizedMac,
+          ...(operatorId ? { operatorId } : {}),
           isTrial: true,
           status: 'ACTIVE',
           endTime: {
@@ -311,6 +323,7 @@ export class SessionService {
       return this.prisma.session.findFirst({
         where: {
           userId,
+          ...(operatorId ? { operatorId } : {}),
           isTrial: true,
           status: 'ACTIVE',
           endTime: {
@@ -371,6 +384,7 @@ export class SessionService {
 
       const session = await this.prisma.session.create({
         data: {
+          operatorId: plan.operatorId,
           userId,
           planId,
           routerId: plan.router.id,
@@ -407,7 +421,7 @@ export class SessionService {
     }
   }
 
-  async getTrialStatus(macAddress: string): Promise<TrialStatusResult> {
+  async getTrialStatus(macAddress: string, operatorId?: string): Promise<TrialStatusResult> {
     const normalizedMac = normalizeMac(macAddress);
     const now = new Date();
     const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
@@ -415,6 +429,7 @@ export class SessionService {
     const recentTrial = await this.prisma.session.findFirst({
       where: {
         macAddress: normalizedMac,
+        ...(operatorId ? { operatorId } : {}),
         OR: [{ isTrial: true }, { wasTrial: true }],
         startTime: {
           gte: twentyFourHoursAgo,
@@ -488,7 +503,7 @@ export class SessionService {
       throw new Error('Router not found or inactive');
     }
 
-    const trialStatus = await this.getTrialStatus(normalizedMac);
+    const trialStatus = await this.getTrialStatus(normalizedMac, router.operatorId);
 
     if (trialStatus.status === 'ACTIVE' || trialStatus.status === 'COOLDOWN') {
       const cooldownEndsAt = trialStatus.cooldownEndsAt
@@ -517,6 +532,7 @@ export class SessionService {
 
     const session = await this.prisma.session.create({
       data: {
+        operatorId: router.operatorId,
         routerId: router.id,
         macAddress: normalizedMac,
         ipAddress: ipAddress || null,
@@ -641,7 +657,7 @@ export class SessionService {
     return updatedSession;
   }
 
-  async terminateSession(sessionId: string): Promise<void> {
+  async terminateSession(sessionId: string, operatorId?: string): Promise<void> {
     try {
       const session = await this.prisma.session.findUnique({
         where: { id: sessionId },
@@ -653,7 +669,7 @@ export class SessionService {
         },
       });
 
-      if (!session) {
+      if (!session || (operatorId && session.operatorId !== operatorId)) {
         throw new SessionNotFoundError();
       }
 
@@ -754,7 +770,13 @@ export class SessionService {
         : 20;
     const skip = (page - 1) * limit;
     const status = params.status?.trim();
-    const where = status ? { status } : {};
+    const where: any = {};
+    if (params.operatorId) {
+      where.operatorId = params.operatorId;
+    }
+    if (status) {
+      where.status = status;
+    }
 
     const [sessions, total] = await Promise.all([
       this.prisma.session.findMany({

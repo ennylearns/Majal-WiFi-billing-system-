@@ -31,7 +31,7 @@ describe('Auth Router & Middleware - Integration Tests', () => {
     app.get(
       '/api/protected/service-admin',
       createAuthenticateToken(userAuthService),
-      requireRole(['ADMIN', 'SUPER_ADMIN']),
+      requireRole(['OPERATOR', 'PLATFORM_ADMIN']),
       (req: AuthRequest, res) => {
         res.json({ success: true, user: req.user });
       }
@@ -40,7 +40,7 @@ describe('Auth Router & Middleware - Integration Tests', () => {
     app.get(
       '/api/protected/prisma-compat',
       createAuthenticateToken(prisma),
-      requireRole(['ADMIN', 'SUPER_ADMIN']),
+      requireRole(['OPERATOR', 'PLATFORM_ADMIN']),
       (req: AuthRequest, res) => {
         res.json({ success: true, user: req.user });
       }
@@ -88,14 +88,18 @@ describe('Auth Router & Middleware - Integration Tests', () => {
       assert.equal(body.errors.length, 2);
     });
 
-    test('returns 200 with user summary and verifiable JWT for active ADMIN', async () => {
+    test('returns 200 with user summary and verifiable JWT for active OPERATOR', async () => {
       const passwordHash = await bcrypt.hash('adminpass123', 4);
+      const op = await prisma.operator.create({
+        data: { name: 'Majal Test', slug: `majal-${Date.now()}` },
+      });
       const admin = await prisma.user.create({
         data: {
+          operatorId: op.id,
           email: 'admin@majal.test',
           phone: '+254700100001',
           password: passwordHash,
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: true,
         },
       });
@@ -112,11 +116,14 @@ describe('Auth Router & Middleware - Integration Tests', () => {
       assert.deepEqual(body.data.user, {
         id: admin.id,
         email: 'admin@majal.test',
-        role: 'ADMIN',
+        role: 'OPERATOR',
+        operatorId: op.id,
       });
       assert.equal(typeof body.data.token, 'string');
       const decoded = jwt.verify(body.data.token, TEST_SECRET) as jwt.JwtPayload;
       assert.equal(decoded.userId, admin.id);
+      assert.equal(decoded.role, 'OPERATOR');
+      assert.equal(decoded.operatorId, op.id);
     });
 
     test('returns 401 Invalid credentials for deactivated admin user', async () => {
@@ -126,7 +133,7 @@ describe('Auth Router & Middleware - Integration Tests', () => {
           email: 'inactive-admin@majal.test',
           phone: '+254700100002',
           password: passwordHash,
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: false,
         },
       });
@@ -158,7 +165,7 @@ describe('Auth Router & Middleware - Integration Tests', () => {
           email: 'admin@majal.test',
           phone: '+254700100004',
           password: passwordHash,
-          role: 'SUPER_ADMIN',
+          role: 'PLATFORM_ADMIN',
           isActive: true,
         },
       });
@@ -192,7 +199,7 @@ describe('Auth Router & Middleware - Integration Tests', () => {
       const user = await prisma.user.create({
         data: {
           phone: '+254700100005',
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: true,
         },
       });
@@ -215,7 +222,7 @@ describe('Auth Router & Middleware - Integration Tests', () => {
       const user = await prisma.user.create({
         data: {
           phone: '+254700100006',
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: false,
         },
       });
@@ -258,7 +265,7 @@ describe('Auth Router & Middleware - Integration Tests', () => {
           data: {
             email: 'compat@majal.test',
             phone: '+254700100008',
-            role: 'ADMIN',
+            role: 'OPERATOR',
             isActive: true,
           },
         });
@@ -297,7 +304,7 @@ describe('Auth Router & Middleware - Integration Tests', () => {
         data: {
           email: 'me@majal.test',
           phone: '+254700100009',
-          role: 'ADMIN',
+          role: 'OPERATOR',
           isActive: true,
         },
       });
@@ -313,7 +320,7 @@ describe('Auth Router & Middleware - Integration Tests', () => {
       assert.equal(body.data.id, user.id);
       assert.equal(body.data.email, 'me@majal.test');
       assert.equal(body.data.phone, '+254700100009');
-      assert.equal(body.data.role, 'ADMIN');
+      assert.equal(body.data.role, 'OPERATOR');
       assert.ok(body.data.createdAt);
     });
   });
