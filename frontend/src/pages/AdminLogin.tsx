@@ -1,7 +1,8 @@
 import React, { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
-import { useAuth } from '../hooks/useAuth'
+import { AlertCircle, ArrowLeft, Eye, EyeOff, Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { useAuth } from '../hooks/useAuth'
 
 const AdminLogin: React.FC = () => {
   const [email, setEmail] = useState('')
@@ -31,7 +32,7 @@ const AdminLogin: React.FC = () => {
         setError(errorMsg)
         toast.error(errorMsg)
       }
-    } catch (err) {
+    } catch {
       setError('Login failed')
       toast.error('Login failed')
     } finally {
@@ -40,35 +41,36 @@ const AdminLogin: React.FC = () => {
   }
 
   return (
-    <div className="bg-surface-canvas flex items-center justify-center min-h-screen p-4">
-      <div className="w-full max-w-[400px]">
-        <div className="bg-surface-card rounded-card border border-border-subtle shadow-card w-full max-w-[400px] p-8">
-          <div className="flex flex-col items-center text-center mb-6">
-            <div className="flex items-center gap-2.5 mb-3">
-              <div className="w-9 h-9 rounded-lg bg-primary flex items-center justify-center text-white shadow-sm">
-                <span
-                  className="material-symbols-outlined text-[20px]"
-                  style={{ fontVariationSettings: "'FILL' 1" }}
-                >
-                  router
-                </span>
-              </div>
-              <div className="flex items-baseline tracking-tight">
-                <span className="text-[20px] font-semibold text-text-primary">Majal</span>
-                <span className="text-[20px] font-semibold text-primary ml-0.5">ISP</span>
-              </div>
-            </div>
-            <h1 className="text-[20px] font-semibold text-text-primary tracking-tight leading-tight">
-              Sign in to ISP Console
+    <div className="admin-shell min-h-screen bg-admin-canvas text-admin-text antialiased grid grid-cols-1 lg:grid-cols-[440px_1fr]">
+      <div className="bg-admin-surface border-r border-admin-border flex flex-col justify-between px-8 py-6 min-h-screen">
+        <div className="flex items-center gap-2.5">
+          <div className="w-6 h-6 rounded-md bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-display font-bold text-xs flex items-center justify-center">
+            M
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <span className="font-display font-semibold text-sm text-admin-text tracking-tight">
+              MAJAL
+            </span>
+            <span className="font-display font-semibold text-sm text-admin-text tracking-tight">
+              ISP
+            </span>
+          </div>
+        </div>
+
+        <div className="w-full max-w-[320px] mx-auto py-12 space-y-6">
+          <div className="space-y-1">
+            <h1 className="font-display text-xl font-semibold tracking-[-0.02em] text-admin-text">
+              Admin sign in
             </h1>
-            <p className="text-sm text-text-muted text-center mt-1">
-              Sign in to manage your WiFi billing system
+            <p className="text-xs text-admin-text-muted">
+              Enter your operator credentials to continue.
             </p>
           </div>
 
           {error && (
-            <div className="mb-4 p-2.5 rounded-control bg-status-danger-bg border border-status-danger-border text-status-danger text-sm text-center">
-              {error}
+            <div className="flex items-start gap-2 p-3 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs text-admin-danger">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
           )}
 
@@ -76,9 +78,9 @@ const AdminLogin: React.FC = () => {
             <div>
               <label
                 htmlFor="email"
-                className="block text-xs font-medium text-text-primary mb-1.5"
+                className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-1.5"
               >
-                Email Address
+                Email
               </label>
               <input
                 id="email"
@@ -91,23 +93,23 @@ const AdminLogin: React.FC = () => {
                   setEmail(e.target.value)
                   if (error) setError(null)
                 }}
-                className={`h-10 w-full rounded-control border px-3 text-sm text-text-primary placeholder:text-placeholder focus:outline-none focus:ring-2 transition-colors ${
-                  error
-                    ? 'border-status-danger focus:ring-status-danger/[0.12]'
-                    : 'border-border-subtle focus:border-primary focus:ring-primary/[0.12]'
-                }`}
                 placeholder="admin@majalisp.com"
+                className={`w-full h-9 px-3 rounded-control bg-admin-control border text-[13px] text-admin-text placeholder:text-admin-text-muted focus:outline-none transition-colors ${
+                  error
+                    ? 'border-admin-danger focus:border-admin-danger'
+                    : 'border-admin-border focus:border-admin-accent'
+                }`}
               />
             </div>
 
             <div>
               <label
                 htmlFor="password"
-                className="block text-xs font-medium text-text-primary mb-1.5"
+                className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-1.5"
               >
                 Password
               </label>
-              <div className="relative flex items-center">
+              <div className="relative">
                 <input
                   id="password"
                   name="password"
@@ -119,74 +121,71 @@ const AdminLogin: React.FC = () => {
                     setPassword(e.target.value)
                     if (error) setError(null)
                   }}
-                  className={`h-10 w-full rounded-control border pl-3 pr-10 text-sm text-text-primary placeholder:text-placeholder focus:outline-none focus:ring-2 transition-colors ${
+                  placeholder="Enter password"
+                  className={`w-full h-9 pl-3 pr-9 rounded-control bg-admin-control border text-[13px] text-admin-text placeholder:text-admin-text-muted focus:outline-none transition-colors ${
                     error
-                      ? 'border-status-danger focus:ring-status-danger/[0.12]'
-                      : 'border-border-subtle focus:border-primary focus:ring-primary/[0.12]'
+                      ? 'border-admin-danger focus:border-admin-danger'
+                      : 'border-admin-border focus:border-admin-accent'
                   }`}
-                  placeholder="Enter your password"
                 />
                 <button
                   type="button"
-                  onClick={() => setShowPassword(!showPassword)}
+                  onClick={() => setShowPassword((prev) => !prev)}
                   aria-label="Toggle visibility"
-                  className="absolute right-2.5 p-1 text-text-placeholder hover:text-text-muted focus:outline-none transition-colors"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-admin-text-muted hover:text-admin-text transition-colors"
                 >
-                  <span className="material-symbols-outlined text-[20px] select-none block leading-none">
-                    {showPassword ? 'visibility_off' : 'visibility'}
-                  </span>
+                  {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
 
-            <div className="pt-2">
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full h-10 bg-primary hover:bg-primary-hover active:bg-primary-active text-white font-medium text-sm rounded-control transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {loading ? (
-                  <>
-                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin mr-2"></div>
-                    <span>Signing in...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Sign In</span>
-                    <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </form>
-
-          <div className="mt-6 pt-5 border-t border-border-subtle flex items-center gap-2 text-text-muted">
-            <span
-              className="material-symbols-outlined text-[17px] text-primary shrink-0"
-              style={{ fontVariationSettings: "'FILL' 1" }}
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full h-9 rounded-control bg-admin-accent text-admin-accent-on text-[13px] font-medium hover:opacity-90 disabled:opacity-40 transition-opacity flex items-center justify-center gap-2"
             >
-              security
-            </span>
-            <p className="text-[12px] leading-relaxed text-text-muted">
-              Encrypted operator access. Sessions are logged and audited.
-            </p>
-          </div>
-
-          <div className="mt-4 text-center">
-            <p className="text-xs text-text-muted">
-              Default credentials: admin@majalisp.com / admin123
-            </p>
-          </div>
+              {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{loading ? 'Signing in…' : 'Sign in'}</span>
+            </button>
+          </form>
         </div>
 
-        <div className="text-center mt-6">
+        <div>
           <a
             href="/"
-            className="inline-flex items-center gap-1 text-sm text-text-muted hover:text-text-primary transition-colors group"
+            className="inline-flex items-center gap-1.5 text-xs text-admin-text-muted hover:text-admin-text transition-colors"
           >
-            <span className="transition-transform group-hover:-translate-x-0.5">←</span>
+            <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to Customer Portal</span>
           </a>
+        </div>
+      </div>
+
+      <div className="hidden lg:flex flex-col justify-center px-16 xl:px-24 bg-admin-canvas">
+        <div className="max-w-md space-y-8">
+          <div className="space-y-3">
+            <div className="text-[11px] font-mono uppercase tracking-[0.06em] text-admin-text-muted">
+              Admin Console
+            </div>
+            <h2 className="font-display text-[28px] font-semibold tracking-[-0.025em] text-admin-text leading-[1.2]">
+              Manage your WiFi network and billing in one place.
+            </h2>
+          </div>
+
+          <div className="border-t border-admin-border divide-y divide-admin-border">
+            <div className="py-3.5 flex items-baseline justify-between gap-4">
+              <span className="text-xs font-medium text-admin-text">Routers</span>
+              <span className="text-xs text-admin-text-muted">Set up and manage multiple routers</span>
+            </div>
+            <div className="py-3.5 flex items-baseline justify-between gap-4">
+              <span className="text-xs font-medium text-admin-text">Access &amp; Plans</span>
+              <span className="text-xs text-admin-text-muted">Control packages and active users</span>
+            </div>
+            <div className="py-3.5 flex items-baseline justify-between gap-4">
+              <span className="text-xs font-medium text-admin-text">Payments</span>
+              <span className="text-xs text-admin-text-muted">Track daily revenue and transactions</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>

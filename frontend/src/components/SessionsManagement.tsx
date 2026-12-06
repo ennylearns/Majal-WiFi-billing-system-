@@ -1,13 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import {
   Power,
   RefreshCw,
   Loader2,
-  ChevronDown,
-  ChevronRight,
+  X,
 } from 'lucide-react'
 import { adminAPI } from '../services/api'
-import { formatCurrency } from '../utils/formatters'
 import toast from 'react-hot-toast'
 import type { Session } from '../types'
 
@@ -18,11 +16,14 @@ const STATUS_TABS = [
   { value: 'TERMINATED', label: 'Terminated' },
 ] as const
 
+const ELEVATED_CARD =
+  'bg-admin-surface border border-admin-border rounded-[10px] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
+
 function subscriberLabel(session: Session): string {
   if (session.user?.firstName && session.user?.lastName) {
     return `${session.user.firstName} ${session.user.lastName}`
   }
-  return session.user?.phone || session.phone || 'Unknown Subscriber'
+  return session.user?.phone || session.phone || 'Guest Device'
 }
 
 function formatElapsed(start: string, end?: string): string {
@@ -44,7 +45,7 @@ function formatDataUsed(bytes?: number): string {
 function formatTimestamp(iso?: string): string {
   if (!iso) return '—'
   try {
-    return new Date(iso).toLocaleString('en-KE', {
+    return new Date(iso).toLocaleString('en-NG', {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
@@ -56,19 +57,21 @@ function formatTimestamp(iso?: string): string {
   }
 }
 
-function SessionStatusBadge({ status }: { status: Session['status'] }) {
-  const styles =
+function StatusDot({ status }: { status: Session['status'] }) {
+  const dotColor =
     status === 'ACTIVE'
-      ? 'bg-admin-accent-bg text-admin-text border-admin-accent/30'
+      ? 'bg-emerald-400'
       : status === 'EXPIRED'
-      ? 'bg-admin-warning-bg text-admin-warning border-admin-warning/30'
-      : 'bg-admin-danger-bg text-admin-danger border-admin-danger/30'
-
+      ? 'bg-amber-400'
+      : 'bg-red-400'
+  const label =
+    status === 'ACTIVE' ? 'Active' : status === 'EXPIRED' ? 'Expired' : 'Terminated'
   return (
-    <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] ${styles}`}
-    >
-      {status}
+    <span className="inline-flex items-center gap-2 text-xs">
+      <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
+      <span className={status === 'ACTIVE' ? 'text-admin-text' : 'text-admin-text-secondary'}>
+        {label}
+      </span>
     </span>
   )
 }
@@ -79,7 +82,7 @@ const SessionsManagement: React.FC = () => {
   const [currentPage, setCurrentPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [statusFilter, setStatusFilter] = useState('all')
-  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [selectedSession, setSelectedSession] = useState<Session | null>(null)
 
   const fetchSessions = useCallback(async () => {
     try {
@@ -108,19 +111,26 @@ const SessionsManagement: React.FC = () => {
   const handleStatusFilterChange = (status: string) => {
     setStatusFilter(status)
     setCurrentPage(1)
-    setExpandedId(null)
+    setSelectedSession(null)
   }
 
   const handleTerminateSession = async (sessionId: string) => {
-    if (!confirm('Are you sure you want to terminate this session?')) return
+    if (!confirm('Are you sure you want to disconnect this session?')) return
     try {
       await adminAPI.terminateSession(sessionId)
-      toast.success('Session terminated successfully')
+      toast.success('Session disconnected')
+      if (selectedSession?.id === sessionId) setSelectedSession(null)
       fetchSessions()
     } catch {
-      toast.error('Failed to terminate session')
+      toast.error('Failed to disconnect session')
     }
   }
+
+  const stats = useMemo(() => {
+    const activeCount = sessions.filter((s) => s.status === 'ACTIVE').length
+    const totalBytes = sessions.reduce((sum, s) => sum + (Number(s.dataUsed) || 0), 0)
+    return { activeCount, totalBytes, totalCount: sessions.length }
+  }, [sessions])
 
   return (
     <div className="space-y-6">
@@ -130,7 +140,7 @@ const SessionsManagement: React.FC = () => {
             Sessions
           </h1>
           <p className="text-[13px] text-admin-text-muted mt-1">
-            Monitor live hotspot connections, data consumption, and active MikroTik leases.
+            Monitor connected devices, data usage, and active WiFi access.
           </p>
         </div>
         <button
@@ -143,175 +153,121 @@ const SessionsManagement: React.FC = () => {
         </button>
       </div>
 
-      <div className="space-y-4">
-        <div className="flex items-center gap-1 p-1 rounded-control bg-admin-surface border border-admin-border w-fit">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab.value}
-              type="button"
-              onClick={() => handleStatusFilterChange(tab.value)}
-              className={`px-3 py-1 rounded-badge text-xs font-mono uppercase tracking-[0.04em] transition-colors ${
-                statusFilter === tab.value
-                  ? 'bg-admin-control text-admin-text border border-admin-border-strong'
-                  : 'text-admin-text-muted hover:text-admin-text border border-transparent'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+      {loading ? (
+        <div className={`${ELEVATED_CARD} p-12 flex flex-col items-center justify-center gap-3 text-admin-text-muted`}>
+          <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
+          <span className="text-xs font-mono uppercase tracking-[0.05em]">Loading sessions…</span>
         </div>
-
-        <div className="border-y border-admin-border">
-          {loading ? (
-            <div className="p-12 flex flex-col items-center justify-center gap-3 text-admin-text-muted">
-              <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
-              <span className="text-xs font-mono uppercase tracking-[0.05em]">
-                Loading sessions…
-              </span>
+      ) : (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className={`${ELEVATED_CARD} p-5`}>
+              <div className="text-xs font-medium text-admin-text-muted">Connected Now</div>
+              <div className="font-display text-[28px] font-semibold text-admin-text tabular-nums tracking-[-0.02em] mt-2 leading-none">
+                {stats.activeCount}
+              </div>
+              <div className="text-xs text-admin-text-muted mt-2">
+                Devices currently online
+              </div>
             </div>
-          ) : sessions.length === 0 ? (
-            <div className="p-12 text-center text-[13px] text-admin-text-muted">
+
+            <div className={`${ELEVATED_CARD} p-5`}>
+              <div className="text-xs font-medium text-admin-text-muted">Data Consumed</div>
+              <div className="font-display text-[28px] font-semibold text-admin-text tabular-nums tracking-[-0.02em] mt-2 leading-none">
+                {formatDataUsed(stats.totalBytes)}
+              </div>
+              <div className="text-xs text-admin-text-muted mt-2">
+                Across listed sessions
+              </div>
+            </div>
+
+            <div className={`${ELEVATED_CARD} p-5`}>
+              <div className="text-xs font-medium text-admin-text-muted">Total Sessions</div>
+              <div className="font-display text-[28px] font-semibold text-admin-text tabular-nums tracking-[-0.02em] mt-2 leading-none">
+                {stats.totalCount}
+              </div>
+              <div className="text-xs text-admin-text-muted mt-2">
+                Active, expired, and disconnected
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-5 border-b border-admin-border overflow-x-auto">
+            {STATUS_TABS.map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => handleStatusFilterChange(tab.value)}
+                className={`pb-2.5 text-[13px] font-medium border-b-2 transition-colors whitespace-nowrap ${
+                  statusFilter === tab.value
+                    ? 'border-admin-accent text-admin-text'
+                    : 'border-transparent text-admin-text-muted hover:text-admin-text'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {sessions.length === 0 ? (
+            <div className={`${ELEVATED_CARD} p-12 text-center text-[13px] text-admin-text-muted`}>
               No sessions found for this status filter.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-admin-canvas border-b border-admin-border text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary h-10">
-                    <th className="w-10 px-3" />
-                    <th className="px-4 font-medium">Subscriber</th>
-                    <th className="px-4 font-medium">IP / MAC</th>
-                    <th className="px-4 font-medium">Plan</th>
-                    <th className="px-4 font-medium">Elapsed</th>
-                    <th className="px-4 font-medium">Data</th>
-                    <th className="px-4 font-medium">Status</th>
-                    <th className="px-4 font-medium text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-admin-border">
-                  {sessions.map((session) => {
-                    const isExpanded = expandedId === session.id
-                    return (
-                      <React.Fragment key={session.id}>
-                        <tr
-                          onClick={() => setExpandedId(isExpanded ? null : session.id)}
-                          className={`h-12 cursor-pointer transition-colors ${
-                            isExpanded ? 'bg-admin-control' : 'hover:bg-admin-control/50'
-                          }`}
-                        >
-                          <td className="px-3 text-admin-text-muted">
-                            {isExpanded ? (
-                              <ChevronDown className="w-4 h-4 text-admin-text" />
-                            ) : (
-                              <ChevronRight className="w-4 h-4" />
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 whitespace-nowrap">
-                            <div className="text-[13px] font-medium text-admin-text">
-                              {subscriberLabel(session)}
-                            </div>
-                            {session.user?.phone && session.user?.firstName && (
-                              <div className="font-mono text-[11px] text-admin-text-muted">
-                                {session.user.phone}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-admin-text-secondary whitespace-nowrap">
-                            <div>{session.ipAddress || '—'}</div>
-                            {session.macAddress && (
-                              <div className="text-[11px] text-admin-text-muted">
-                                {session.macAddress}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 whitespace-nowrap">
-                            <div className="text-[13px] text-admin-text">
-                              {session.plan?.name || (session.isTrial ? 'Free Trial' : '—')}
-                            </div>
-                            {session.plan?.price !== undefined && (
-                              <div className="font-mono text-[11px] text-admin-text-muted tabular-nums">
-                                {formatCurrency(session.plan.price)}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-admin-text-secondary tabular-nums whitespace-nowrap">
-                            {formatElapsed(session.startTime, session.endTime)}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-admin-text-secondary tabular-nums whitespace-nowrap">
-                            {formatDataUsed(session.dataUsed)}
-                          </td>
-                          <td className="px-4 py-2.5 whitespace-nowrap">
-                            <SessionStatusBadge status={session.status} />
-                          </td>
-                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                            {session.status === 'ACTIVE' ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  handleTerminateSession(session.id)
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs font-medium text-admin-danger hover:border-admin-danger/60 transition-colors"
-                              >
-                                <Power className="w-3 h-3" />
-                                Terminate
-                              </button>
-                            ) : (
-                              <span className="text-xs text-admin-text-muted">—</span>
-                            )}
-                          </td>
-                        </tr>
+            <div className={`${ELEVATED_CARD} divide-y divide-admin-border/70 overflow-hidden`}>
+              {sessions.map((session) => (
+                <div
+                  key={session.id}
+                  className="p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-admin-control/40 transition-colors"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="text-[14px] font-medium text-admin-text">
+                        {subscriberLabel(session)}
+                      </span>
+                      <StatusDot status={session.status} />
+                      <span className="text-xs text-admin-text-muted">
+                        · {session.plan?.name || (session.isTrial ? 'Free Trial' : '—')}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-xs text-admin-text-secondary">
+                      <span className="font-mono">{session.ipAddress || '—'}</span>
+                      {session.macAddress && (
+                        <span className="font-mono text-admin-text-muted">
+                          {session.macAddress}
+                        </span>
+                      )}
+                      <span>{formatElapsed(session.startTime, session.endTime)}</span>
+                      <span className="font-mono">{formatDataUsed(session.dataUsed)}</span>
+                    </div>
+                  </div>
 
-                        {isExpanded && (
-                          <tr className="bg-admin-canvas/80">
-                            <td colSpan={8} className="px-6 py-4 border-t border-admin-border">
-                              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-                                <div>
-                                  <div className="font-mono text-[10px] uppercase tracking-[0.05em] text-admin-text-muted">
-                                    Started
-                                  </div>
-                                  <div className="font-mono text-admin-text-secondary mt-1 tabular-nums">
-                                    {formatTimestamp(session.startTime)}
-                                  </div>
-                                </div>
-                                <div>
-                                  <div className="font-mono text-[10px] uppercase tracking-[0.05em] text-admin-text-muted">
-                                    Ended
-                                  </div>
-                                  <div className="font-mono text-admin-text-secondary mt-1 tabular-nums">
-                                    {formatTimestamp(session.endTime)}
-                                  </div>
-                                </div>
-                                <div>
-                                  <div className="font-mono text-[10px] uppercase tracking-[0.05em] text-admin-text-muted">
-                                    Session Token
-                                  </div>
-                                  <div className="font-mono text-admin-text-secondary mt-1 truncate">
-                                    {session.sessionToken}
-                                  </div>
-                                </div>
-                                <div>
-                                  <div className="font-mono text-[10px] uppercase tracking-[0.05em] text-admin-text-muted">
-                                    Router Session ID
-                                  </div>
-                                  <div className="font-mono text-admin-text-secondary mt-1 truncate">
-                                    {session.routerSessionId || '—'}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    )
-                  })}
-                </tbody>
-              </table>
+                  <div className="flex items-center justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-admin-border/60">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSession(session)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors"
+                    >
+                      Details
+                    </button>
+                    {session.status === 'ACTIVE' && (
+                      <button
+                        type="button"
+                        onClick={() => handleTerminateSession(session.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs font-medium text-admin-danger hover:border-admin-danger/60 transition-colors"
+                      >
+                        <Power className="w-3 h-3" />
+                        Disconnect
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
 
           {totalPages > 1 && (
-            <div className="px-4 py-3 border-t border-admin-border flex items-center justify-between text-xs text-admin-text-muted">
+            <div className="flex items-center justify-between text-xs text-admin-text-muted pt-1">
               <span className="font-mono tabular-nums">
                 Page {currentPage} of {totalPages}
               </span>
@@ -320,7 +276,7 @@ const SessionsManagement: React.FC = () => {
                   type="button"
                   onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
                   disabled={currentPage === 1}
-                  className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-admin-text text-xs font-medium hover:border-admin-border-strong disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-admin-text text-xs font-medium hover:border-admin-border-strong disabled:opacity-40 transition-colors"
                 >
                   Previous
                 </button>
@@ -328,7 +284,7 @@ const SessionsManagement: React.FC = () => {
                   type="button"
                   onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
                   disabled={currentPage === totalPages}
-                  className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-admin-text text-xs font-medium hover:border-admin-border-strong disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-admin-text text-xs font-medium hover:border-admin-border-strong disabled:opacity-40 transition-colors"
                 >
                   Next
                 </button>
@@ -336,7 +292,101 @@ const SessionsManagement: React.FC = () => {
             </div>
           )}
         </div>
-      </div>
+      )}
+
+      {selectedSession && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div className="fixed inset-0 bg-black/60" onClick={() => setSelectedSession(null)} />
+          <div className="relative z-10 w-full max-w-[420px] bg-admin-surface border-l border-admin-border h-full flex flex-col">
+            <div className="px-5 py-4 border-b border-admin-border flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+                  Session Details
+                </div>
+                <h2 className="font-display text-base font-semibold text-admin-text mt-0.5">
+                  {subscriberLabel(selectedSession)}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedSession(null)}
+                aria-label="Close drawer"
+                className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1 space-y-6">
+              <div className="divide-y divide-admin-border/70 border-y border-admin-border/70 text-xs">
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">Status</span>
+                  <StatusDot status={selectedSession.status} />
+                </div>
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">Plan</span>
+                  <span className="text-admin-text font-medium">
+                    {selectedSession.plan?.name || (selectedSession.isTrial ? 'Free Trial' : '—')}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">IP Address</span>
+                  <span className="font-mono text-admin-text">
+                    {selectedSession.ipAddress || '—'}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">MAC Address</span>
+                  <span className="font-mono text-admin-text">
+                    {selectedSession.macAddress || '—'}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">Data Used</span>
+                  <span className="font-mono text-admin-text">
+                    {formatDataUsed(selectedSession.dataUsed)}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">Started</span>
+                  <span className="font-mono text-admin-text-secondary">
+                    {formatTimestamp(selectedSession.startTime)}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">Ended</span>
+                  <span className="font-mono text-admin-text-secondary">
+                    {formatTimestamp(selectedSession.endTime)}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <span className="text-admin-text-muted shrink-0">Session Token</span>
+                  <span className="font-mono text-admin-text-secondary truncate">
+                    {selectedSession.sessionToken}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">Router Session ID</span>
+                  <span className="font-mono text-admin-text-secondary">
+                    {selectedSession.routerSessionId || '—'}
+                  </span>
+                </div>
+              </div>
+
+              {selectedSession.status === 'ACTIVE' && (
+                <button
+                  type="button"
+                  onClick={() => handleTerminateSession(selectedSession.id)}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs font-medium text-admin-danger hover:border-admin-danger/60 transition-colors"
+                >
+                  <Power className="w-3.5 h-3.5" />
+                  Disconnect Session
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

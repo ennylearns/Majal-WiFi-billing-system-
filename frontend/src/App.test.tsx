@@ -84,7 +84,7 @@ describe('Admin Login Navigation Loop', () => {
       </MemoryRouter>
     )
 
-    const emailInput = screen.getByLabelText(/email address/i)
+    const emailInput = screen.getByLabelText(/^email$/i)
     const passwordInput = screen.getByLabelText(/password/i)
     const submitButton = screen.getByRole('button', { name: /sign in/i })
 

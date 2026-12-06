@@ -9,6 +9,14 @@ vi.mock('../hooks/useCaptivePortal', () => ({
   useCaptivePortal: vi.fn(),
 }))
 
+let mockUser: { role: string } | null = null
+
+vi.mock('../hooks/useAuth', () => ({
+  useAuth: () => ({
+    user: mockUser,
+  }),
+}))
+
 const mockRouters: PublicRouter[] = [
   { id: 'router-1', name: 'Westlands Hub #02', location: 'Westlands Hub #02' },
   { id: 'router-2', name: 'Kilimani Center', location: 'Kilimani Center' },
@@ -96,41 +104,57 @@ function renderPortal(stateOverrides?: Partial<ReturnType<typeof useCaptivePorta
 describe('CustomerPortal UI wiring', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockUser = null
   })
 
-  it('renders sticky header and wires location drawer toggle and router selection', () => {
+  it('renders brand header, location picker, unrecognized param warning, and wires router selection', () => {
     const state = renderPortal({
       isChangingLocation: true,
       unrecognizedParam: 'unknown-hub',
     })
 
-    expect(screen.getByText(/Customer Hotspot/i)).toBeInTheDocument()
-    expect(screen.getAllByText(/Majal/i).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/MAJAL/i).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/ISP/i).length).toBeGreaterThan(0)
-    expect(screen.getByText(/Unrecognized hotspot location/i)).toBeInTheDocument()
-    expect(screen.getByText(/Select Access Point/i)).toBeInTheDocument()
+    expect(screen.getByText(/Unknown location/i)).toBeInTheDocument()
+    expect(screen.getByText('unknown-hub')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /change/i }))
+    fireEvent.click(screen.getByRole('button', { name: /change location/i }))
     expect(state.setChangingLocation).toHaveBeenCalledWith(false)
 
     fireEvent.click(screen.getByRole('button', { name: /Kilimani Center/i }))
     expect(state.selectRouter).toHaveBeenCalledWith('router-2')
   })
 
-  it('renders plan cards, selected ring state, and wires selectPlan and pay actions', () => {
+  it('only renders the Admin link when the logged-in user is an admin', () => {
+    mockUser = null
+    renderPortal()
+    expect(screen.queryByRole('link', { name: /^admin$/i })).not.toBeInTheDocument()
+
+    cleanup()
+    mockUser = { role: 'CUSTOMER' }
+    renderPortal()
+    expect(screen.queryByRole('link', { name: /^admin$/i })).not.toBeInTheDocument()
+
+    cleanup()
+    mockUser = { role: 'ADMIN' }
+    renderPortal()
+    expect(screen.getByRole('link', { name: /^admin$/i })).toHaveAttribute('href', '/admin')
+  })
+
+  it('renders plan list, selected state, and wires selectPlan and pay actions', () => {
     const state = renderPortal({ selectedPlan: mockPlans[0] })
 
-    const selectedCard = screen.getByText('1 Hour Pass').closest('.cursor-pointer')
-    expect(selectedCard).toHaveClass('border-primary', 'ring-2')
+    const selectedRow = screen.getByRole('button', { name: /^1 Hour Pass/i })
+    expect(selectedRow).toHaveAttribute('aria-pressed', 'true')
 
-    fireEvent.click(screen.getByText('24 Hours Unlimited').closest('.cursor-pointer')!)
+    fireEvent.click(screen.getByRole('button', { name: /24 Hours Unlimited/i }))
     expect(state.selectPlan).toHaveBeenCalledWith(mockPlans[1])
 
-    fireEvent.click(screen.getAllByRole('button', { name: /Pay/i })[0])
+    fireEvent.click(screen.getByRole('button', { name: /Pay.*1 Hour Pass/i }))
     expect(state.pay).toHaveBeenCalledWith(mockPlans[0])
   })
 
-  it('renders free trial card, countdown warning banner, expired banner, and paid active banner', () => {
+  it('renders free trial row, countdown warning banner, expired banner, and paid active banner', () => {
     const trialState = renderPortal({
       session: {
         kind: 'trial',
@@ -151,7 +175,7 @@ describe('CustomerPortal UI wiring', () => {
     expect(timer).toHaveTextContent('01:30')
     expect(timer).toHaveClass('animate-pulse')
 
-    fireEvent.click(screen.getByRole('button', { name: /Connect 10 Mins Free/i }))
+    fireEvent.click(screen.getByRole('button', { name: /try free/i }))
     expect(trialState.startTrial).toHaveBeenCalledTimes(1)
 
     vi.clearAllMocks()
@@ -168,8 +192,8 @@ describe('CustomerPortal UI wiring', () => {
     })
 
     expect(screen.getByRole('alert')).toBeInTheDocument()
-    expect(screen.getByText(/free trial has ended/i)).toBeInTheDocument()
-    expect(screen.getAllByText(/Available in 18h 30m/i).length).toBeGreaterThan(0)
+    expect(screen.getByText(/Free trial ended/i)).toBeInTheDocument()
+    expect(screen.getByText(/Next free trial in 18h 30m/i)).toBeInTheDocument()
 
     vi.clearAllMocks()
     cleanup()
@@ -183,7 +207,7 @@ describe('CustomerPortal UI wiring', () => {
     })
 
     expect(screen.getByTestId('paid-plan-active-banner')).toBeInTheDocument()
-    expect(screen.getByText(/Active Plan/i)).toBeInTheDocument()
+    expect(screen.getByText(/Connected · 1 Hour Pass/i)).toBeInTheDocument()
   })
 
   it('renders Guest Contact modal with errors and wires change, submit, and dismiss actions', () => {

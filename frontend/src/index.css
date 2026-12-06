@@ -78,6 +78,45 @@
   background: #a8a8a8;
 }
 
+.admin-scrollbar,
+.admin-shell,
+.admin-shell * {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--admin-border-strong)) rgb(var(--admin-canvas));
+}
+
+.admin-scrollbar::-webkit-scrollbar,
+.admin-shell::-webkit-scrollbar,
+.admin-shell *::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.admin-scrollbar::-webkit-scrollbar-track,
+.admin-shell::-webkit-scrollbar-track,
+.admin-shell *::-webkit-scrollbar-track {
+  background: rgb(var(--admin-canvas));
+}
+
+.admin-scrollbar::-webkit-scrollbar-thumb,
+.admin-shell::-webkit-scrollbar-thumb,
+.admin-shell *::-webkit-scrollbar-thumb {
+  background: rgb(var(--admin-border-strong));
+  border-radius: 9999px;
+}
+
+.admin-scrollbar::-webkit-scrollbar-thumb:hover,
+.admin-shell::-webkit-scrollbar-thumb:hover,
+.admin-shell *::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--admin-text-muted));
+}
+
+.admin-scrollbar::-webkit-scrollbar-corner,
+.admin-shell::-webkit-scrollbar-corner,
+.admin-shell *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 /* Loading animation */
 .loading-spinner {
   border: 2px solid #f3f3f3;

@@ -1,7 +1,21 @@
-import React, { useRef } from 'react'
+import React, { useEffect } from 'react'
 import { Link } from 'react-router-dom'
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Loader2,
+  MapPin,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react'
 import { formatCurrency, formatDuration } from '../utils/formatters'
 import { useCaptivePortal } from '../hooks/useCaptivePortal'
+import { useAuth } from '../hooks/useAuth'
 
 const CustomerPortal: React.FC = () => {
   const {
@@ -30,23 +44,22 @@ const CustomerPortal: React.FC = () => {
     dismissPayment,
   } = useCaptivePortal()
 
-  const plansSectionRef = useRef<HTMLDivElement>(null)
+  const { user } = useAuth()
+  const isAdmin = Boolean(user && ['ADMIN', 'SUPER_ADMIN'].includes(user.role))
+
+  useEffect(() => {
+    document.documentElement.classList.add('admin-scrollbar')
+    return () => {
+      document.documentElement.classList.remove('admin-scrollbar')
+    }
+  }, [])
 
   const isCheckoutBusy =
     checkout.phase === 'initiating' ||
     checkout.phase === 'redirecting' ||
     checkout.phase === 'verifying'
-  const activeCheckoutPlan =
-    checkout.phase === 'initiating' ||
-    checkout.phase === 'redirecting' ||
-    checkout.phase === 'verifying' ||
-    checkout.phase === 'completed'
-      ? checkout.plan
-      : undefined
 
-  const scrollToPlans = () => {
-    plansSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
+  const activePlan = selectedPlan ?? displayedPlans[0] ?? null
 
   const formatExpiry = (dateStr?: string) => {
     if (!dateStr) return 'Active'
@@ -54,7 +67,7 @@ const CustomerPortal: React.FC = () => {
       const d = new Date(dateStr)
       return d.toLocaleString(undefined, {
         dateStyle: 'medium',
-        timeStyle: 'short'
+        timeStyle: 'short',
       })
     } catch {
       return dateStr
@@ -62,490 +75,286 @@ const CustomerPortal: React.FC = () => {
   }
 
   return (
-    <div className="bg-surface-canvas text-text-primary font-sans antialiased min-h-screen flex flex-col justify-between">
-      <header className="sticky top-0 w-full z-40 bg-surface-card border-b border-border-subtle">
-        <div className="h-16 max-w-5xl mx-auto px-6 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-white shadow-sm">
-                <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>
-                  wifi
-                </span>
-              </div>
-              <div className="flex items-baseline tracking-tight">
-                <span className="text-lg font-bold text-text-primary">Majal</span>
-                <span className="text-lg font-bold text-primary ml-0.5">ISP</span>
-              </div>
+    <div className="admin-shell min-h-screen bg-admin-canvas text-admin-text antialiased flex flex-col justify-between px-4 py-8 sm:py-12">
+      <div className="w-full max-w-[440px] mx-auto space-y-6">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-6 h-6 rounded-md bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-display font-bold text-xs flex items-center justify-center shrink-0">
+              M
             </div>
-            <div className="h-4 w-px bg-border-subtle hidden sm:block"></div>
-            <span className="text-sm font-semibold text-text-primary tracking-tight hidden sm:inline">
-              Customer Hotspot
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-display font-semibold text-sm text-admin-text tracking-tight">
+                MAJAL
+              </span>
+              <span className="font-display font-semibold text-sm text-admin-text tracking-tight">
+                ISP
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setChangingLocation(!isChangingLocation)}
+            aria-label="Change location"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-surface border border-admin-border text-xs text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+          >
+            <MapPin className="w-3.5 h-3.5 text-admin-accent shrink-0" />
+            <span className="truncate max-w-[160px]">
+              {selectedRouter ? selectedRouter.location || selectedRouter.name : 'Select location'}
             </span>
-          </div>
-
-          <div className="flex items-center gap-4">
-            <div className="bg-surface-dim border border-border-subtle rounded-control px-2.5 py-1 text-xs flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-status-success animate-pulse"></span>
-              <span className="text-text-secondary font-medium">
-                {selectedRouter ? (selectedRouter.location || selectedRouter.name) : 'No Hotspot Selected'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setChangingLocation(!isChangingLocation)}
-                className="ml-1 text-primary hover:underline font-medium flex items-center gap-0.5"
-              >
-                <span>Change</span>
-              </button>
-            </div>
-            <a
-              className="text-xs font-medium text-text-muted hover:text-text-primary transition-colors flex items-center gap-1"
-              href="tel:+2348000000000"
-            >
-              <span className="material-symbols-outlined text-sm">help_outline</span>
-              <span className="hidden md:inline">Support</span>
-            </a>
-          </div>
+            <ChevronDown className="w-3 h-3 text-admin-text-muted shrink-0" />
+          </button>
         </div>
-      </header>
 
-      {session?.kind === 'trial' && !trialCountdown.isExpired && (
-        <div
-          role="status"
-          aria-live="polite"
-          aria-label="Trial countdown"
-          className={`sticky top-16 z-30 w-full border-b shadow-sm transition-colors duration-700 ${
-            trialCountdown.isWarning
-              ? 'bg-red-50 border-red-200'
-              : 'bg-amber-50 border-amber-200'
-          }`}
-        >
-          <div className="max-w-5xl mx-auto px-6 py-2.5 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span
-                className={`material-symbols-outlined text-[20px] shrink-0 ${
-                  trialCountdown.isWarning ? 'text-red-500' : 'text-amber-600'
-                }`}
-              >
-                timer
-              </span>
-              <span
-                className={`text-xs font-medium leading-snug ${
-                  trialCountdown.isWarning ? 'text-red-700' : 'text-amber-800'
-                }`}
-              >
-                {trialCountdown.isWarning
-                  ? 'Trial ending soon — buy a plan to stay connected!'
-                  : 'You\'re on a 10-minute free trial. Buy a plan before time runs out.'}
+        {isChangingLocation && (
+          <div className="rounded-[10px] bg-admin-surface border border-admin-border divide-y divide-admin-border overflow-hidden">
+            {routers.length > 0 ? (
+              routers.map((r) => {
+                const isSelected = selectedRouter?.id === r.id
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => selectRouter(r.id)}
+                    className="w-full px-4 py-3 text-left flex items-center justify-between hover:bg-admin-control transition-colors"
+                  >
+                    <div>
+                      <div className="text-xs font-medium text-admin-text">
+                        {r.location || r.name}
+                      </div>
+                      <div className="text-[11px] text-admin-text-muted">{r.name}</div>
+                    </div>
+                    {isSelected && <Check className="w-3.5 h-3.5 text-admin-accent" />}
+                  </button>
+                )
+              })
+            ) : (
+              <div className="px-4 py-3 text-xs text-admin-text-muted">No locations available.</div>
+            )}
+          </div>
+        )}
+
+        {session?.kind === 'trial' && !trialCountdown.isExpired && (
+          <div
+            role="status"
+            aria-live="polite"
+            aria-label="Trial countdown"
+            className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-control border text-xs ${
+              trialCountdown.isWarning
+                ? 'bg-admin-danger-bg border-admin-danger/30 text-admin-danger'
+                : 'bg-admin-warning-bg border-admin-warning/30 text-admin-warning'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {trialCountdown.isWarning ? 'Free trial ending soon' : 'Free trial active'}
               </span>
             </div>
-
             <span
-              className={`font-mono font-bold tabular-nums text-lg shrink-0 ${
-                trialCountdown.isWarning ? 'text-red-600 animate-pulse' : 'text-amber-700'
+              className={`font-mono font-semibold tabular-nums shrink-0 ${
+                trialCountdown.isWarning ? 'animate-pulse' : ''
               }`}
               data-testid="trial-countdown"
             >
               {trialCountdown.display}
             </span>
-
-            <button
-              type="button"
-              onClick={scrollToPlans}
-              className={`shrink-0 px-3 py-1.5 rounded-control text-xs font-semibold transition-colors shadow-sm ${
-                trialCountdown.isWarning
-                  ? 'bg-red-600 hover:bg-red-700 text-white'
-                  : 'bg-amber-600 hover:bg-amber-700 text-white'
-              }`}
-            >
-              View Plans
-            </button>
-          </div>
-        </div>
-      )}
-
-      {trialExpiredBanner && trialStatus?.status !== 'ELIGIBLE' && (
-        <div
-          role="alert"
-          className="sticky top-16 z-30 w-full bg-status-danger-bg border-b border-status-danger-border shadow-sm"
-        >
-          <div className="max-w-5xl mx-auto px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start sm:items-center gap-2.5">
-              <span className="material-symbols-outlined text-[20px] text-status-danger shrink-0">
-                wifi_off
-              </span>
-              <div>
-                <p className="text-sm font-semibold text-status-danger">
-                  Your free trial has ended — internet access paused.
-                </p>
-                <p className="text-xs text-text-secondary mt-0.5">
-                  Purchase a plan below to restore your connection instantly.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={scrollToPlans}
-              className="shrink-0 px-4 py-2 rounded-control bg-status-danger hover:opacity-90 text-white text-xs font-semibold transition-opacity shadow-sm"
-            >
-              Buy a Plan
-            </button>
-          </div>
-        </div>
-      )}
-
-      {isChangingLocation && (
-        <div className="border-b border-border-subtle bg-surface-card py-4 shadow-inner animate-in fade-in duration-150">
-          <div className="max-w-5xl mx-auto px-6">
-            <div className="flex items-center justify-between mb-3 text-xs text-text-muted">
-              <span className="font-semibold uppercase tracking-wider micro-label">Select Access Point</span>
-              {selectedRouter && (
-                <span>
-                  Active: <strong className="text-text-primary">{selectedRouter.location || selectedRouter.name}</strong>
-                </span>
-              )}
-            </div>
-
-            {routers.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {routers.map((r) => {
-                  const isSelected = selectedRouter?.id === r.id
-                  return (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => selectRouter(r.id)}
-                      className={`p-3 rounded-control border text-left transition-all ${
-                        isSelected
-                          ? 'border-primary/50 bg-primary-light/50 ring-1 ring-primary/20'
-                          : 'border-border-subtle hover:border-border-strong bg-surface-card'
-                      }`}
-                    >
-                      <div className="font-semibold text-sm text-text-primary">{r.location || r.name}</div>
-                      <div className="text-xs text-text-muted mt-0.5">{r.name}</div>
-                    </button>
-                  )
-                })}
-              </div>
-            ) : (
-              <p className="text-xs text-text-muted">No access points found.</p>
-            )}
-          </div>
-        </div>
-      )}
-
-      <main className="max-w-5xl mx-auto px-6 py-8 flex-1 w-full">
-        {unrecognizedParam && (
-          <div className="mb-6 p-4 bg-status-warning-bg border border-status-warning-border rounded-card flex items-start gap-3 text-status-warning shadow-card">
-            <span className="material-symbols-outlined text-[20px] text-status-warning flex-shrink-0 mt-0.5">
-              warning
-            </span>
-            <div className="flex-1 text-xs">
-              <p className="font-semibold text-sm text-text-primary">
-                Unrecognized hotspot location: <span className="font-mono bg-amber-100 px-1.5 py-0.5 rounded text-text-primary">{unrecognizedParam}</span>
-              </p>
-              <p className="text-text-secondary mt-1">
-                The router parameter provided does not match any active hotspot location. Please select your current location from the list above to view available plans.
-              </p>
-            </div>
           </div>
         )}
 
-        <section className="max-w-2xl mb-8">
-          <h1 className="text-3xl font-bold text-text-primary tracking-tight mb-2">
-            Fast WiFi in seconds
-          </h1>
-          <p className="text-base text-text-secondary leading-relaxed">
-            Select a pass, pay securely via Card or Bank Transfer with Bachs, and browse without voucher codes.
-          </p>
-        </section>
+        {trialExpiredBanner && trialStatus?.status !== 'ELIGIBLE' && (
+          <div
+            role="alert"
+            className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs text-admin-danger"
+          >
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>Free trial ended — pick a plan below to reconnect.</span>
+          </div>
+        )}
 
         {session?.kind === 'paid' && (
           <div
             data-testid="paid-plan-active-banner"
-            className="mb-8 p-5 rounded-card border border-status-success-border bg-status-success-bg/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-card"
+            className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-control bg-admin-accent-bg/60 border border-admin-accent/40 text-xs"
           >
-            <div className="flex items-start sm:items-center gap-3.5">
-              <div className="w-10 h-10 rounded-full bg-status-success/10 text-status-success flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-[24px]">wifi</span>
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-bold text-text-primary">Connected to Internet</h3>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-badge bg-status-success text-white tracking-wide">
-                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span>
-                    Active Plan
-                  </span>
-                </div>
-                <p className="text-xs text-text-secondary mt-0.5">
-                  Plan: <span className="font-semibold text-text-primary">{session.planName}</span> • Expires:{' '}
-                  <span className="font-mono tabular-nums text-text-primary">{formatExpiry(session.endTime)}</span>
-                </p>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Wifi className="w-4 h-4 text-admin-accent shrink-0" />
+              <div className="min-w-0">
+                <span className="font-medium text-admin-text block">
+                  Connected · {session.planName}
+                </span>
+                <span className="text-admin-text-muted text-[11px] font-mono tabular-nums">
+                  Expires {formatExpiry(session.endTime)}
+                </span>
               </div>
             </div>
           </div>
         )}
+
+        {unrecognizedParam && (
+          <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-control bg-admin-warning-bg border border-admin-warning/30 text-xs text-admin-warning">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              Unknown location <code className="font-mono">{unrecognizedParam}</code>. Select your
+              location to view plans.
+            </span>
+          </div>
+        )}
+
+        <div className="space-y-1">
+          <h1 className="font-display text-2xl font-semibold tracking-[-0.025em] text-admin-text">
+            Get online
+          </h1>
+          <p className="text-xs text-admin-text-muted">
+            Pick a plan and pay to connect immediately.
+          </p>
+        </div>
 
         {selectedRouter && session?.kind !== 'paid' && (
-          <div className="mb-8 p-5 rounded-card border border-primary/20 bg-primary/5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-card">
-            <div className="flex items-start sm:items-center gap-3.5">
-              <div className="w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-[24px]">bolt</span>
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-bold text-text-primary">10-Minute Free Trial</h3>
-                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-badge bg-primary text-white tracking-wide">
-                    Free
-                  </span>
-                </div>
-                <p className="text-xs text-text-secondary mt-0.5">
-                  {trialStatus?.inCooldown
-                    ? `Trial cooldown active for this device. Next free trial available in ${trialStatus.remainingHours ?? 0}h ${trialStatus.remainingMinutes ?? 0}m.`
-                    : 'Test out our high-speed connection (2M/1M) for 10 minutes. No payment required.'}
-                </p>
+          <div className="flex items-center justify-between gap-3 py-3 border-y border-admin-border">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-admin-text">10-minute free trial</div>
+              <div className="text-[11px] text-admin-text-muted">
+                {trialStatus?.inCooldown
+                  ? `Next free trial in ${trialStatus.remainingHours ?? 0}h ${trialStatus.remainingMinutes ?? 0}m`
+                  : 'Try the connection before you pay'}
               </div>
             </div>
-
-            <div className="shrink-0 flex items-center">
-              {trialStatus?.inCooldown ? (
-                <div className="text-xs font-semibold text-text-muted bg-surface-dim border border-border-subtle px-3 py-2 rounded-control flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-sm">schedule</span>
-                  <span>Available in {trialStatus.remainingHours ?? 0}h {trialStatus.remainingMinutes ?? 0}m</span>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void startTrial()}
-                  disabled={trialLoading || !selectedRouter}
-                  className="w-full sm:w-auto px-5 py-2.5 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-xs flex items-center justify-center gap-2 transition-colors shadow-sm disabled:opacity-50"
-                >
-                  {trialLoading ? (
-                    <>
-                      <div className="loading-spinner"></div>
-                      <span>Activating...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="material-symbols-outlined text-[16px]">wifi</span>
-                      <span>Connect 10 Mins Free</span>
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
+            {!trialStatus?.inCooldown && (
+              <button
+                type="button"
+                onClick={() => void startTrial()}
+                disabled={trialLoading}
+                className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border-strong text-xs font-medium text-admin-text hover:border-admin-text/40 disabled:opacity-40 transition-colors shrink-0"
+              >
+                {trialLoading ? 'Starting…' : 'Try free'}
+              </button>
+            )}
           </div>
         )}
 
-        <div ref={plansSectionRef}>
         {loadingData ? (
-          <div className="text-center py-16">
-            <div className="loading-spinner mx-auto mb-4"></div>
-            <p className="text-text-muted text-sm">Loading available plans...</p>
+          <div className="py-12 flex flex-col items-center gap-2.5 text-admin-text-muted">
+            <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
+            <span className="text-xs font-mono uppercase tracking-[0.05em]">Loading plans…</span>
           </div>
         ) : !selectedRouter ? (
-          <div className="text-center py-16 bg-surface-card rounded-card border border-dashed border-border-strong p-8 max-w-lg mx-auto shadow-card">
-            <div className="w-14 h-14 bg-primary-light rounded-full flex items-center justify-center mx-auto mb-4 text-primary">
-              <span className="material-symbols-outlined text-[28px]">location_on</span>
-            </div>
-            <h3 className="text-lg font-bold text-text-primary mb-2">Location Required</h3>
-            <p className="text-sm text-text-secondary mb-6">
-              Please choose your hotspot location above to see available internet plans and pricing.
+          <div className="py-10 px-5 rounded-[10px] bg-admin-surface border border-admin-border text-center space-y-3">
+            <p className="text-xs text-admin-text-secondary">
+              Choose your hotspot location to view available plans.
             </p>
             <button
               type="button"
               onClick={() => setChangingLocation(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-control text-sm font-medium transition-colors shadow-sm"
+              className="px-3.5 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium"
             >
-              <span className="material-symbols-outlined text-[18px]">add_location_alt</span>
-              Select Location
+              Select location
             </button>
           </div>
         ) : displayedPlans.length === 0 ? (
-          <div className="text-center py-16 bg-surface-card rounded-card border border-dashed border-border-strong p-8 max-w-lg mx-auto shadow-card">
-            <div className="w-14 h-14 bg-surface-dim rounded-full flex items-center justify-center mx-auto mb-4 text-text-muted">
-              <span className="material-symbols-outlined text-[28px]">wifi_off</span>
-            </div>
-            <h3 className="text-lg font-bold text-text-primary mb-2">No Plans Available</h3>
-            <p className="text-sm text-text-secondary mb-6">
-              There are currently no active internet plans available for <strong>{selectedRouter.location || selectedRouter.name}</strong>.
+          <div className="py-10 px-5 rounded-[10px] bg-admin-surface border border-admin-border text-center space-y-3">
+            <p className="text-xs text-admin-text-secondary">
+              No plans available for {selectedRouter.location || selectedRouter.name}.
             </p>
             <button
               type="button"
               onClick={() => setChangingLocation(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-control text-sm font-medium transition-colors shadow-sm"
+              className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text"
             >
-              <span className="material-symbols-outlined text-[18px]">edit_location</span>
-              Change Location
+              Change location
             </button>
           </div>
         ) : (
-          <section className="mb-14" ref={plansSectionRef}>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+          <div className="space-y-4">
+            <div className="rounded-[10px] bg-admin-surface border border-admin-border divide-y divide-admin-border overflow-hidden">
               {displayedPlans.map((plan) => {
-                const isSelected = selectedPlan?.id === plan.id
+                const isSelected = activePlan?.id === plan.id
                 return (
-                  <div
+                  <button
                     key={plan.id}
+                    type="button"
+                    aria-pressed={isSelected}
                     onClick={() => selectPlan(plan)}
-                    className={`bg-surface-card rounded-card border shadow-card cursor-pointer transition-all hover:border-border-strong p-6 flex flex-col justify-between ${
-                      isSelected
-                        ? 'border-primary ring-2 ring-primary/[0.12]'
-                        : 'border-border-subtle'
+                    className={`w-full px-4 py-3.5 text-left flex items-center justify-between gap-4 transition-colors ${
+                      isSelected ? 'bg-admin-accent-bg/40' : 'hover:bg-admin-control/50'
                     }`}
                   >
-                    <div>
-                      <div className="flex items-center justify-between mb-4">
-                        <h2 className="text-base font-semibold text-text-primary">{plan.name}</h2>
-                        <span className="font-mono text-[11px] text-text-muted bg-surface-dim px-2 py-0.5 rounded-badge uppercase tracking-wider">
-                          {formatDuration(plan.duration)}
-                        </span>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          isSelected
+                            ? 'border-admin-accent bg-admin-accent text-admin-accent-on'
+                            : 'border-admin-border-strong'
+                        }`}
+                      >
+                        {isSelected && <Check className="w-2.5 h-2.5" />}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-admin-text truncate">
+                          {plan.name}
+                        </div>
+                        <div className="text-xs text-admin-text-muted">
+                          {formatDuration(plan.duration)} · {plan.speedLimit || 'Standard speed'} ·{' '}
+                          {plan.dataLimit || 'Unlimited'}
+                        </div>
                       </div>
-                      <div className="mb-6">
-                        <div className="flex items-baseline gap-1.5">
-                          <span className="text-3xl font-bold tabular-nums text-text-primary tracking-tight">
-                            {formatCurrency(plan.price)}
-                          </span>
-                          <span className="text-sm text-text-muted">/ {formatDuration(plan.duration)}</span>
-                        </div>
-                        {plan.description && (
-                          <p className="text-xs text-text-secondary mt-2">{plan.description}</p>
-                        )}
-                      </div>
-
-                      <dl className="space-y-3 pt-4 border-t border-border-subtle text-xs mb-8">
-                        <div className="flex justify-between items-center py-1">
-                          <dt className="text-text-muted">Download Speed</dt>
-                          <dd className="font-medium text-text-primary font-mono tabular-nums">
-                            {plan.speedLimit || 'Best Effort'}
-                          </dd>
-                        </div>
-                        <div className="flex justify-between items-center py-1">
-                          <dt className="text-text-muted">Data Cap</dt>
-                          <dd className="font-medium text-text-primary">{plan.dataLimit || 'Unlimited'}</dd>
-                        </div>
-                        <div className="flex justify-between items-center py-1">
-                          <dt className="text-text-muted">Validity</dt>
-                          <dd className="font-medium text-text-primary">{formatDuration(plan.duration)}</dd>
-                        </div>
-                        {plan.router?.location && (
-                          <div className="flex justify-between items-center py-1">
-                            <dt className="text-text-muted">Location</dt>
-                            <dd className="font-medium text-text-secondary">{plan.router.location}</dd>
-                          </div>
-                        )}
-                      </dl>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void pay(plan)
-                      }}
-                      disabled={isCheckoutBusy}
-                      className={
-                        isSelected
-                          ? 'w-full h-10 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-sm flex items-center justify-center transition-colors shadow-sm disabled:opacity-50'
-                          : 'w-full h-10 rounded-control border border-border-subtle hover:bg-surface-dim text-text-primary font-medium text-sm flex items-center justify-center transition-colors disabled:opacity-50'
-                      }
-                    >
-                      {isCheckoutBusy && (activeCheckoutPlan?.id === plan.id || selectedPlan?.id === plan.id) ? (
-                        <>
-                          <div className="loading-spinner mr-2"></div>
-                          Processing...
-                        </>
-                      ) : (
-                        <>Pay {formatCurrency(plan.price)}</>
-                      )}
-                    </button>
-                  </div>
+                    <div className="font-mono text-sm font-semibold tabular-nums text-admin-text shrink-0">
+                      {formatCurrency(plan.price)}
+                    </div>
+                  </button>
                 )
               })}
             </div>
-          </section>
-        )}
-        </div>
 
-        <section className="border-t border-border-subtle pt-10 pb-4">
-          <h3 className="text-xs font-semibold text-text-muted uppercase tracking-wider micro-label mb-6">
-            How it works
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-6">
-            <div className="relative">
-              <div className="flex items-center gap-2.5 mb-2">
-                <span className="w-6 h-6 rounded-full bg-surface-dim border border-border-subtle text-text-primary font-mono text-xs font-semibold flex items-center justify-center">
-                  1
+            {activePlan && (
+              <button
+                type="button"
+                disabled={isCheckoutBusy}
+                onClick={() => void pay(activePlan)}
+                className="w-full h-10 rounded-control bg-admin-accent text-admin-accent-on text-sm font-medium hover:opacity-90 disabled:opacity-40 transition-opacity flex items-center justify-center gap-2"
+              >
+                {isCheckoutBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>
+                  {isCheckoutBusy
+                    ? 'Processing…'
+                    : `Pay ${formatCurrency(activePlan.price)} for ${activePlan.name}`}
                 </span>
-                <span className="text-sm font-semibold text-text-primary">Select plan</span>
-              </div>
-              <p className="text-xs text-text-secondary leading-relaxed">
-                Choose duration and bandwidth tailored to your session.
-              </p>
-            </div>
-
-            <div className="relative">
-              <div className="flex items-center gap-2.5 mb-2">
-                <span className="w-6 h-6 rounded-full bg-surface-dim border border-border-subtle text-text-primary font-mono text-xs font-semibold flex items-center justify-center">
-                  2
-                </span>
-                <span className="text-sm font-semibold text-text-primary">Enter details</span>
-              </div>
-              <p className="text-xs text-text-secondary leading-relaxed">
-                Provide your phone number and email for your access receipt.
-              </p>
-            </div>
-
-            <div className="relative">
-              <div className="flex items-center gap-2.5 mb-2">
-                <span className="w-6 h-6 rounded-full bg-surface-dim border border-border-subtle text-text-primary font-mono text-xs font-semibold flex items-center justify-center">
-                  3
-                </span>
-                <span className="text-sm font-semibold text-text-primary">Complete payment</span>
-              </div>
-              <p className="text-xs text-text-secondary leading-relaxed">
-                Pay securely via Card or Bank Transfer on the Bachs checkout page.
-              </p>
-            </div>
-
-            <div className="relative">
-              <div className="flex items-center gap-2.5 mb-2">
-                <span className="w-6 h-6 rounded-full bg-status-success-bg border border-status-success-border text-status-success font-mono text-xs font-semibold flex items-center justify-center">
-                  4
-                </span>
-                <span className="text-sm font-semibold text-text-primary">Connected</span>
-              </div>
-              <p className="text-xs text-text-secondary leading-relaxed">
-                Instant MAC address clearance without entering coupon codes.
-              </p>
-            </div>
+              </button>
+            )}
           </div>
-        </section>
-      </main>
+        )}
+      </div>
+
+      {isAdmin && (
+        <footer className="w-full max-w-[440px] mx-auto pt-10 flex items-center justify-end text-xs text-admin-text-muted">
+          <Link to="/admin" className="hover:text-admin-text transition-colors">
+            Admin
+          </Link>
+        </footer>
+      )}
 
       {guestContact.isOpen && (
         <div
           data-testid="identity-prompt-modal"
-          className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-150"
+          className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
         >
-          <div className="bg-surface-card rounded-card border border-border-subtle shadow-card p-6 max-w-sm w-full relative">
-            <button
-              onClick={dismissGuestContact}
-              className="absolute top-4 right-4 text-text-muted hover:text-text-primary p-1 rounded transition-colors"
-              aria-label="Close"
-            >
-              <span className="material-symbols-outlined text-[18px]">close</span>
-            </button>
-
-            <div>
-              <span className="text-xs font-semibold text-primary uppercase tracking-wider micro-label">
-                Guest Checkout
-              </span>
-              <h4 className="text-lg font-bold text-text-primary mt-0.5">
-                Contact Information
-              </h4>
-              <p className="text-xs text-text-muted mt-1">
-                Enter your phone number and email to receive your access receipt and payment confirmation.
-              </p>
+          <div className="bg-admin-surface rounded-[10px] border border-admin-border w-full max-w-sm overflow-hidden">
+            <div className="px-5 py-4 border-b border-admin-border bg-admin-canvas flex items-center justify-between">
+              <div>
+                <h4 className="font-display text-sm font-semibold text-admin-text">Your details</h4>
+                <p className="text-xs text-admin-text-muted mt-0.5">
+                  For your payment receipt and access confirmation.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={dismissGuestContact}
+                aria-label="Close"
+                className="p-1 text-admin-text-muted hover:text-admin-text hover:bg-admin-control rounded-control transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             <form
@@ -553,119 +362,125 @@ const CustomerPortal: React.FC = () => {
                 e.preventDefault()
                 void submitGuestContact()
               }}
-              className="mt-4 space-y-4"
+              className="p-5 space-y-4"
             >
               <div>
-                <label htmlFor="guest-phone" className="block text-xs font-medium text-text-primary mb-1">
-                  Phone Number <span className="text-status-danger">*</span>
+                <label
+                  htmlFor="guest-phone"
+                  className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-1.5"
+                >
+                  Phone Number
                 </label>
                 <input
                   id="guest-phone"
                   name="phone"
                   type="tel"
-                  placeholder="e.g. 08012345678"
+                  placeholder="08012345678"
                   value={guestContact.phone}
                   onChange={(e) => setGuestContact({ phone: e.target.value })}
-                  className={`w-full px-3 py-2 text-sm rounded-control border bg-surface-canvas text-text-primary focus:outline-none focus:ring-1 ${
+                  className={`w-full h-9 px-3 rounded-control bg-admin-control border text-[13px] text-admin-text placeholder:text-admin-text-muted focus:outline-none transition-colors ${
                     guestContact.errors.phone
-                      ? 'border-status-danger focus:border-status-danger focus:ring-status-danger'
-                      : 'border-border-subtle focus:border-primary focus:ring-primary'
+                      ? 'border-admin-danger'
+                      : 'border-admin-border focus:border-admin-accent'
                   }`}
                 />
                 {guestContact.errors.phone && (
-                  <p className="text-xs text-status-danger mt-1">{guestContact.errors.phone}</p>
+                  <p className="text-xs text-admin-danger mt-1">{guestContact.errors.phone}</p>
                 )}
               </div>
 
               <div>
-                <label htmlFor="guest-email" className="block text-xs font-medium text-text-primary mb-1">
-                  Email Address <span className="text-status-danger">*</span>
+                <label
+                  htmlFor="guest-email"
+                  className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-1.5"
+                >
+                  Email Address
                 </label>
                 <input
                   id="guest-email"
                   name="email"
                   type="email"
-                  placeholder="e.g. guest@example.com"
+                  placeholder="you@example.com"
                   value={guestContact.email}
                   onChange={(e) => setGuestContact({ email: e.target.value })}
-                  className={`w-full px-3 py-2 text-sm rounded-control border bg-surface-canvas text-text-primary focus:outline-none focus:ring-1 ${
+                  className={`w-full h-9 px-3 rounded-control bg-admin-control border text-[13px] text-admin-text placeholder:text-admin-text-muted focus:outline-none transition-colors ${
                     guestContact.errors.email
-                      ? 'border-status-danger focus:border-status-danger focus:ring-status-danger'
-                      : 'border-border-subtle focus:border-primary focus:ring-primary'
+                      ? 'border-admin-danger'
+                      : 'border-admin-border focus:border-admin-accent'
                   }`}
                 />
                 {guestContact.errors.email && (
-                  <p className="text-xs text-status-danger mt-1">{guestContact.errors.email}</p>
+                  <p className="text-xs text-admin-danger mt-1">{guestContact.errors.email}</p>
                 )}
               </div>
 
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  className="w-full h-10 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-xs flex items-center justify-center transition-colors shadow-sm"
-                >
-                  Continue to Payment
-                </button>
-              </div>
+              <button
+                type="submit"
+                className="w-full h-9 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
+              >
+                Continue to Payment
+              </button>
             </form>
           </div>
         </div>
       )}
 
       {checkout.phase !== 'idle' && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-150">
-          <div className="bg-surface-card rounded-card border border-border-subtle shadow-card p-6 max-w-sm w-full relative">
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="bg-admin-surface rounded-[10px] border border-admin-border w-full max-w-sm p-6 relative">
             <button
+              type="button"
               onClick={dismissPayment}
-              className="absolute top-4 right-4 text-text-muted hover:text-text-primary p-1 rounded transition-colors"
               aria-label="Close"
+              className="absolute top-4 right-4 p-1 text-admin-text-muted hover:text-admin-text hover:bg-admin-control rounded-control transition-colors"
             >
-              <span className="material-symbols-outlined text-[18px]">close</span>
+              <X className="w-4 h-4" />
             </button>
 
             {(checkout.phase === 'initiating' || checkout.phase === 'redirecting') && (
-              <div className="space-y-4">
+              <div className="py-6 text-center space-y-3">
+                <Loader2 className="w-6 h-6 animate-spin text-admin-accent mx-auto" />
                 <div>
-                  <span className="text-xs font-semibold text-primary uppercase tracking-wider micro-label">
-                    Checkout
-                  </span>
-                  <h4 className="text-lg font-bold text-text-primary mt-0.5">
-                    {checkout.plan.name || selectedPlan?.name || 'Internet Plan'}
+                  <h4 className="font-display text-sm font-semibold text-admin-text">
+                    Redirecting to Checkout
                   </h4>
-                  <p className="text-xs font-mono tabular-nums text-text-muted">
-                    {formatCurrency(checkout.plan.price)} • {checkout.plan.speedLimit || 'Best Effort'}
+                  <p className="text-xs text-admin-text-muted mt-1">
+                    {checkout.plan.name || selectedPlan?.name} ·{' '}
+                    {formatCurrency(checkout.plan.price)}
                   </p>
-                </div>
-
-                <div className="py-6 text-center">
-                  <div className="w-8 h-8 rounded-full border-2 border-primary border-t-transparent animate-spin mx-auto mb-3"></div>
-                  <h5 className="text-sm font-semibold text-text-primary mb-1">Redirecting to Checkout</h5>
-                  <p className="text-xs text-text-muted">Redirecting you to complete your payment...</p>
                 </div>
               </div>
             )}
 
             {checkout.phase === 'verifying' && (
-              <div className="py-8 text-center">
-                <div className="w-8 h-8 rounded-full border-2 border-primary border-t-transparent animate-spin mx-auto mb-3"></div>
-                <h5 className="text-sm font-semibold text-text-primary mb-1">Confirming Payment</h5>
-                <p className="text-xs text-text-muted">
-                  Verifying your payment and connecting you...
-                </p>
+              <div className="py-6 text-center space-y-3">
+                <Loader2 className="w-6 h-6 animate-spin text-admin-accent mx-auto" />
+                <div>
+                  <h4 className="font-display text-sm font-semibold text-admin-text">
+                    Confirming Payment
+                  </h4>
+                  <p className="text-xs text-admin-text-muted mt-1">
+                    Verifying your payment and connecting your device.
+                  </p>
+                </div>
               </div>
             )}
 
             {checkout.phase === 'cancelled' && (
-              <div className="text-center py-4">
-                <div className="w-12 h-12 rounded-full bg-status-warning-bg text-status-warning flex items-center justify-center mx-auto mb-3">
-                  <span className="material-symbols-outlined text-[24px]">warning</span>
+              <div className="py-3 text-center space-y-4">
+                <AlertTriangle className="w-6 h-6 text-admin-warning mx-auto" />
+                <div>
+                  <h4 className="font-display text-sm font-semibold text-admin-text">
+                    Payment Cancelled
+                  </h4>
+                  <p className="text-xs text-admin-text-muted mt-1">
+                    You can try again whenever you&apos;re ready.
+                  </p>
                 </div>
-                <h4 className="text-base font-bold text-text-primary mb-1">Payment Cancelled</h4>
-                <p className="text-xs text-text-secondary mb-5">Payment was cancelled. You can try again when ready.</p>
                 <button
                   type="button"
                   onClick={dismissPayment}
-                  className="w-full h-10 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-xs flex items-center justify-center transition-colors shadow-sm"
+                  className="w-full h-9 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
                 >
                   Try Again
                 </button>
@@ -673,42 +488,34 @@ const CustomerPortal: React.FC = () => {
             )}
 
             {checkout.phase === 'completed' && (
-              <div className="text-center py-4">
-                <div className="w-12 h-12 rounded-full bg-status-success-bg text-status-success flex items-center justify-center mx-auto mb-3">
-                  <span className="material-symbols-outlined text-[24px]">check</span>
+              <div className="py-3 space-y-4">
+                <div className="text-center space-y-2">
+                  <CheckCircle2 className="w-6 h-6 text-admin-accent mx-auto" />
+                  <h4 className="font-display text-sm font-semibold text-admin-text">
+                    Internet Activated
+                  </h4>
                 </div>
-                <h4 className="text-base font-bold text-text-primary mb-1">Internet Activated</h4>
-                <p className="text-xs text-text-muted mb-4">Device authentication successful.</p>
-
-                <div className="w-full bg-surface-dim border border-border-subtle rounded-control p-3.5 mb-5 text-left text-xs space-y-2">
-                  <div className="flex justify-between items-center">
-                    <span className="text-text-muted">Plan Name:</span>
-                    <span className="font-semibold text-text-primary">
+                <div className="bg-admin-canvas border border-admin-border rounded-control p-3.5 text-xs space-y-2">
+                  <div className="flex justify-between">
+                    <span className="text-admin-text-muted">Plan</span>
+                    <span className="text-admin-text font-medium">
                       {session?.planName || checkout.plan?.name || selectedPlan?.name}
                     </span>
                   </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-text-muted">Session Expiry:</span>
-                    <span className="font-mono font-medium text-status-success tabular-nums">
+                  <div className="flex justify-between">
+                    <span className="text-admin-text-muted">Expires</span>
+                    <span className="font-mono text-admin-text tabular-nums">
                       {formatExpiry(session?.endTime)}
                     </span>
                   </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-text-muted">Status:</span>
-                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-badge border micro-label bg-status-success-bg border-status-success-border text-status-success">
-                      <span className="w-1.5 h-1.5 rounded-full bg-status-success"></span>
-                      Active
-                    </span>
-                  </div>
                 </div>
-
                 <button
                   type="button"
                   onClick={() => {
                     dismissPayment()
                     selectPlan(null)
                   }}
-                  className="w-full h-10 rounded-control bg-status-success hover:bg-emerald-700 text-white font-medium text-xs flex items-center justify-center gap-1 transition-colors shadow-sm"
+                  className="w-full h-9 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
                 >
                   Start Browsing
                 </button>
@@ -716,18 +523,20 @@ const CustomerPortal: React.FC = () => {
             )}
 
             {checkout.phase === 'failed' && (
-              <div className="text-center py-4">
-                <div className="w-12 h-12 rounded-full bg-status-danger-bg text-status-danger flex items-center justify-center mx-auto mb-3">
-                  <span className="material-symbols-outlined text-[24px]">error_outline</span>
+              <div className="py-3 text-center space-y-4">
+                <AlertCircle className="w-6 h-6 text-admin-danger mx-auto" />
+                <div>
+                  <h4 className="font-display text-sm font-semibold text-admin-text">
+                    Payment Failed
+                  </h4>
+                  <p className="text-xs text-admin-text-muted mt-1">
+                    {checkout.message || 'Your payment could not be completed.'}
+                  </p>
                 </div>
-                <h4 className="text-base font-bold text-text-primary mb-1">Payment Failed</h4>
-                <p className="text-xs text-text-secondary mb-5">
-                  {checkout.message || 'Your payment could not be completed. Please try again.'}
-                </p>
                 <button
                   type="button"
                   onClick={dismissPayment}
-                  className="w-full h-10 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-xs flex items-center justify-center transition-colors shadow-sm"
+                  className="w-full h-9 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
                 >
                   Try Again
                 </button>
@@ -735,18 +544,20 @@ const CustomerPortal: React.FC = () => {
             )}
 
             {checkout.phase === 'timeout' && (
-              <div className="text-center py-4">
-                <div className="w-12 h-12 rounded-full bg-status-warning-bg text-status-warning flex items-center justify-center mx-auto mb-3">
-                  <span className="material-symbols-outlined text-[24px]">schedule</span>
+              <div className="py-3 text-center space-y-4">
+                <Clock className="w-6 h-6 text-admin-warning mx-auto" />
+                <div>
+                  <h4 className="font-display text-sm font-semibold text-admin-text">
+                    Payment Verification Timeout
+                  </h4>
+                  <p className="text-xs text-admin-text-muted mt-1">
+                    If you were debited, your access will activate shortly.
+                  </p>
                 </div>
-                <h4 className="text-base font-bold text-text-primary mb-1">Payment Verification Timeout</h4>
-                <p className="text-xs text-text-secondary mb-5">
-                  We could not verify your payment immediately. If you were debited, your session will activate shortly.
-                </p>
                 <button
                   type="button"
                   onClick={dismissPayment}
-                  className="w-full h-10 rounded-control bg-primary hover:bg-primary-hover text-white font-medium text-xs flex items-center justify-center transition-colors shadow-sm"
+                  className="w-full h-9 rounded-control bg-admin-control border border-admin-border text-admin-text text-xs font-medium"
                 >
                   Close
                 </button>
@@ -755,31 +566,6 @@ const CustomerPortal: React.FC = () => {
           </div>
         </div>
       )}
-
-      <footer className="w-full bg-surface-card border-t border-border-subtle py-4 text-xs text-text-muted mt-auto">
-        <div className="max-w-5xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-badge border micro-label bg-status-success-bg border-status-success-border text-status-success">
-              <span className="w-1.5 h-1.5 rounded-full bg-status-success"></span>
-              Gateway Online
-            </span>
-            <span>© 2025 Majal Telecommunications Ltd.</span>
-          </div>
-          <div className="flex items-center gap-4 text-text-secondary">
-            <a className="hover:text-primary transition-colors font-mono tabular-nums" href="tel:+2348000000000">
-              +234 800 000 0000
-            </a>
-            <span className="text-border-subtle">•</span>
-            <a className="hover:text-primary transition-colors" href="mailto:support@majalisp.com">
-              support@majalisp.com
-            </a>
-            <span className="text-border-subtle">•</span>
-            <Link to="/admin/login" className="hover:text-primary transition-colors font-medium">
-              Admin Portal
-            </Link>
-          </div>
-        </div>
-      </footer>
     </div>
   )
 }

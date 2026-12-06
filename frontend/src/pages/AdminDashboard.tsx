@@ -66,6 +66,13 @@ const AdminDashboard: React.FC = () => {
   const navigate = useNavigate()
 
   useEffect(() => {
+    document.documentElement.classList.add('admin-scrollbar')
+    return () => {
+      document.documentElement.classList.remove('admin-scrollbar')
+    }
+  }, [])
+
+  useEffect(() => {
     if (!authLoading && user) {
       fetchDashboardStats()
     }
@@ -131,7 +138,7 @@ const AdminDashboard: React.FC = () => {
         aria-current={active ? 'page' : undefined}
         onClick={() => setSidebarOpen(false)}
         className={`flex items-center gap-2.5 rounded-lg text-[13px] font-medium transition-colors duration-150 border-l-2 ${
-          sidebarCollapsed ? 'justify-center px-2 py-2' : 'px-3 py-2'
+          sidebarCollapsed ? 'px-3 py-2 lg:justify-center lg:px-2' : 'px-3 py-2'
         } ${
           active
             ? 'bg-admin-surface text-admin-text border-admin-accent'
@@ -139,13 +146,13 @@ const AdminDashboard: React.FC = () => {
         }`}
       >
         <Icon className="w-4 h-4 shrink-0" />
-        {!sidebarCollapsed && <span className="truncate">{item.name}</span>}
+        <span className={sidebarCollapsed ? 'truncate lg:hidden' : 'truncate'}>{item.name}</span>
       </Link>
     )
   }
 
   return (
-    <div className="min-h-screen bg-admin-canvas text-admin-text antialiased">
+    <div className="admin-shell min-h-screen bg-admin-canvas text-admin-text antialiased">
       {sidebarOpen && (
         <div
           className="fixed inset-0 bg-black/60 z-40 lg:hidden"
@@ -155,40 +162,42 @@ const AdminDashboard: React.FC = () => {
 
       <aside
         className={`fixed left-0 top-0 h-full bg-admin-canvas border-r border-admin-border z-50 flex flex-col justify-between transition-all duration-150 select-none ${
-          sidebarCollapsed ? 'w-14' : 'w-56'
+          sidebarCollapsed ? 'w-56 lg:w-14' : 'w-56'
         } ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         <div className="flex flex-col min-h-0">
           <div
             className={`h-12 border-b border-admin-border flex items-center ${
-              sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'
+              sidebarCollapsed ? 'justify-between px-4 lg:justify-center lg:px-2' : 'justify-between px-4'
             }`}
           >
             <Link to="/admin" className="flex items-center gap-2.5 min-w-0">
               <div className="w-6 h-6 rounded-md bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-display font-bold text-xs flex items-center justify-center shrink-0">
                 M
               </div>
-              {!sidebarCollapsed && (
-                <div className="flex items-baseline gap-1.5 min-w-0">
-                  <span className="font-display font-semibold text-sm text-admin-text tracking-tight truncate">
-                    MAJAL
-                  </span>
-                  <span className="text-[10px] font-mono uppercase tracking-[0.06em] text-admin-text-muted">
-                    ISP
-                  </span>
-                </div>
-              )}
-            </Link>
-            {!sidebarCollapsed && (
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(false)}
-                className="lg:hidden p-1 text-admin-text-muted hover:text-admin-text rounded-md"
-                aria-label="Close sidebar"
+              <div
+                className={
+                  sidebarCollapsed
+                    ? 'flex items-baseline gap-1.5 min-w-0 lg:hidden'
+                    : 'flex items-baseline gap-1.5 min-w-0'
+                }
               >
-                <X className="w-4 h-4" />
-              </button>
-            )}
+                <span className="font-display font-semibold text-sm text-admin-text tracking-tight truncate">
+                  MAJAL
+                </span>
+                <span className="font-display font-semibold text-sm text-admin-text tracking-tight">
+                  ISP
+                </span>
+              </div>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              className="lg:hidden p-1 text-admin-text-muted hover:text-admin-text rounded-md"
+              aria-label="Close sidebar"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
           <nav className="flex flex-col gap-1 p-2">
@@ -239,9 +248,6 @@ const AdminDashboard: React.FC = () => {
               <span className="text-admin-text-muted">Admin</span>
               <span className="text-admin-border-strong">/</span>
               <span className="text-admin-text font-medium truncate">{activeNav.name}</span>
-              <span className="ml-1 inline-flex items-center px-2 py-0.5 rounded-md bg-admin-surface border border-admin-border-strong text-[10px] font-mono uppercase tracking-[0.06em] text-admin-text-secondary">
-                Production
-              </span>
             </div>
 
             <div className="flex items-center gap-3 shrink-0">

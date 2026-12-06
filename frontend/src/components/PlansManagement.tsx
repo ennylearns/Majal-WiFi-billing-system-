@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import {
   Plus,
   Pencil,
@@ -6,9 +6,6 @@ import {
   RefreshCw,
   Loader2,
   X,
-  Router as RouterIcon,
-  ChevronDown,
-  ChevronRight,
 } from 'lucide-react'
 import { adminAPI } from '../services/api'
 import { formatDuration } from '../utils/formatters'
@@ -31,6 +28,9 @@ interface PlanFormValues {
   speedLimit: string
   routerId: string
 }
+
+const ELEVATED_CARD =
+  'bg-admin-surface border border-admin-border rounded-[10px] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
 
 function emptyForm(routers: Router[], routerId?: string): PlanFormValues {
   return {
@@ -56,16 +56,17 @@ function planToForm(plan: Plan): PlanFormValues {
   }
 }
 
-function PlanStatusBadge({ isActive }: { isActive: boolean }) {
+function StatusDot({ isActive }: { isActive: boolean }) {
   return (
-    <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] ${
-        isActive
-          ? 'bg-admin-accent-bg text-admin-text border-admin-accent/30'
-          : 'bg-admin-control text-admin-text-muted border-admin-border-strong'
-      }`}
-    >
-      {isActive ? 'ACTIVE' : 'INACTIVE'}
+    <span className="inline-flex items-center gap-2 text-xs text-admin-text-secondary">
+      <span
+        className={`w-1.5 h-1.5 rounded-full ${
+          isActive ? 'bg-emerald-400' : 'bg-admin-text-muted'
+        }`}
+      />
+      <span className={isActive ? 'text-admin-text' : 'text-admin-text-muted'}>
+        {isActive ? 'Active' : 'Inactive'}
+      </span>
     </span>
   )
 }
@@ -281,12 +282,12 @@ const PlansManagement: React.FC = () => {
   const [routers, setRouters] = useState<Router[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingRouters, setLoadingRouters] = useState(true)
+  const [selectedRouterId, setSelectedRouterId] = useState<string>('ALL')
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [editingPlan, setEditingPlan] = useState<Plan | null>(null)
   const [formValues, setFormValues] = useState<PlanFormValues>(() => emptyForm([]))
   const [saving, setSaving] = useState(false)
-  const [collapsedRouters, setCollapsedRouters] = useState<Record<string, boolean>>({})
 
   const fetchPlans = useCallback(async () => {
     try {
@@ -323,7 +324,9 @@ const PlansManagement: React.FC = () => {
 
   const openCreate = (routerId?: string) => {
     setEditingPlan(null)
-    setFormValues(emptyForm(routers, routerId))
+    const defaultRouterId =
+      routerId || (selectedRouterId !== 'ALL' ? selectedRouterId : undefined)
+    setFormValues(emptyForm(routers, defaultRouterId))
     setDrawerOpen(true)
   }
 
@@ -331,10 +334,6 @@ const PlansManagement: React.FC = () => {
     setEditingPlan(plan)
     setFormValues(planToForm(plan))
     setDrawerOpen(true)
-  }
-
-  const toggleRouterGroup = (key: string) => {
-    setCollapsedRouters((prev) => ({ ...prev, [key]: !prev[key] }))
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -381,16 +380,51 @@ const PlansManagement: React.FC = () => {
     }
   }
 
-  const groups = new Map<string, { label: string; routerId?: string; items: Plan[] }>()
-  plans.forEach((plan) => {
-    const key = plan.router?.id || plan.routerId || 'unassigned'
-    const label = plan.router
-      ? `${plan.router.name} · ${plan.router.location}`
-      : 'Unassigned Router'
-    const existing = groups.get(key)
-    if (existing) existing.items.push(plan)
-    else groups.set(key, { label, routerId: plan.router?.id || plan.routerId, items: [plan] })
-  })
+  const groups = useMemo(() => {
+    const map = new Map<
+      string,
+      { id: string; name: string; location: string; routerId?: string; items: Plan[] }
+    >()
+    plans.forEach((plan) => {
+      const key = plan.router?.id || plan.routerId || 'unassigned'
+      const name = plan.router ? plan.router.name : 'Unassigned Router'
+      const location = plan.router ? plan.router.location : 'No location'
+      const existing = map.get(key)
+      if (existing) {
+        existing.items.push(plan)
+      } else {
+        map.set(key, {
+          id: key,
+          name,
+          location,
+          routerId: plan.router?.id || plan.routerId,
+          items: [plan],
+        })
+      }
+    })
+    return Array.from(map.values())
+  }, [plans])
+
+  const filteredPlans = useMemo(() => {
+    if (selectedRouterId === 'ALL') return plans
+    return plans.filter(
+      (p) => (p.router?.id || p.routerId || 'unassigned') === selectedRouterId
+    )
+  }, [plans, selectedRouterId])
+
+  const stats = useMemo(() => {
+    const activeCount = plans.filter((p) => p.isActive).length
+    const prices = plans.map((p) => p.price)
+    const minPrice = prices.length ? Math.min(...prices) : 0
+    const maxPrice = prices.length ? Math.max(...prices) : 0
+    const coveredRouters = new Set(
+      plans.map((p) => p.router?.id || p.routerId).filter(Boolean)
+    ).size
+    return { activeCount, minPrice, maxPrice, coveredRouters }
+  }, [plans])
+
+  const selectedGroup = groups.find((g) => g.id === selectedRouterId)
+  const showRouterColumn = selectedRouterId === 'ALL'
 
   return (
     <div className="space-y-6">
@@ -400,7 +434,7 @@ const PlansManagement: React.FC = () => {
             Plans
           </h1>
           <p className="text-[13px] text-admin-text-muted mt-1">
-            Captive portal bandwidth profiles, data caps, and NGN tariffs grouped by router.
+            Manage WiFi packages, pricing, and speed limits for each router.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -424,116 +458,167 @@ const PlansManagement: React.FC = () => {
       </div>
 
       {loading ? (
-        <div className="border-y border-admin-border p-12 flex flex-col items-center justify-center gap-3 text-admin-text-muted">
+        <div className={`${ELEVATED_CARD} p-12 flex flex-col items-center justify-center gap-3 text-admin-text-muted`}>
           <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
           <span className="text-xs font-mono uppercase tracking-[0.05em]">Loading plans…</span>
         </div>
-      ) : plans.length === 0 ? (
-        <div className="border-y border-admin-border p-12 text-center text-[13px] text-admin-text-muted">
-          No plans configured yet.
-        </div>
       ) : (
         <div className="space-y-6">
-          {Array.from(groups.entries()).map(([key, group]) => {
-            const isCollapsed = !!collapsedRouters[key]
-            return (
-              <section key={key} className="space-y-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => toggleRouterGroup(key)}
-                    aria-expanded={!isCollapsed}
-                    className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary hover:text-admin-text transition-colors"
-                  >
-                    {isCollapsed ? (
-                      <ChevronRight className="w-3.5 h-3.5 text-admin-text-muted" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5 text-admin-text-muted" />
-                    )}
-                    <RouterIcon className="w-3.5 h-3.5 text-admin-accent" />
-                    <span>{group.label}</span>
-                    <span className="text-admin-text-muted">({group.items.length})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openCreate(group.routerId)}
-                    className="text-xs font-mono text-admin-text-muted hover:text-admin-text transition-colors"
-                  >
-                    + Add to router
-                  </button>
-                </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className={`${ELEVATED_CARD} p-5`}>
+              <div className="text-xs font-medium text-admin-text-muted">Total Plans</div>
+              <div className="font-display text-[28px] font-semibold text-admin-text tabular-nums tracking-[-0.02em] mt-2 leading-none">
+                {plans.length}
+              </div>
+              <div className="text-xs text-admin-text-muted mt-2">
+                {stats.activeCount} active across portal
+              </div>
+            </div>
 
-                {!isCollapsed && (
-                  <div className="border-y border-admin-border overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="bg-admin-canvas border-b border-admin-border text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary h-10">
-                          <th className="px-4 font-medium">Plan</th>
-                          <th className="px-4 font-medium">Price</th>
-                          <th className="px-4 font-medium">Duration</th>
-                          <th className="px-4 font-medium">Speed</th>
-                          <th className="px-4 font-medium">Data</th>
-                          <th className="px-4 font-medium">Status</th>
-                          <th className="px-4 font-medium text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-admin-border">
-                        {group.items.map((plan) => (
-                          <tr key={plan.id} className="h-12 hover:bg-admin-control/50 transition-colors">
-                            <td className="px-4 py-2.5">
-                              <div className="text-[13px] font-medium text-admin-text">
-                                {plan.name}
-                              </div>
-                              {plan.description && (
-                                <div className="text-[11px] text-admin-text-muted truncate max-w-[260px]">
-                                  {plan.description}
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-xs text-admin-text tabular-nums whitespace-nowrap">
-                              ₦{plan.price.toLocaleString()}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-xs text-admin-text-secondary whitespace-nowrap">
-                              {formatDuration(plan.duration)}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-xs text-admin-text-secondary whitespace-nowrap">
-                              {plan.speedLimit}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-xs text-admin-text-secondary whitespace-nowrap">
-                              {plan.dataLimit}
-                            </td>
-                            <td className="px-4 py-2.5 whitespace-nowrap">
-                              <PlanStatusBadge isActive={plan.isActive} />
-                            </td>
-                            <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => openEdit(plan)}
-                                  aria-label={`Edit ${plan.name}`}
-                                  className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeletePlan(plan.id)}
-                                  aria-label={`Delete ${plan.name}`}
-                                  className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-danger hover:bg-admin-danger-bg transition-colors"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+            <div className={`${ELEVATED_CARD} p-5`}>
+              <div className="text-xs font-medium text-admin-text-muted">Price Range</div>
+              <div className="font-display text-[28px] font-semibold text-admin-text tabular-nums tracking-[-0.02em] mt-2 leading-none">
+                {stats.minPrice === stats.maxPrice
+                  ? `₦${stats.minPrice.toLocaleString()}`
+                  : `₦${stats.minPrice.toLocaleString()} – ₦${stats.maxPrice.toLocaleString()}`}
+              </div>
+              <div className="text-xs text-admin-text-muted mt-2">
+                Lowest to highest package
+              </div>
+            </div>
+
+            <div className={`${ELEVATED_CARD} p-5`}>
+              <div className="text-xs font-medium text-admin-text-muted">Routers Covered</div>
+              <div className="font-display text-[28px] font-semibold text-admin-text tabular-nums tracking-[-0.02em] mt-2 leading-none">
+                {stats.coveredRouters}
+                <span className="text-base font-normal text-admin-text-muted">
+                  {' '}
+                  / {routers.length || stats.coveredRouters}
+                </span>
+              </div>
+              <div className="text-xs text-admin-text-muted mt-2">
+                Locations with active plans
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-admin-border">
+            <div className="flex items-center gap-5 overflow-x-auto">
+              <button
+                type="button"
+                onClick={() => setSelectedRouterId('ALL')}
+                className={`pb-2.5 text-[13px] font-medium border-b-2 transition-colors whitespace-nowrap ${
+                  selectedRouterId === 'ALL'
+                    ? 'border-admin-accent text-admin-text'
+                    : 'border-transparent text-admin-text-muted hover:text-admin-text'
+                }`}
+              >
+                All Routers
+                <span className="ml-1.5 text-xs text-admin-text-muted font-mono">
+                  {plans.length}
+                </span>
+              </button>
+              {groups.map((group) => (
+                <button
+                  key={group.id}
+                  type="button"
+                  onClick={() => setSelectedRouterId(group.id)}
+                  className={`pb-2.5 text-[13px] font-medium border-b-2 transition-colors whitespace-nowrap ${
+                    selectedRouterId === group.id
+                      ? 'border-admin-accent text-admin-text'
+                      : 'border-transparent text-admin-text-muted hover:text-admin-text'
+                  }`}
+                >
+                  {group.name}
+                  <span className="ml-1.5 text-xs text-admin-text-muted font-mono">
+                    {group.items.length}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {selectedGroup?.routerId && (
+              <button
+                type="button"
+                onClick={() => openCreate(selectedGroup.routerId)}
+                className="pb-2 text-xs font-medium text-admin-accent hover:underline whitespace-nowrap"
+              >
+                + Add to {selectedGroup.name}
+              </button>
+            )}
+          </div>
+
+          {filteredPlans.length === 0 ? (
+            <div className={`${ELEVATED_CARD} p-12 text-center space-y-3`}>
+              <p className="text-[13px] text-admin-text-muted">No WiFi plans configured yet.</p>
+              <button
+                type="button"
+                onClick={() => openCreate()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control bg-admin-accent text-admin-accent-on text-[13px] font-medium hover:opacity-90 transition-opacity"
+              >
+                <Plus className="w-4 h-4" />
+                Create your first plan
+              </button>
+            </div>
+          ) : (
+            <div className={`${ELEVATED_CARD} divide-y divide-admin-border/70 overflow-hidden`}>
+              {filteredPlans.map((plan) => (
+                <div
+                  key={plan.id}
+                  className="p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-admin-control/40 transition-colors"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="text-[14px] font-medium text-admin-text">
+                        {plan.name}
+                      </span>
+                      <StatusDot isActive={plan.isActive} />
+                      {showRouterColumn && plan.router && (
+                        <span className="text-xs text-admin-text-muted">
+                          · {plan.router.name}
+                        </span>
+                      )}
+                    </div>
+                    {plan.description && (
+                      <p className="text-xs text-admin-text-muted mt-1 line-clamp-1">
+                        {plan.description}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-admin-text-secondary">
+                      <span>{formatDuration(plan.duration)}</span>
+                      <span className="font-mono">{plan.speedLimit}</span>
+                      <span className="font-mono">{plan.dataLimit}</span>
+                    </div>
                   </div>
-                )}
-              </section>
-            )
-          })}
+
+                  <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-admin-border/60">
+                    <div className="font-mono text-base font-semibold text-admin-text tabular-nums">
+                      ₦{plan.price.toLocaleString()}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(plan)}
+                        aria-label={`Edit ${plan.name}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors"
+                      >
+                        <Pencil className="w-3 h-3 text-admin-text-secondary" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePlan(plan.id)}
+                        aria-label={`Delete ${plan.name}`}
+                        className="p-1.5 rounded-control border border-admin-border text-admin-text-muted hover:text-admin-danger hover:bg-admin-danger-bg transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -544,10 +629,10 @@ const PlansManagement: React.FC = () => {
             <div className="px-5 py-4 border-b border-admin-border flex items-center justify-between">
               <div>
                 <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
-                  {editingPlan ? 'Edit Tariff' : 'Create Tariff'}
+                  {editingPlan ? 'Edit Plan' : 'New Plan'}
                 </div>
                 <h2 className="font-display text-base font-semibold text-admin-text mt-0.5">
-                  {editingPlan ? editingPlan.name : 'New Internet Plan'}
+                  {editingPlan ? editingPlan.name : 'Create WiFi Plan'}
                 </h2>
               </div>
               <button

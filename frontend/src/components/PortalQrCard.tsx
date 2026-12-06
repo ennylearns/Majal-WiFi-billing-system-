@@ -1,6 +1,6 @@
 import React, { useRef } from 'react'
 import { QRCodeCanvas } from 'qrcode.react'
-import { Check, Copy, Download, ExternalLink, Printer, QrCode } from 'lucide-react'
+import { Check, Copy, Download, ExternalLink, Printer } from 'lucide-react'
 
 interface PortalQrCardProps {
   routerName: string
@@ -89,82 +89,66 @@ const PortalQrCard: React.FC<PortalQrCardProps> = ({
   }
 
   return (
-    <div className="p-4 rounded-control bg-admin-canvas border border-admin-border space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <QrCode className="w-4 h-4 text-admin-accent shrink-0" />
-          <div className="min-w-0">
-            <span className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary block">
-              Captive Portal Link &amp; QR
-            </span>
-            <span className="text-[11px] text-admin-text-muted block truncate">
-              Share or print signage so users land directly on this router&apos;s Captive Portal.
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
+    <div className="space-y-4">
+      <div className="flex flex-col items-center gap-4">
         <div
           ref={qrContainerRef}
-          className="p-2.5 rounded-control bg-white border border-admin-border shrink-0"
+          className="p-3 rounded-[10px] bg-white shrink-0"
         >
           <QRCodeCanvas
             value={portalUrl}
-            size={140}
+            size={160}
             level="M"
-            includeMargin={true}
+            includeMargin={false}
             bgColor="#ffffff"
             fgColor="#0f172a"
           />
         </div>
 
-        <div className="flex-1 min-w-0 w-full space-y-3">
-          <div className="px-3 py-2 rounded-control bg-black/40 border border-admin-border">
-            <code className="text-xs font-mono text-admin-text break-all select-all">
-              {portalUrl}
-            </code>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onCopy?.(portalUrl)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
-            >
-              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copied ? 'Copied!' : 'Copy link'}
-            </button>
-
-            <a
-              href={portalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Open portal
-            </a>
-
-            <button
-              type="button"
-              onClick={handleDownloadPng}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Download PNG
-            </button>
-
-            <button
-              type="button"
-              onClick={handlePrint}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              Print
-            </button>
-          </div>
+        <div className="w-full px-3 py-2 rounded-control bg-admin-control border border-admin-border text-center">
+          <code className="text-xs font-mono text-admin-text-secondary break-all select-all">
+            {portalUrl}
+          </code>
         </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => onCopy?.(portalUrl)}
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
+        >
+          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+          {copied ? 'Copied!' : 'Copy link'}
+        </button>
+
+        <a
+          href={portalUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors"
+        >
+          <ExternalLink className="w-3.5 h-3.5" />
+          Open portal
+        </a>
+
+        <button
+          type="button"
+          onClick={handleDownloadPng}
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Download PNG
+        </button>
+
+        <button
+          type="button"
+          onClick={handlePrint}
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+        >
+          <Printer className="w-3.5 h-3.5" />
+          Print
+        </button>
       </div>
     </div>
   )

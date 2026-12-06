@@ -1,16 +1,18 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  RefreshCw,
-  Database,
-  ShieldCheck,
-  Globe,
-  ChevronRight,
+  Activity,
   ArrowUpRight,
-  ArrowRight,
-  UserCog,
+  Banknote,
+  ChevronRight,
+  Database,
+  Globe,
   PlusSquare,
+  RefreshCw,
   Router as RouterIcon,
+  ShieldCheck,
+  UserCog,
+  Users,
 } from 'lucide-react'
 import { formatCurrency } from '../utils/formatters'
 import { adminAPI } from '../services/api'
@@ -26,7 +28,7 @@ interface DashboardOverviewProps {
 type BadgeVariant = 'success' | 'warning' | 'danger' | 'neutral'
 
 const BADGE_CLASSES: Record<BadgeVariant, string> = {
-  success: 'bg-admin-accent-bg text-admin-text border-admin-accent/30',
+  success: 'bg-admin-accent-bg text-admin-text border-admin-accent/35',
   warning: 'bg-admin-warning-bg text-admin-warning border-admin-warning/30',
   danger: 'bg-admin-danger-bg text-admin-danger border-admin-danger/30',
   neutral: 'bg-admin-control text-admin-text-secondary border-admin-border-strong',
@@ -42,11 +44,23 @@ function StatusBadge({ variant, label }: { variant: BadgeVariant; label: string 
   )
 }
 
-function paymentVariant(status: Payment['status']): BadgeVariant {
-  if (status === 'COMPLETED') return 'success'
-  if (status === 'PENDING') return 'warning'
-  if (status === 'FAILED') return 'danger'
-  return 'neutral'
+function PaymentStatusDot({ status }: { status: Payment['status'] }) {
+  const dotColor =
+    status === 'COMPLETED'
+      ? 'bg-emerald-400'
+      : status === 'PENDING'
+      ? 'bg-amber-400'
+      : status === 'FAILED'
+      ? 'bg-red-400'
+      : 'bg-admin-text-muted'
+  const label = status.charAt(0) + status.slice(1).toLowerCase()
+
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs text-admin-text-secondary">
+      <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
+      <span>{label}</span>
+    </span>
+  )
 }
 
 function formatTimestamp(iso: string): string {
@@ -68,19 +82,19 @@ const QUICK_ACTIONS = [
     href: '/admin/users',
     icon: UserCog,
     label: 'Manage Customers',
-    desc: 'Review user accounts, subscriptions, and MAC bindings.',
+    desc: 'Accounts, plans, and devices',
   },
   {
     href: '/admin/plans',
     icon: PlusSquare,
     label: 'Create New Plan',
-    desc: 'Configure bandwidth limits, durations, and NGN tariffs.',
+    desc: 'Speeds, durations, and pricing',
   },
   {
     href: '/admin/routers',
     icon: RouterIcon,
-    label: 'MikroTik Fleet',
-    desc: 'Deploy ROS scripts and monitor router link health.',
+    label: 'Routers',
+    desc: 'Set up and monitor routers',
   },
 ] as const
 
@@ -151,7 +165,7 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   if (!stats) {
     if (statsError) {
       return (
-        <div className="border-y border-admin-border py-10 flex flex-col items-center justify-center text-center gap-3">
+        <div className="bg-admin-surface rounded-[10px] border border-admin-border py-10 flex flex-col items-center justify-center text-center gap-3">
           <p className="text-sm font-medium text-admin-text">Unable to load dashboard metrics</p>
           <p className="text-xs text-admin-text-muted">
             Check that the backend API is reachable and try again.
@@ -168,13 +182,22 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       )
     }
     return (
-      <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-admin-border divide-y lg:divide-y-0 lg:divide-x divide-admin-border">
-        {[...Array(4)].map((_, i) => (
-          <div key={i} className="p-5 animate-pulse">
-            <div className="h-3 bg-admin-control rounded w-1/2 mb-4" />
-            <div className="h-7 bg-admin-control rounded w-2/3" />
-          </div>
-        ))}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-5 bg-admin-surface rounded-[10px] border border-admin-border p-6 animate-pulse space-y-4">
+          <div className="h-3 bg-admin-control rounded w-1/3" />
+          <div className="h-9 bg-admin-control rounded w-1/2" />
+        </div>
+        <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {[0, 1].map((i) => (
+            <div
+              key={i}
+              className="bg-admin-surface rounded-[10px] border border-admin-border p-5 animate-pulse space-y-4"
+            >
+              <div className="h-3 bg-admin-control rounded w-1/2" />
+              <div className="h-8 bg-admin-control rounded w-2/3" />
+            </div>
+          ))}
+        </div>
       </div>
     )
   }
@@ -224,14 +247,14 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const isBusy = refreshing || healthLoading
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-[28px] font-semibold tracking-[-0.025em] leading-tight text-admin-text">
-            Dashboard Overview
+          <h1 className="font-display text-[26px] font-semibold tracking-[-0.025em] leading-tight text-admin-text">
+            Overview
           </h1>
           <p className="text-[13px] text-admin-text-muted mt-1">
-            Hotspot operations, RADIUS session accounting, and gateway throughput.
+            Live network activity, revenue, and system health.
           </p>
         </div>
 
@@ -239,7 +262,7 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           type="button"
           onClick={handleRefreshAll}
           disabled={isBusy}
-          className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-2 rounded-control bg-admin-control border border-admin-border text-[13px] font-medium text-admin-text hover:border-admin-border-strong transition-colors disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-2 rounded-control bg-admin-surface border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors disabled:opacity-50"
           aria-label="Refresh data"
         >
           <RefreshCw className={`w-3.5 h-3.5 text-admin-text-secondary ${isBusy ? 'animate-spin' : ''}`} />
@@ -247,277 +270,240 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         </button>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-admin-border divide-y lg:divide-y-0 lg:divide-x divide-admin-border">
-        <div className="py-4 px-4">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
-              Active Sessions
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-5 rounded-[10px] border border-admin-accent/35 bg-gradient-to-br from-[#14233F] via-[#181A19] to-[#181A19] p-6 flex flex-col justify-between gap-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-mono uppercase tracking-[0.06em] text-admin-text-secondary">
+              Today&apos;s Revenue
             </span>
-            <span
-              className={`w-2 h-2 rounded-full ${
-                stats.activeSessions > 0 ? 'bg-admin-accent' : 'bg-admin-text-muted'
-              }`}
-            />
+            <div className="w-7 h-7 rounded-lg bg-admin-accent-bg/80 border border-admin-accent/40 flex items-center justify-center text-admin-accent">
+              <Banknote className="w-3.5 h-3.5" />
+            </div>
           </div>
-          <div className="text-2xl font-semibold tabular-nums text-admin-text mt-1.5">
-            {stats.activeSessions.toLocaleString()}
-          </div>
-          <div className="text-xs text-admin-text-muted mt-1">
-            {stats.activeSessions > 0 ? 'Live across access points' : 'No active sessions'}
-          </div>
-        </div>
-
-        <div className="py-4 px-4">
-          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
-            Today&apos;s Revenue
-          </div>
-          <div className="text-2xl font-semibold tabular-nums text-admin-text mt-1.5">
-            {formatCurrency(stats.todayRevenue)}
-          </div>
-          <div className="text-xs text-admin-text-muted mt-1">Today</div>
-        </div>
-
-        <div className="py-4 px-4">
-          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
-            Total Revenue
-          </div>
-          <div className="text-2xl font-semibold tabular-nums text-admin-text mt-1.5">
-            {formatCurrency(stats.totalRevenue)}
+          <div>
+            <div className="text-[38px] font-semibold tabular-nums tracking-[-0.03em] text-admin-text leading-none">
+              {formatCurrency(stats.todayRevenue)}
+            </div>
+            <div className="mt-4 pt-4 border-t border-white/10 flex items-center justify-between text-xs">
+              <span className="text-admin-text-muted">Total all-time revenue</span>
+              <span className="font-mono font-medium tabular-nums text-admin-text">
+                {formatCurrency(stats.totalRevenue)}
+              </span>
+            </div>
           </div>
         </div>
 
-        <div className="py-4 px-4">
-          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
-            Total Users
-          </div>
-          <div className="text-2xl font-semibold tabular-nums text-admin-text mt-1.5">
-            {stats.totalUsers.toLocaleString()}
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        <section className="lg:col-span-7 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary">
-              Infrastructure Status
-            </h2>
-            <button
-              type="button"
-              onClick={handleRefreshAll}
-              className={`inline-flex items-center gap-1.5 text-xs font-mono hover:underline ${
-                allOperational
-                  ? 'text-admin-accent'
-                  : health
-                  ? 'text-admin-danger'
-                  : 'text-admin-text-muted'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  allOperational
-                    ? 'bg-admin-accent'
-                    : health
-                    ? 'bg-admin-danger'
-                    : 'bg-admin-text-muted'
-                }`}
-              />
-              {healthLoading && !health
-                ? 'Checking Systems…'
-                : allOperational
-                ? 'All Systems Operational'
-                : 'System Issues Detected'}
-            </button>
-          </div>
-
-          <div className="border-y border-admin-border divide-y divide-admin-border">
-            {healthLoading && !health ? (
-              <div className="py-6 text-[13px] text-admin-text-muted text-center">
-                Loading infrastructure status…
+        <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="bg-admin-surface rounded-[10px] border border-admin-border p-5 flex flex-col justify-between shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-admin-text-secondary">Active Sessions</span>
+              <div className="w-7 h-7 rounded-lg bg-admin-accent-bg/70 border border-admin-accent/30 flex items-center justify-center text-admin-accent">
+                <Activity className="w-3.5 h-3.5" />
               </div>
-            ) : (
-              infraRows.map((svc) => {
-                const Icon = svc.icon
-                return (
-                  <div
-                    key={svc.label}
-                    className="py-3.5 px-2 flex items-center justify-between gap-4"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Icon className="w-4 h-4 text-admin-text-muted shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-medium text-admin-text truncate">
-                          {svc.label}
-                        </div>
-                        <div className="text-xs text-admin-text-muted truncate">{svc.detail}</div>
-                      </div>
-                    </div>
-                    <StatusBadge variant={svc.variant} label={svc.status} />
-                  </div>
-                )
-              })
-            )}
+            </div>
+            <div className="mt-4">
+              <div className="text-[30px] font-semibold tabular-nums tracking-[-0.02em] text-admin-text leading-none">
+                {stats.activeSessions.toLocaleString()}
+              </div>
+              <div className="flex items-center gap-1.5 text-xs text-admin-text-muted mt-2">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    stats.activeSessions > 0 ? 'bg-admin-accent' : 'bg-admin-text-muted'
+                  }`}
+                />
+                <span>{stats.activeSessions > 0 ? 'Live now' : 'No active sessions'}</span>
+              </div>
+            </div>
           </div>
-        </section>
 
-        <section className="lg:col-span-5 space-y-3">
-          <h2 className="text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary">
-            Quick Actions
-          </h2>
-
-          <div className="border-y border-admin-border divide-y divide-admin-border">
-            {QUICK_ACTIONS.map((action) => {
-              const Icon = action.icon
-              return (
-                <button
-                  key={action.href}
-                  type="button"
-                  onClick={() => navigate(action.href)}
-                  className="group w-full py-3.5 px-2 flex items-center justify-between gap-3 text-left hover:bg-admin-control/50 transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Icon className="w-4 h-4 text-admin-text-muted group-hover:text-admin-text transition-colors shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-medium text-admin-text">{action.label}</div>
-                      <div className="text-xs text-admin-text-muted truncate">{action.desc}</div>
-                    </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-admin-text-muted group-hover:text-admin-text group-hover:translate-x-0.5 transition-all shrink-0" />
-                </button>
-              )
-            })}
+          <div className="bg-admin-surface rounded-[10px] border border-admin-border p-5 flex flex-col justify-between shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-admin-text-secondary">Total Users</span>
+              <div className="w-7 h-7 rounded-lg bg-admin-control border border-admin-border-strong flex items-center justify-center text-admin-text-secondary">
+                <Users className="w-3.5 h-3.5" />
+              </div>
+            </div>
+            <div className="mt-4">
+              <div className="text-[30px] font-semibold tabular-nums tracking-[-0.02em] text-admin-text leading-none">
+                {stats.totalUsers.toLocaleString()}
+              </div>
+              <div className="text-xs text-admin-text-muted mt-2">Registered customers</div>
+            </div>
           </div>
-        </section>
+        </div>
       </div>
 
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary">
+        <h2 className="text-[11px] font-mono uppercase tracking-[0.06em] text-admin-text-muted">
+          Quick Actions
+        </h2>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {QUICK_ACTIONS.map((action) => {
+            const Icon = action.icon
+            return (
+              <button
+                key={action.href}
+                type="button"
+                onClick={() => navigate(action.href)}
+                className="group bg-admin-surface rounded-[10px] border border-admin-border hover:border-admin-border-strong p-4 flex items-center justify-between gap-3 text-left transition-colors shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-admin-control border border-admin-border group-hover:bg-admin-accent-bg group-hover:border-admin-accent/40 group-hover:text-admin-accent flex items-center justify-center text-admin-text-secondary transition-colors shrink-0">
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium text-admin-text">{action.label}</div>
+                    <div className="text-xs text-admin-text-muted truncate">{action.desc}</div>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-admin-text-muted group-hover:text-admin-text group-hover:translate-x-0.5 transition-all shrink-0" />
+              </button>
+            )
+          })}
+        </div>
+      </section>
+
+      <div className="bg-admin-surface rounded-[10px] border border-admin-border overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+        <div className="px-5 py-3.5 border-b border-admin-border flex items-center justify-between gap-2">
+          <h2 className="font-display text-sm font-semibold text-admin-text">
             Recent Transactions
           </h2>
           <button
             type="button"
             onClick={() => navigate('/admin/payments')}
-            className="inline-flex items-center gap-1 text-xs font-mono text-admin-text-secondary hover:text-admin-text transition-colors"
+            className="inline-flex items-center gap-1 text-xs text-admin-text-secondary hover:text-admin-text transition-colors"
           >
-            <span>View All</span>
+            <span>View all</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="border-y border-admin-border">
-          <div className="w-full overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-admin-canvas border-b border-admin-border h-10">
-                  {(
-                    [
-                      'Identifier / Phone',
-                      'Plan',
-                      'Reference',
-                      'Amount (NGN)',
-                      'Timestamp',
-                      'Status',
-                    ] as const
-                  ).map((col, ci) => (
-                    <th
-                      key={col}
-                      className={`px-4 text-[11px] font-mono uppercase tracking-[0.05em] font-medium text-admin-text-secondary whitespace-nowrap ${
-                        ci === 3 || ci === 5 ? 'text-right' : 'text-left'
-                      }`}
-                    >
-                      {col}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-admin-border">
-                {paymentsLoading && (
-                  <tr>
-                    <td colSpan={6} className="h-14 px-4 text-[13px] text-admin-text-muted text-center">
-                      Loading…
-                    </td>
-                  </tr>
-                )}
-                {!paymentsLoading && paymentsError && (
-                  <tr>
-                    <td colSpan={6} className="h-16 px-4 text-[13px] text-admin-danger text-center">
-                      <div className="inline-flex items-center gap-3">
-                        <span>Failed to load recent transactions.</span>
-                        <button
-                          type="button"
-                          onClick={fetchPayments}
-                          className="px-2.5 py-1 rounded-control bg-admin-control border border-admin-border-strong text-xs text-admin-text hover:bg-admin-canvas"
-                        >
-                          Retry
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-                {!paymentsLoading && !paymentsError && payments.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="h-14 px-4 text-[13px] text-admin-text-muted text-center">
-                      No recent transactions.
-                    </td>
-                  </tr>
-                )}
-                {!paymentsLoading &&
-                  !paymentsError &&
-                  payments.map((p) => {
-                    const identifier = p.user?.phone || p.user?.email || '—'
-                    const plan = p.plan?.name || '—'
-                    const ref = p.paymentReference || p.checkoutRequestId || '—'
-                    const amount = formatCurrency(p.amount)
-                    const ts = formatTimestamp(p.createdAt)
-                    const variant = paymentVariant(p.status)
-                    const label = p.status.charAt(0) + p.status.slice(1).toLowerCase()
+        <div className="divide-y divide-admin-border/70">
+          {paymentsLoading && (
+            <div className="py-10 px-5 text-xs text-admin-text-muted text-center">
+              Loading…
+            </div>
+          )}
+          {!paymentsLoading && paymentsError && (
+            <div className="py-10 px-5 text-xs text-admin-danger text-center">
+              <div className="inline-flex items-center gap-3">
+                <span>Failed to load recent transactions.</span>
+                <button
+                  type="button"
+                  onClick={fetchPayments}
+                  className="px-2.5 py-1 rounded-control bg-admin-control border border-admin-border-strong text-xs text-admin-text"
+                >
+                  Retry
+                </button>
+              </div>
+            </div>
+          )}
+          {!paymentsLoading && !paymentsError && payments.length === 0 && (
+            <div className="py-10 px-5 text-xs text-admin-text-muted text-center">
+              No recent transactions yet.
+            </div>
+          )}
+          {!paymentsLoading &&
+            !paymentsError &&
+            payments.map((p) => {
+              const identifier =
+                p.user?.firstName && p.user?.lastName
+                  ? `${p.user.firstName} ${p.user.lastName}`
+                  : p.user?.phone || p.user?.email || 'Guest'
+              const plan = p.plan?.name || '—'
+              const ref = p.paymentReference || p.checkoutRequestId
+              const amount = formatCurrency(p.amount)
+              const ts = formatTimestamp(p.createdAt)
 
-                    return (
-                      <tr
-                        key={p.id}
-                        className="h-12 hover:bg-admin-control/50 transition-colors"
-                      >
-                        <td className="px-4 text-[13px] text-admin-text whitespace-nowrap tabular-nums">
-                          {identifier}
-                        </td>
-                        <td className="px-4 text-[13px] text-admin-text-secondary whitespace-nowrap">
-                          {plan}
-                        </td>
-                        <td className="px-4 text-xs font-mono text-admin-text-muted whitespace-nowrap">
-                          {ref}
-                        </td>
-                        <td className="px-4 text-xs font-mono font-medium text-admin-text whitespace-nowrap text-right tabular-nums">
-                          {amount}
-                        </td>
-                        <td className="px-4 text-xs font-mono text-admin-text-muted whitespace-nowrap tabular-nums">
-                          {ts}
-                        </td>
-                        <td className="px-4 whitespace-nowrap text-right">
-                          <StatusBadge variant={variant} label={label} />
-                        </td>
-                      </tr>
-                    )
-                  })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="px-4 py-3 border-t border-admin-border flex items-center justify-between text-xs text-admin-text-muted">
-            <span className="font-mono tabular-nums">
-              Showing {payments.length} recent transaction{payments.length !== 1 ? 's' : ''}
-            </span>
-            <button
-              type="button"
-              onClick={() => navigate('/admin/payments')}
-              className="inline-flex items-center gap-1 text-admin-text-secondary hover:text-admin-text font-medium transition-colors"
-            >
-              <span>View all payments</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
+              return (
+                <div
+                  key={p.id}
+                  onClick={() => navigate('/admin/payments')}
+                  className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-admin-control/40 transition-colors cursor-pointer"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <span className="text-[13px] font-medium text-admin-text truncate">
+                        {identifier}
+                      </span>
+                      <PaymentStatusDot status={p.status} />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-xs text-admin-text-muted">
+                      <span>{plan}</span>
+                      <span>{ts}</span>
+                      {ref && <span className="font-mono">{ref}</span>}
+                    </div>
+                  </div>
+                  <div className="font-mono text-[13px] font-medium text-admin-text tabular-nums shrink-0">
+                    {amount}
+                  </div>
+                </div>
+              )
+            })}
         </div>
-      </section>
+      </div>
+
+      <div className="bg-admin-surface rounded-[10px] border border-admin-border overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+        <div className="px-5 py-3.5 border-b border-admin-border flex items-center justify-between gap-2">
+          <h2 className="font-display text-sm font-semibold text-admin-text">
+            Infrastructure Status
+          </h2>
+          <button
+            type="button"
+            onClick={handleRefreshAll}
+            className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+              allOperational
+                ? 'text-admin-accent'
+                : health
+                ? 'text-admin-danger'
+                : 'text-admin-text-muted'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                allOperational
+                  ? 'bg-admin-accent'
+                  : health
+                  ? 'bg-admin-danger'
+                  : 'bg-admin-text-muted'
+              }`}
+            />
+            {healthLoading && !health
+              ? 'Checking Systems…'
+              : allOperational
+              ? 'All Systems Operational'
+              : 'System Issues Detected'}
+          </button>
+        </div>
+
+        <div className="divide-y divide-admin-border">
+          {healthLoading && !health ? (
+            <div className="py-8 text-xs text-admin-text-muted text-center">
+              Loading infrastructure status…
+            </div>
+          ) : (
+            infraRows.map((svc) => {
+              const Icon = svc.icon
+              return (
+                <div key={svc.label} className="px-5 py-3.5 flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-admin-canvas border border-admin-border flex items-center justify-center text-admin-text-secondary shrink-0">
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-medium text-admin-text truncate">
+                        {svc.label}
+                      </div>
+                      <div className="text-xs text-admin-text-muted truncate">{svc.detail}</div>
+                    </div>
+                  </div>
+                  <StatusBadge variant={svc.variant} label={svc.status} />
+                </div>
+              )
+            })
+          )}
+        </div>
+      </div>
     </div>
   )
 }

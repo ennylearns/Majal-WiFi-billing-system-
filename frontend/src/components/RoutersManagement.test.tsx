@@ -181,19 +181,18 @@ describe('RoutersManagement Component', () => {
 
     render(<RoutersManagement />)
 
-    const table = screen.getByRole('table')
-    expect(within(table).getByText('Pending Setup')).toBeInTheDocument()
-    expect(within(table).getByText('Online')).toBeInTheDocument()
-    expect(within(table).getByText('Offline')).toBeInTheDocument()
-    expect(within(table).getByText('Inactive')).toBeInTheDocument()
-    expect(within(table).getByText('Auth Error')).toBeInTheDocument()
-    expect(within(table).getByText('Unreachable')).toBeInTheDocument()
-    expect(within(table).getByText('Router connected successfully')).toBeInTheDocument()
-    expect(within(table).getByText('Invalid credentials')).toBeInTheDocument()
-    expect(within(table).getByText('Host unreachable')).toBeInTheDocument()
+    expect(screen.getByText('Pending Setup')).toBeInTheDocument()
+    expect(screen.getByText('Online')).toBeInTheDocument()
+    expect(screen.getByText('Offline')).toBeInTheDocument()
+    expect(screen.getByText('Inactive')).toBeInTheDocument()
+    expect(screen.getByText('Auth Error')).toBeInTheDocument()
+    expect(screen.getByText('Unreachable')).toBeInTheDocument()
+    expect(screen.getByText('Router connected successfully')).toBeInTheDocument()
+    expect(screen.getByText('Invalid credentials')).toBeInTheDocument()
+    expect(screen.getByText('Host unreachable')).toBeInTheDocument()
 
-    const authRow = screen.getByText('Auth Router').closest('tr')!
-    expect(within(authRow).queryByText('Online')).not.toBeInTheDocument()
+    const authCard = screen.getByText('Auth Router').closest('article')!
+    expect(within(authCard).queryByText('Online')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /test connection for online router/i }))
     expect(fleet.checkRouterReadiness).toHaveBeenCalledWith('r-online')
@@ -499,18 +498,17 @@ describe('RoutersManagement Component', () => {
 
     render(<RoutersManagement />)
 
-    const table = screen.getByRole('table')
-    expect(within(table).getByText('Unconfigured')).toBeInTheDocument()
-    expect(within(table).getByText('WireGuard Tunnel')).toBeInTheDocument()
-    expect(within(table).getByText('RouterOS API')).toBeInTheDocument()
-    expect(within(table).getByText('Hotspot')).toBeInTheDocument()
-    expect(within(table).getByText('Captive Portal Redirect')).toBeInTheDocument()
-    expect(within(table).getByText('Login Page')).toBeInTheDocument()
-    expect(within(table).getAllByText('Pass')).toHaveLength(4)
-    expect(within(table).getAllByText('Fail')).toHaveLength(1)
+    const card = screen.getByText('Nairobi Main').closest('article')!
+    expect(within(card).getByText('Unconfigured')).toBeInTheDocument()
+    expect(within(card).getByText('WireGuard Tunnel')).toBeInTheDocument()
+    expect(within(card).getByText('RouterOS API')).toBeInTheDocument()
+    expect(within(card).getByText('Hotspot')).toBeInTheDocument()
+    expect(within(card).getByText('Captive Portal Redirect')).toBeInTheDocument()
+    expect(within(card).getByText('Login Page')).toBeInTheDocument()
+    expect(within(card).getAllByText('Pass')).toHaveLength(4)
+    expect(within(card).getAllByText('Fail')).toHaveLength(1)
 
-    const highlightedRow = screen.getByText('Nairobi Main').closest('tr')!
-    expect(highlightedRow).toHaveAttribute('data-highlighted', 'true')
+    expect(card).toHaveAttribute('data-highlighted', 'true')
   })
 
   it('wires fleet table Portal QR action, Portal QR modal, and Step 4 portal copy through useRouterFleet', async () => {
@@ -693,10 +691,10 @@ describe('RoutersManagement Component', () => {
 
     render(<RoutersManagement />)
 
-    const pendingRow = screen.getByText('Pending Gate').closest('tr')!
-    const unconfRow = screen.getByText('Unconfigured Gate').closest('tr')!
-    const confRow = screen.getByText('Configured Gate').closest('tr')!
-    const offRow = screen.getByText('Offline Gate').closest('tr')!
+    const pendingRow = screen.getByText('Pending Gate').closest('article')!
+    const unconfRow = screen.getByText('Unconfigured Gate').closest('article')!
+    const confRow = screen.getByText('Configured Gate').closest('article')!
+    const offRow = screen.getByText('Offline Gate').closest('article')!
 
     expect(within(pendingRow).getByRole('button', { name: /resume setup/i })).toBeInTheDocument()
     expect(within(pendingRow).queryByRole('button', { name: /reconfigure/i })).not.toBeInTheDocument()

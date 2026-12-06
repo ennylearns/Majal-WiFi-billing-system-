@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react'
-import { RefreshCw, Loader2, ChevronDown, ChevronRight } from 'lucide-react'
+import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import { RefreshCw, Loader2, X } from 'lucide-react'
 import { adminAPI } from '../services/api'
 import { formatCurrency } from '../utils/formatters'
 import toast from 'react-hot-toast'
@@ -13,16 +13,19 @@ const STATUS_TABS = [
   { value: 'CANCELLED', label: 'Cancelled' },
 ] as const
 
+const ELEVATED_CARD =
+  'bg-admin-surface border border-admin-border rounded-[10px] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
+
 function customerLabel(payment: Payment): string {
   if (payment.user?.firstName && payment.user?.lastName) {
     return `${payment.user.firstName} ${payment.user.lastName}`
   }
-  return payment.user?.phone || 'Unknown'
+  return payment.user?.phone || 'Guest Customer'
 }
 
 function formatTimestamp(iso: string): string {
   try {
-    return new Date(iso).toLocaleString('en-KE', {
+    return new Date(iso).toLocaleString('en-NG', {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
@@ -34,21 +37,31 @@ function formatTimestamp(iso: string): string {
   }
 }
 
-function PaymentStatusBadge({ status }: { status: Payment['status'] }) {
-  const styles =
+function StatusDot({ status }: { status: Payment['status'] }) {
+  const dotColor =
     status === 'COMPLETED'
-      ? 'bg-admin-accent-bg text-admin-text border-admin-accent/30'
+      ? 'bg-emerald-400'
       : status === 'PENDING'
-      ? 'bg-admin-warning-bg text-admin-warning border-admin-warning/30'
+      ? 'bg-amber-400'
       : status === 'FAILED'
-      ? 'bg-admin-danger-bg text-admin-danger border-admin-danger/30'
-      : 'bg-admin-control text-admin-text-muted border-admin-border-strong'
+      ? 'bg-red-400'
+      : 'bg-admin-text-muted'
+
+  const label =
+    status === 'COMPLETED'
+      ? 'Completed'
+      : status === 'PENDING'
+      ? 'Pending'
+      : status === 'FAILED'
+      ? 'Failed'
+      : 'Cancelled'
 
   return (
-    <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-badge border text-[11px] font-mono font-medium tracking-[0.04em] ${styles}`}
-    >
-      {status}
+    <span className="inline-flex items-center gap-2 text-xs">
+      <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
+      <span className={status === 'COMPLETED' ? 'text-admin-text' : 'text-admin-text-secondary'}>
+        {label}
+      </span>
     </span>
   )
 }
@@ -60,7 +73,7 @@ const PaymentsManagement: React.FC = () => {
   const [currentPage, setCurrentPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [statusFilter, setStatusFilter] = useState('all')
-  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [selectedPaymentId, setSelectedPaymentId] = useState<string | null>(null)
 
   const fetchPayments = useCallback(async () => {
     try {
@@ -93,8 +106,13 @@ const PaymentsManagement: React.FC = () => {
   const handleStatusFilterChange = (status: string) => {
     setStatusFilter(status)
     setCurrentPage(1)
-    setExpandedId(null)
+    setSelectedPaymentId(null)
   }
+
+  const selectedPayment = useMemo(
+    () => payments.find((p) => p.id === selectedPaymentId) || null,
+    [payments, selectedPaymentId]
+  )
 
   return (
     <div className="space-y-6">
@@ -104,7 +122,7 @@ const PaymentsManagement: React.FC = () => {
             Payments
           </h1>
           <p className="text-[13px] text-admin-text-muted mt-1">
-            Transaction ledger, settlement totals, and payment references.
+            Transaction history, revenue totals, and payment references.
           </p>
         </div>
         <button
@@ -117,201 +135,223 @@ const PaymentsManagement: React.FC = () => {
         </button>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-admin-border divide-y lg:divide-y-0 lg:divide-x divide-admin-border">
-        <div className="py-4 px-4">
-          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
-            Total Revenue
-          </div>
-          <div className="text-2xl font-semibold tabular-nums text-admin-text mt-1">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-5 bg-gradient-to-br from-[#14233F] via-[#181A19] to-[#181A19] border border-admin-accent/35 rounded-[10px] p-5 flex flex-col justify-between">
+          <div className="text-xs font-medium text-admin-text-secondary">Total Revenue</div>
+          <div className="font-display text-[32px] font-semibold text-admin-text tabular-nums tracking-[-0.025em] mt-3 leading-none">
             {formatCurrency(totals.revenue)}
           </div>
-        </div>
-        <div className="py-4 px-4">
-          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
-            Transactions
-          </div>
-          <div className="text-2xl font-semibold tabular-nums text-admin-text mt-1">
-            {totals.count.toLocaleString()}
+          <div className="text-xs text-admin-text-muted mt-3">
+            Completed payments settled
           </div>
         </div>
-        <div className="py-4 px-4">
-          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
-            Pending
+
+        <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className={`${ELEVATED_CARD} p-5`}>
+            <div className="text-xs font-medium text-admin-text-muted">Transactions</div>
+            <div className="font-display text-[28px] font-semibold text-admin-text tabular-nums tracking-[-0.02em] mt-2 leading-none">
+              {totals.count.toLocaleString()}
+            </div>
+            <div className="text-xs text-admin-text-muted mt-2">All attempts</div>
           </div>
-          <div className="text-2xl font-semibold tabular-nums text-admin-warning mt-1">
-            {totals.pending.toLocaleString()}
+
+          <div className={`${ELEVATED_CARD} p-5`}>
+            <div className="text-xs font-medium text-admin-text-muted">Pending</div>
+            <div className="font-display text-[28px] font-semibold text-amber-400 tabular-nums tracking-[-0.02em] mt-2 leading-none">
+              {totals.pending.toLocaleString()}
+            </div>
+            <div className="text-xs text-admin-text-muted mt-2">Awaiting confirmation</div>
           </div>
-        </div>
-        <div className="py-4 px-4">
-          <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
-            Failed
-          </div>
-          <div className="text-2xl font-semibold tabular-nums text-admin-danger mt-1">
-            {totals.failed.toLocaleString()}
+
+          <div className={`${ELEVATED_CARD} p-5`}>
+            <div className="text-xs font-medium text-admin-text-muted">Failed</div>
+            <div className="font-display text-[28px] font-semibold text-red-400 tabular-nums tracking-[-0.02em] mt-2 leading-none">
+              {totals.failed.toLocaleString()}
+            </div>
+            <div className="text-xs text-admin-text-muted mt-2">Declined or errored</div>
           </div>
         </div>
       </div>
 
-      <div className="space-y-4">
-        <div className="flex items-center gap-1 p-1 rounded-control bg-admin-surface border border-admin-border w-fit flex-wrap">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab.value}
-              type="button"
-              onClick={() => handleStatusFilterChange(tab.value)}
-              className={`px-3 py-1 rounded-badge text-xs font-mono uppercase tracking-[0.04em] transition-colors ${
-                statusFilter === tab.value
-                  ? 'bg-admin-control text-admin-text border border-admin-border-strong'
-                  : 'text-admin-text-muted hover:text-admin-text border border-transparent'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+      <div className="flex items-center gap-5 border-b border-admin-border overflow-x-auto">
+        {STATUS_TABS.map((tab) => (
+          <button
+            key={tab.value}
+            type="button"
+            onClick={() => handleStatusFilterChange(tab.value)}
+            className={`pb-2.5 text-[13px] font-medium border-b-2 transition-colors whitespace-nowrap ${
+              statusFilter === tab.value
+                ? 'border-admin-accent text-admin-text'
+                : 'border-transparent text-admin-text-muted hover:text-admin-text'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className={`${ELEVATED_CARD} p-12 flex flex-col items-center justify-center gap-3 text-admin-text-muted`}>
+          <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
+          <span className="text-xs font-mono uppercase tracking-[0.05em]">
+            Loading payments…
+          </span>
         </div>
+      ) : payments.length === 0 ? (
+        <div className={`${ELEVATED_CARD} p-12 text-center text-[13px] text-admin-text-muted`}>
+          No payments match this filter.
+        </div>
+      ) : (
+        <div className={`${ELEVATED_CARD} divide-y divide-admin-border/70 overflow-hidden`}>
+          {payments.map((payment) => (
+            <div
+              key={payment.id}
+              className="p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-admin-control/40 transition-colors"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-[14px] font-medium text-admin-text">
+                    {customerLabel(payment)}
+                  </span>
+                  <StatusDot status={payment.status} />
+                  <span className="text-xs text-admin-text-muted">
+                    · {payment.plan?.name || '—'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-xs text-admin-text-secondary">
+                  <span className="font-mono text-admin-text-muted">
+                    {payment.paymentReference || payment.id.slice(0, 10)}
+                  </span>
+                  <span className="uppercase">{payment.paymentMethod}</span>
+                  <span>{formatTimestamp(payment.createdAt)}</span>
+                </div>
+              </div>
 
-        <div className="border-y border-admin-border">
-          {loading ? (
-            <div className="p-12 flex flex-col items-center justify-center gap-3 text-admin-text-muted">
-              <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
-              <span className="text-xs font-mono uppercase tracking-[0.05em]">
-                Loading payments…
-              </span>
-            </div>
-          ) : payments.length === 0 ? (
-            <div className="p-12 text-center text-[13px] text-admin-text-muted">
-              No payments match this filter.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-admin-canvas border-b border-admin-border text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary h-10">
-                    <th className="w-10 px-3" />
-                    <th className="px-4 font-medium">Reference</th>
-                    <th className="px-4 font-medium">Customer</th>
-                    <th className="px-4 font-medium">Plan</th>
-                    <th className="px-4 font-medium">Method</th>
-                    <th className="px-4 font-medium text-right">Amount</th>
-                    <th className="px-4 font-medium">Status</th>
-                    <th className="px-4 font-medium text-right">Timestamp</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-admin-border">
-                  {payments.map((payment) => {
-                    const isExpanded = expandedId === payment.id
-                    return (
-                      <React.Fragment key={payment.id}>
-                        <tr
-                          onClick={() => setExpandedId(isExpanded ? null : payment.id)}
-                          className={`h-12 cursor-pointer transition-colors ${
-                            isExpanded ? 'bg-admin-control' : 'hover:bg-admin-control/50'
-                          }`}
-                        >
-                          <td className="px-3 text-admin-text-muted">
-                            {isExpanded ? (
-                              <ChevronDown className="w-4 h-4 text-admin-text" />
-                            ) : (
-                              <ChevronRight className="w-4 h-4" />
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-admin-text-secondary whitespace-nowrap">
-                            {payment.paymentReference || payment.id.slice(0, 10)}
-                          </td>
-                          <td className="px-4 py-2.5 whitespace-nowrap">
-                            <div className="text-[13px] font-medium text-admin-text">
-                              {customerLabel(payment)}
-                            </div>
-                            {payment.user?.phone && payment.user?.firstName && (
-                              <div className="font-mono text-[11px] text-admin-text-muted">
-                                {payment.user.phone}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 text-[13px] text-admin-text-secondary whitespace-nowrap">
-                            {payment.plan?.name || '—'}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-admin-text-muted uppercase whitespace-nowrap">
-                            {payment.paymentMethod}
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-xs font-medium text-admin-text tabular-nums whitespace-nowrap">
-                            {formatCurrency(payment.amount)}
-                          </td>
-                          <td className="px-4 py-2.5 whitespace-nowrap">
-                            <PaymentStatusBadge status={payment.status} />
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-xs text-admin-text-muted tabular-nums whitespace-nowrap">
-                            {formatTimestamp(payment.createdAt)}
-                          </td>
-                        </tr>
-
-                        {isExpanded && (
-                          <tr className="bg-admin-canvas/80">
-                            <td colSpan={8} className="px-6 py-4 border-t border-admin-border">
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                                <div>
-                                  <div className="font-mono text-[10px] uppercase tracking-[0.05em] text-admin-text-muted">
-                                    Payment ID
-                                  </div>
-                                  <div className="font-mono text-admin-text-secondary mt-1 break-all">
-                                    {payment.id}
-                                  </div>
-                                </div>
-                                <div>
-                                  <div className="font-mono text-[10px] uppercase tracking-[0.05em] text-admin-text-muted">
-                                    Checkout Request ID
-                                  </div>
-                                  <div className="font-mono text-admin-text-secondary mt-1 break-all">
-                                    {payment.checkoutRequestId || '—'}
-                                  </div>
-                                </div>
-                                <div>
-                                  <div className="font-mono text-[10px] uppercase tracking-[0.05em] text-admin-text-muted">
-                                    Last Updated
-                                  </div>
-                                  <div className="font-mono text-admin-text-secondary mt-1 tabular-nums">
-                                    {formatTimestamp(payment.updatedAt)}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {totalPages > 1 && (
-            <div className="px-4 py-3 border-t border-admin-border flex items-center justify-between text-xs text-admin-text-muted">
-              <span className="font-mono tabular-nums">
-                Page {currentPage} of {totalPages}
-              </span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-admin-border/60">
+                <div className="font-mono text-base font-semibold text-admin-text tabular-nums">
+                  {formatCurrency(payment.amount)}
+                </div>
                 <button
                   type="button"
-                  onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-                  disabled={currentPage === 1}
-                  className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-admin-text text-xs font-medium hover:border-admin-border-strong disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  onClick={() => setSelectedPaymentId(payment.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors"
                 >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
-                  disabled={currentPage === totalPages}
-                  className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-admin-text text-xs font-medium hover:border-admin-border-strong disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
-                  Next
+                  Details
                 </button>
               </div>
             </div>
-          )}
+          ))}
         </div>
-      </div>
+      )}
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between text-xs text-admin-text-muted pt-1">
+          <span className="font-mono tabular-nums">
+            Page {currentPage} of {totalPages}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
+              disabled={currentPage === 1}
+              className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-admin-text text-xs font-medium hover:border-admin-border-strong disabled:opacity-40 transition-colors"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
+              disabled={currentPage === totalPages}
+              className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-admin-text text-xs font-medium hover:border-admin-border-strong disabled:opacity-40 transition-colors"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
+
+      {selectedPayment && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div className="fixed inset-0 bg-black/60" onClick={() => setSelectedPaymentId(null)} />
+          <div className="relative z-10 w-full max-w-[420px] bg-admin-surface border-l border-admin-border h-full flex flex-col">
+            <div className="px-5 py-4 border-b border-admin-border flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+                  Payment Details
+                </div>
+                <h2 className="font-display text-base font-semibold text-admin-text mt-0.5">
+                  {formatCurrency(selectedPayment.amount)}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPaymentId(null)}
+                aria-label="Close drawer"
+                className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1">
+              <div className="divide-y divide-admin-border/70 border-y border-admin-border/70 text-xs">
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">Status</span>
+                  <StatusDot status={selectedPayment.status} />
+                </div>
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">Customer</span>
+                  <span className="text-admin-text font-medium">
+                    {customerLabel(selectedPayment)}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">Plan</span>
+                  <span className="text-admin-text">
+                    {selectedPayment.plan?.name || '—'}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">Method</span>
+                  <span className="font-mono text-admin-text uppercase">
+                    {selectedPayment.paymentMethod}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <span className="text-admin-text-muted shrink-0">Reference</span>
+                  <span className="font-mono text-admin-text-secondary truncate">
+                    {selectedPayment.paymentReference || '—'}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <span className="text-admin-text-muted shrink-0">Payment ID</span>
+                  <span className="font-mono text-admin-text-secondary truncate">
+                    {selectedPayment.id}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <span className="text-admin-text-muted shrink-0">Checkout Request ID</span>
+                  <span className="font-mono text-admin-text-secondary truncate">
+                    {selectedPayment.checkoutRequestId || '—'}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">Created</span>
+                  <span className="font-mono text-admin-text-secondary">
+                    {formatTimestamp(selectedPayment.createdAt)}
+                  </span>
+                </div>
+                <div className="py-3 flex items-center justify-between">
+                  <span className="text-admin-text-muted">Last Updated</span>
+                  <span className="font-mono text-admin-text-secondary">
+                    {formatTimestamp(selectedPayment.updatedAt)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
