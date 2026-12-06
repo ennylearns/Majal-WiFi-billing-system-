@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { User } from '../../types'
-import { HttpError } from '../http/httpError'
 import { createAdminAuthModule } from './adminAuthModule'
 import type {
   AdminAuthClock,
@@ -9,6 +8,10 @@ import type {
   AdminAuthStorageWriteInput,
   AdminAuthTransport,
 } from './types'
+
+function makeStatusError(status: number, message: string): Error & { status: number } {
+  return Object.assign(new Error(message), { status })
+}
 
 function makeUser(overrides: Partial<User> = {}): User {
   return {
@@ -282,7 +285,7 @@ describe('adminAuthModule', () => {
       })
       const transport = createFakeTransport({
         getProfile: vi.fn(async () => {
-          throw new HttpError({ status, message: 'Rejected' })
+          throw makeStatusError(status, 'Rejected')
         }),
       })
       const auth = createAdminAuthModule({
@@ -310,7 +313,7 @@ describe('adminAuthModule', () => {
 
     for (const error of [
       new Error('Network Error'),
-      new HttpError({ status: 503, message: 'Service unavailable' }),
+      makeStatusError(503, 'Service unavailable'),
     ]) {
       const storage = createFakeStorage({
         token: 'jwt-valid',
@@ -350,7 +353,7 @@ describe('adminAuthModule', () => {
     const transport = createFakeTransport({
       login: vi.fn(async (credentials) => {
         if (failNext) {
-          throw new HttpError({ status: 401, message: 'Invalid credentials' })
+          throw makeStatusError(401, 'Invalid credentials')
         }
         return {
           user: adminUser,
@@ -568,7 +571,7 @@ describe('adminAuthModule', () => {
     const loginRejectCase = makePendingModule()
     const loginInit2 = loginRejectCase.auth.initialize()
     await loginRejectCase.auth.login('super@majalisp.com', 'pw')
-    loginRejectCase.rejectProfile(new HttpError({ status: 401, message: 'Old token expired' }))
+    loginRejectCase.rejectProfile(makeStatusError(401, 'Old token expired'))
     await loginInit2
     expect(loginRejectCase.auth.getSnapshot()).toEqual({
       user: newUser,
@@ -610,5 +613,53 @@ describe('adminAuthModule', () => {
     })
     await staleAuth.initialize()
     expect(transport.getProfile).toHaveBeenCalledTimes(1)
+  })
+
+  it('handles plain-object status and message errors without relying on HttpError class', async () => {
+    const cachedUser = makeUser()
+    const storage = createFakeStorage({
+      token: 'jwt-stale',
+      userJson: JSON.stringify(cachedUser),
+      lastVerifiedRaw: '0',
+    })
+    const transport = createFakeTransport({
+      getProfile: vi.fn(async () => {
+        throw { status: 403, message: 'Forbidden' }
+      }),
+      login: vi
+        .fn()
+        .mockRejectedValueOnce({ message: '  Account locked  ' })
+        .mockRejectedValueOnce({ message: '   ' })
+        .mockRejectedValueOnce(null),
+    })
+
+    const auth = createAdminAuthModule({
+      transport,
+      storage,
+      clock: createFakeClock(),
+    })
+
+    await auth.initialize()
+    expect(storage.clearCount()).toBe(1)
+    expect(auth.getToken()).toBeNull()
+    expect(auth.getSnapshot()).toEqual({
+      user: null,
+      loading: false,
+      isAuthenticated: false,
+      isAdmin: false,
+    })
+
+    expect(await auth.login('admin@majalisp.com', 'pw')).toEqual({
+      success: false,
+      error: 'Account locked',
+    })
+    expect(await auth.login('admin@majalisp.com', 'pw')).toEqual({
+      success: false,
+      error: 'Login failed',
+    })
+    expect(await auth.login('admin@majalisp.com', 'pw')).toEqual({
+      success: false,
+      error: 'Login failed',
+    })
   })
 })

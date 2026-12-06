@@ -1,5 +1,4 @@
 import type { User } from '../../types'
-import { getErrorMessage, isHttpError, isRecord } from '../http/httpError'
 import type {
   AdminAuthModule,
   AdminAuthModuleOptions,
@@ -7,6 +6,31 @@ import type {
 } from './types'
 
 const DEFAULT_VERIFICATION_TTL_MS = 5 * 60 * 1000
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isUnauthorizedOrForbiddenError(error: unknown): boolean {
+  if (!isRecord(error) && !(error instanceof Error)) {
+    return false
+  }
+  const status = (error as { status?: unknown }).status
+  return status === 401 || status === 403
+}
+
+function readErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error || isRecord(error)) {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string') {
+      const trimmed = message.trim()
+      if (trimmed !== '') {
+        return trimmed
+      }
+    }
+  }
+  return fallback
+}
 
 function isAdminRole(role: User['role'] | undefined): boolean {
   return role === 'ADMIN' || role === 'SUPER_ADMIN'
@@ -70,11 +94,17 @@ export function createAdminAuthModule(options: AdminAuthModuleOptions): AdminAut
     }
   }
 
-  function signOutAndClearStorage(): void {
-    generation += 1
-    storage.clear()
+  function resetAuthState(clearStorage: boolean): void {
+    if (clearStorage) {
+      storage.clear()
+    }
     currentToken = null
     commit(null, false)
+  }
+
+  function signOutAndClearStorage(): void {
+    generation += 1
+    resetAuthState(true)
   }
 
   return {
@@ -97,19 +127,13 @@ export function createAdminAuthModule(options: AdminAuthModuleOptions): AdminAut
       const hasUserJson = typeof userJson === 'string' && userJson.trim() !== ''
 
       if (!hasToken || !hasUserJson) {
-        if (hasAnyKey) {
-          storage.clear()
-        }
-        currentToken = null
-        commit(null, false)
+        resetAuthState(hasAnyKey)
         return
       }
 
       const cachedUser = parseCachedUser(userJson)
       if (!cachedUser) {
-        storage.clear()
-        currentToken = null
-        commit(null, false)
+        resetAuthState(true)
         return
       }
 
@@ -138,10 +162,8 @@ export function createAdminAuthModule(options: AdminAuthModuleOptions): AdminAut
         if (requestGen !== generation) {
           return
         }
-        if (isHttpError(error) && (error.status === 401 || error.status === 403)) {
-          storage.clear()
-          currentToken = null
-          commit(null, false)
+        if (isUnauthorizedOrForbiddenError(error)) {
+          resetAuthState(true)
           return
         }
         commit(cachedUser, false)
@@ -163,7 +185,7 @@ export function createAdminAuthModule(options: AdminAuthModuleOptions): AdminAut
       } catch (error: unknown) {
         return {
           success: false,
-          error: getErrorMessage(error, 'Login failed'),
+          error: readErrorMessage(error, 'Login failed'),
         }
       }
     },

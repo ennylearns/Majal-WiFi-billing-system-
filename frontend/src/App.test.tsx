@@ -25,37 +25,26 @@ import type { User } from './types'
 
 let activeAdminEndpoints: AdminEndpoints | null = null
 
-function delegateEndpoint<K extends keyof AdminEndpoints>(key: K): AdminEndpoints[K] {
-  return ((...args: unknown[]) => {
-    if (!activeAdminEndpoints) {
-      throw new Error(`adminEndpoints.${String(key)} called without active test harness`)
-    }
-    const fn = activeAdminEndpoints[key] as (...fnArgs: unknown[]) => unknown
-    return fn(...args)
-  }) as AdminEndpoints[K]
-}
-
 vi.mock('./runtime', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./runtime')>()
   return {
     ...actual,
-    adminEndpoints: {
-      getDashboardStats: delegateEndpoint('getDashboardStats'),
-      getUsers: delegateEndpoint('getUsers'),
-      getUserSessions: delegateEndpoint('getUserSessions'),
-      terminateUserSessions: delegateEndpoint('terminateUserSessions'),
-      toggleUserActive: delegateEndpoint('toggleUserActive'),
-      getUserMacBindings: delegateEndpoint('getUserMacBindings'),
-      getPlans: delegateEndpoint('getPlans'),
-      createPlan: delegateEndpoint('createPlan'),
-      updatePlan: delegateEndpoint('updatePlan'),
-      deletePlan: delegateEndpoint('deletePlan'),
-      getSessions: delegateEndpoint('getSessions'),
-      terminateSession: delegateEndpoint('terminateSession'),
-      getPayments: delegateEndpoint('getPayments'),
-      getRouters: delegateEndpoint('getRouters'),
-      getHealth: delegateEndpoint('getHealth'),
-    },
+    adminEndpoints: new Proxy({} as AdminEndpoints, {
+      get(_target, prop) {
+        if (typeof prop === 'symbol' || prop === 'then') {
+          return undefined
+        }
+        return (...args: unknown[]) => {
+          if (!activeAdminEndpoints) {
+            throw new Error(`adminEndpoints.${prop} called without active test harness`)
+          }
+          const fn = activeAdminEndpoints[prop as keyof AdminEndpoints] as (
+            ...fnArgs: unknown[]
+          ) => unknown
+          return fn(...args)
+        }
+      },
+    }),
   }
 })
 
@@ -357,7 +346,7 @@ describe('Admin Auth App Integration', () => {
         if (request.method === 'GET' && request.url === '/admin/dashboard') {
           return {
             status: 401,
-            data: { success: false, error: 'Session revoked' },
+            data: { success: false, error: 'Token revoked' },
           }
         }
         return { status: 200, data: { success: true, data: {} } }

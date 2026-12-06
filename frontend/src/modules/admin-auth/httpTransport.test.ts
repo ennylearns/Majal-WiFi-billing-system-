@@ -211,7 +211,7 @@ describe('httpTransport', () => {
     const cachedUser = makeUser()
     const { transport } = createStubHttpTransport(async () => ({
       status: 401,
-      data: { error: 'Session revoked' },
+      data: { error: 'Token revoked' },
     }))
 
     const { authModule, storageBacking } = createWiredAdminAuth(transport, {
