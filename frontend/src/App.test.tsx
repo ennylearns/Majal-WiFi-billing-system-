@@ -40,8 +40,6 @@ vi.mock('./runtime', async (importOriginal) => {
   return {
     ...actual,
     adminEndpoints: {
-      login: delegateEndpoint('login'),
-      getProfile: delegateEndpoint('getProfile'),
       getDashboardStats: delegateEndpoint('getDashboardStats'),
       getUsers: delegateEndpoint('getUsers'),
       getUserSessions: delegateEndpoint('getUserSessions'),

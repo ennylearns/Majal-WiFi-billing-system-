@@ -11,16 +11,6 @@ import type {
 import { readNonEmptyString } from './httpError'
 import type { HttpClient, PaginatedList } from './types'
 
-export interface AdminLoginCredentials {
-  email: string
-  password: string
-}
-
-export interface AdminLoginResult {
-  user: User
-  token: string
-}
-
 export interface TerminateUserSessionsResult {
   terminatedCount: number
   message: string
@@ -39,8 +29,6 @@ export interface ActionMessageResult {
 export type CreatePlanPayload = Omit<Plan, 'id' | 'createdAt' | 'updatedAt' | 'isActive'>
 
 export interface AdminEndpoints {
-  login(data: AdminLoginCredentials): Promise<AdminLoginResult>
-  getProfile(): Promise<User>
   getDashboardStats(): Promise<DashboardStats>
   getUsers(params?: { page?: number; limit?: number; search?: string }): Promise<PaginatedList<User>>
   getUserSessions(userId: string): Promise<Session[]>
@@ -72,25 +60,6 @@ interface ActionEnvelope {
 
 export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
   return {
-    login(data) {
-      return client.requestObject<AdminLoginResult>({
-        method: 'POST',
-        url: '/auth/admin/login',
-        data,
-        authenticated: false,
-        fallbackMessage: 'Login failed',
-      })
-    },
-
-    getProfile() {
-      return client.requestObject<User>({
-        method: 'GET',
-        url: '/auth/me',
-        authenticated: true,
-        fallbackMessage: 'Failed to load profile',
-      })
-    },
-
     getDashboardStats() {
       return client.requestObject<DashboardStats>({
         method: 'GET',
