@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
+import { httpClient } from '../runtime'
 import {
   createBrowserClock,
   createBrowserNavigation,
@@ -55,7 +56,7 @@ export function useCaptivePortal(overrides?: UseCaptivePortalOptions) {
 
   const createDefaultModule = () =>
     createCaptivePortalModule({
-      transport: overrides?.transport ?? createHttpCaptivePortalTransport(),
+      transport: overrides?.transport ?? createHttpCaptivePortalTransport(httpClient),
       navigation:
         overrides?.navigation ??
         createBrowserNavigation((updater) => setSearchParamsRef.current(updater)),

@@ -16,7 +16,8 @@ import {
   Users,
 } from 'lucide-react'
 import { formatCurrency } from '../utils/formatters'
-import { adminEndpoints, getErrorMessage } from '../modules/http'
+import { getErrorMessage } from '../modules/http'
+import { adminEndpoints } from '../runtime'
 import type { DashboardStats, Payment, HealthCheckResponse } from '../types'
 
 interface DashboardOverviewProps {

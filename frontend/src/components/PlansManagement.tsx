@@ -7,7 +7,8 @@ import {
   Loader2,
   X,
 } from 'lucide-react'
-import { adminEndpoints, getErrorMessage } from '../modules/http'
+import { getErrorMessage } from '../modules/http'
+import { adminEndpoints } from '../runtime'
 import { formatDuration } from '../utils/formatters'
 import toast from 'react-hot-toast'
 import type { Plan, Router } from '../types'

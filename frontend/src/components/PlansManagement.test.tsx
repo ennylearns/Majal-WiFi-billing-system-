@@ -2,21 +2,18 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import toast from 'react-hot-toast'
 import PlansManagement, { PlanModal } from './PlansManagement'
-import { adminEndpoints, HttpError } from '../modules/http'
+import { HttpError } from '../modules/http'
+import { adminEndpoints } from '../runtime'
 
-vi.mock('../modules/http', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../modules/http')>()
-  return {
-    ...actual,
-    adminEndpoints: {
-      getPlans: vi.fn(),
-      createPlan: vi.fn(),
-      updatePlan: vi.fn(),
-      deletePlan: vi.fn(),
-      getRouters: vi.fn(),
-    },
-  }
-})
+vi.mock('../runtime', () => ({
+  adminEndpoints: {
+    getPlans: vi.fn(),
+    createPlan: vi.fn(),
+    updatePlan: vi.fn(),
+    deletePlan: vi.fn(),
+    getRouters: vi.fn(),
+  },
+}))
 
 vi.mock('react-hot-toast', () => ({
   default: {

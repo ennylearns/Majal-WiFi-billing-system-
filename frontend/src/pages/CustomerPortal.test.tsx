@@ -9,11 +9,11 @@ vi.mock('../hooks/useCaptivePortal', () => ({
   useCaptivePortal: vi.fn(),
 }))
 
-let mockUser: { role: string } | null = null
+let mockIsAdmin = false
 
 vi.mock('../hooks/useAuth', () => ({
   useAuth: () => ({
-    user: mockUser,
+    isAdmin: mockIsAdmin,
   }),
 }))
 
@@ -104,7 +104,7 @@ function renderPortal(stateOverrides?: Partial<ReturnType<typeof useCaptivePorta
 describe('CustomerPortal UI wiring', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockUser = null
+    mockIsAdmin = false
   })
 
   it('renders brand header, location picker, unrecognized param warning, and wires router selection', () => {
@@ -125,18 +125,13 @@ describe('CustomerPortal UI wiring', () => {
     expect(state.selectRouter).toHaveBeenCalledWith('router-2')
   })
 
-  it('only renders the Admin link when the logged-in user is an admin', () => {
-    mockUser = null
+  it('only renders the Admin link when isAdmin is true', () => {
+    mockIsAdmin = false
     renderPortal()
     expect(screen.queryByRole('link', { name: /^admin$/i })).not.toBeInTheDocument()
 
     cleanup()
-    mockUser = { role: 'CUSTOMER' }
-    renderPortal()
-    expect(screen.queryByRole('link', { name: /^admin$/i })).not.toBeInTheDocument()
-
-    cleanup()
-    mockUser = { role: 'ADMIN' }
+    mockIsAdmin = true
     renderPortal()
     expect(screen.getByRole('link', { name: /^admin$/i })).toHaveAttribute('href', '/admin')
   })

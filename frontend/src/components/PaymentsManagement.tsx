@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { RefreshCw, Loader2, X } from 'lucide-react'
-import { adminEndpoints, getErrorMessage } from '../modules/http'
+import { getErrorMessage } from '../modules/http'
+import { adminEndpoints } from '../runtime'
 import { formatCurrency } from '../utils/formatters'
 import toast from 'react-hot-toast'
 import type { Payment } from '../types'
