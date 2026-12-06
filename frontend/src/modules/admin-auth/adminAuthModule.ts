@@ -1,0 +1,183 @@
+import type { User } from '../../types'
+import { getErrorMessage, isHttpError, isRecord } from '../http/httpError'
+import type {
+  AdminAuthModule,
+  AdminAuthModuleOptions,
+  AdminAuthSnapshot,
+} from './types'
+
+const DEFAULT_VERIFICATION_TTL_MS = 5 * 60 * 1000
+
+function isAdminRole(role: User['role'] | undefined): boolean {
+  return role === 'ADMIN' || role === 'SUPER_ADMIN'
+}
+
+function buildSnapshot(user: User | null, loading: boolean): AdminAuthSnapshot {
+  return {
+    user,
+    loading,
+    isAuthenticated: user !== null,
+    isAdmin: user !== null && isAdminRole(user.role),
+  }
+}
+
+function parseCachedUser(raw: string): User | null {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!isRecord(parsed)) {
+      return null
+    }
+    if (typeof parsed.id !== 'string' || parsed.id.trim() === '') {
+      return null
+    }
+    if (typeof parsed.role !== 'string' || parsed.role.trim() === '') {
+      return null
+    }
+    return parsed as unknown as User
+  } catch {
+    return null
+  }
+}
+
+function parseVerificationTimestamp(raw: string | null): number | null {
+  if (raw === null) {
+    return null
+  }
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) {
+    return null
+  }
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) ? parsed : null
+}
+
+export function createAdminAuthModule(options: AdminAuthModuleOptions): AdminAuthModule {
+  const { transport, storage, clock } = options
+  const verificationTtlMs = options.verificationTtlMs ?? DEFAULT_VERIFICATION_TTL_MS
+
+  let snapshot: AdminAuthSnapshot = buildSnapshot(null, true)
+  let currentToken: string | null = null
+  let generation = 0
+  const listeners = new Set<() => void>()
+
+  function commit(user: User | null, loading: boolean): void {
+    if (snapshot.user === user && snapshot.loading === loading) {
+      return
+    }
+    snapshot = buildSnapshot(user, loading)
+    for (const listener of listeners) {
+      listener()
+    }
+  }
+
+  function signOutAndClearStorage(): void {
+    generation += 1
+    storage.clear()
+    currentToken = null
+    commit(null, false)
+  }
+
+  return {
+    getSnapshot() {
+      return snapshot
+    },
+
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+
+    async initialize() {
+      const requestGen = ++generation
+      const { token, userJson, lastVerifiedRaw } = storage.read()
+      const hasAnyKey = token !== null || userJson !== null || lastVerifiedRaw !== null
+      const hasToken = typeof token === 'string' && token.trim() !== ''
+      const hasUserJson = typeof userJson === 'string' && userJson.trim() !== ''
+
+      if (!hasToken || !hasUserJson) {
+        if (hasAnyKey) {
+          storage.clear()
+        }
+        currentToken = null
+        commit(null, false)
+        return
+      }
+
+      const cachedUser = parseCachedUser(userJson)
+      if (!cachedUser) {
+        storage.clear()
+        currentToken = null
+        commit(null, false)
+        return
+      }
+
+      currentToken = token
+      const lastVerified = parseVerificationTimestamp(lastVerifiedRaw)
+      const now = clock.now()
+      if (lastVerified !== null && now - lastVerified <= verificationTtlMs) {
+        commit(cachedUser, false)
+        return
+      }
+
+      commit(cachedUser, true)
+
+      try {
+        const profile = await transport.getProfile()
+        if (requestGen !== generation) {
+          return
+        }
+        storage.write({
+          token,
+          userJson: JSON.stringify(profile),
+          lastVerifiedRaw: String(clock.now()),
+        })
+        commit(profile, false)
+      } catch (error: unknown) {
+        if (requestGen !== generation) {
+          return
+        }
+        if (isHttpError(error) && (error.status === 401 || error.status === 403)) {
+          storage.clear()
+          currentToken = null
+          commit(null, false)
+          return
+        }
+        commit(cachedUser, false)
+      }
+    },
+
+    async login(email, password) {
+      try {
+        const { user, token } = await transport.login({ email, password })
+        generation += 1
+        storage.write({
+          token,
+          userJson: JSON.stringify(user),
+          lastVerifiedRaw: String(clock.now()),
+        })
+        currentToken = token
+        commit(user, false)
+        return { success: true }
+      } catch (error: unknown) {
+        return {
+          success: false,
+          error: getErrorMessage(error, 'Login failed'),
+        }
+      }
+    },
+
+    logout() {
+      signOutAndClearStorage()
+    },
+
+    getToken() {
+      return currentToken
+    },
+
+    handleUnauthorized() {
+      signOutAndClearStorage()
+    },
+  }
+}
