@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { createAdminEndpoints } from './adminEndpoints'
 import { createHttpClient } from './httpClient'
 import { HttpError } from './httpError'
@@ -43,46 +43,6 @@ const samplePlan = {
 }
 
 describe('adminEndpoints', () => {
-  it('routes admin login without auth or 401 redirect while enforcing auth on getProfile', async () => {
-    const onUnauthorized = vi.fn()
-    const { transport, requests } = createStubTransport(async ({ method, url, data }) => {
-      if (method === 'POST' && url === '/auth/admin/login') {
-        const body = data as { email: string; password: string }
-        if (body.password === 'wrong') {
-          return { status: 401, data: { success: false, error: 'Invalid credentials' } }
-        }
-        return { status: 200, data: { success: true, data: { user: sampleUser, token: 'tok-admin' } } }
-      }
-      if (method === 'GET' && url === '/auth/me') {
-        return { status: 200, data: { success: true, data: sampleUser } }
-      }
-      return { status: 404, data: { error: 'Not found' } }
-    })
-
-    const client = createHttpClient({
-      transport,
-      getToken: () => 'stored-jwt',
-      onUnauthorized,
-    })
-    const endpoints = createAdminEndpoints(client)
-
-    await expect(
-      endpoints.login({ email: 'admin@majalisp.com', password: 'wrong' })
-    ).rejects.toMatchObject({
-      status: 401,
-      message: 'Invalid credentials',
-    })
-    expect(onUnauthorized).not.toHaveBeenCalled()
-    expect(requests[0].headers).toBeUndefined()
-
-    await expect(
-      endpoints.login({ email: 'admin@majalisp.com', password: 'secret' })
-    ).resolves.toEqual({ user: sampleUser, token: 'tok-admin' })
-
-    await expect(endpoints.getProfile()).resolves.toEqual(sampleUser)
-    expect(requests[2].headers).toEqual({ Authorization: 'Bearer stored-jwt' })
-  })
-
   it('handles dashboard, paginated views, plans CRUD, and exact backend response shapes for action and health routes', async () => {
     const { transport, requests } = createStubTransport(async ({ method, url }) => {
       if (method === 'GET' && url === '/admin/dashboard') {
@@ -279,6 +239,8 @@ describe('adminEndpoints', () => {
       wireguard: { status: 'ok', message: 'Interface active' },
     })
 
+    expect('login' in endpoints).toBe(false)
+    expect('getProfile' in endpoints).toBe(false)
     expect('updateProfile' in endpoints).toBe(false)
     expect('testRouterConnection' in endpoints).toBe(false)
     expect('getRouterStatus' in endpoints).toBe(false)
