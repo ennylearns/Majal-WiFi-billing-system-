@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { RefreshCw, Loader2, X } from 'lucide-react'
-import { adminAPI } from '../services/api'
+import { adminEndpoints, getErrorMessage } from '../modules/http'
 import { formatCurrency } from '../utils/formatters'
 import toast from 'react-hot-toast'
 import type { Payment } from '../types'
@@ -78,22 +78,19 @@ const PaymentsManagement: React.FC = () => {
   const fetchPayments = useCallback(async () => {
     try {
       setLoading(true)
-      const response = await adminAPI.getPayments({
+      const res = await adminEndpoints.getPayments({
         page: currentPage,
         limit: 10,
         status: statusFilter === 'all' ? undefined : statusFilter,
       })
 
-      if (response.success && response.data) {
-        setPayments(response.data.payments || response.data.data || [])
-        setTotalPages(response.data.pagination.pages)
-        const totalsData = response.data.totals || response.totals
-        if (totalsData) {
-          setTotals(totalsData)
-        }
+      setPayments(res.items)
+      setTotalPages(res.pagination.pages)
+      if (res.totals) {
+        setTotals(res.totals)
       }
-    } catch {
-      toast.error('Failed to load payments')
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to load payments'))
     } finally {
       setLoading(false)
     }

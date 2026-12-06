@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
-import { adminAPI } from '../services/api'
+import { adminEndpoints, getErrorMessage, isHttpError } from '../modules/http'
 import type { User } from '../types'
 
 interface AuthContextType {
@@ -35,14 +35,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           
           if (!lastVerified || now - parseInt(lastVerified) > 5 * 60 * 1000) {
             try {
-              const response = await adminAPI.getProfile()
-              if (response.success && response.data) {
-                setUser(response.data)
-                localStorage.setItem('user', JSON.stringify(response.data))
-                localStorage.setItem('last_token_verified', now.toString())
-              }
-            } catch (error: any) {
-              if (error.response?.status === 401 || error.response?.status === 403) {
+              const profile = await adminEndpoints.getProfile()
+              setUser(profile)
+              localStorage.setItem('user', JSON.stringify(profile))
+              localStorage.setItem('last_token_verified', now.toString())
+            } catch (error: unknown) {
+              if (isHttpError(error) && (error.status === 401 || error.status === 403)) {
                 localStorage.removeItem('auth_token')
                 localStorage.removeItem('user')
                 localStorage.removeItem('last_token_verified')
@@ -63,20 +61,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = useCallback(async (email: string, password: string) => {
     try {
-      const response = await adminAPI.login({ email, password })
-      if (response.success && response.data) {
-        const { user: loggedInUser, token } = response.data
-        localStorage.setItem('auth_token', token)
-        localStorage.setItem('user', JSON.stringify(loggedInUser))
-        localStorage.setItem('last_token_verified', Date.now().toString())
-        setUser(loggedInUser)
-        return { success: true }
-      }
-      return { success: false, error: 'Login failed' }
-    } catch (error: any) {
-      return { 
-        success: false, 
-        error: error.response?.data?.error || 'Login failed' 
+      const { user: loggedInUser, token } = await adminEndpoints.login({ email, password })
+      localStorage.setItem('auth_token', token)
+      localStorage.setItem('user', JSON.stringify(loggedInUser))
+      localStorage.setItem('last_token_verified', Date.now().toString())
+      setUser(loggedInUser)
+      return { success: true }
+    } catch (error: unknown) {
+      return {
+        success: false,
+        error: getErrorMessage(error, 'Login failed'),
       }
     }
   }, [])
