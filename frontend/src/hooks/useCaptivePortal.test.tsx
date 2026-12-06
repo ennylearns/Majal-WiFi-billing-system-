@@ -3,19 +3,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import toast from 'react-hot-toast'
 import { useCaptivePortal } from './useCaptivePortal'
-import { publicAPI } from '../services/api'
-
-vi.mock('../services/api', () => ({
-  publicAPI: {
-    getRouters: vi.fn(),
-    getPlans: vi.fn(),
-    getTrialStatus: vi.fn(),
-    startTrial: vi.fn(),
-    makePayment: vi.fn(),
-    getPaymentStatus: vi.fn(),
-    connect: vi.fn(),
-  },
-}))
+import { createHttpCaptivePortalTransport } from '../modules/captive-portal'
+import { createHttpClient } from '../modules/http'
 
 vi.mock('react-hot-toast', () => ({
   default: {
@@ -39,14 +28,6 @@ function TestHost({
 describe('useCaptivePortal', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(publicAPI.getRouters).mockResolvedValue({
-      success: true,
-      data: [{ id: 'router-1', name: 'Hub 1', location: 'Westlands' }],
-    })
-    vi.mocked(publicAPI.getPlans).mockResolvedValue({
-      success: true,
-      data: [],
-    })
   })
 
   it('syncs search params into the module and disposes on unmount', async () => {
@@ -122,11 +103,30 @@ describe('useCaptivePortal', () => {
   })
 
   it('routes transport errors through react-hot-toast notifier', async () => {
-    vi.mocked(publicAPI.getPlans).mockRejectedValue(new Error('Catalog load failed'))
+    const client = createHttpClient({
+      transport: async ({ url }) => {
+        if (url === '/public/routers') {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: [{ id: 'router-1', name: 'Hub 1', location: 'Westlands' }],
+            },
+          }
+        }
+        return {
+          status: 500,
+          data: { success: false, error: 'Catalog load failed' },
+        }
+      },
+    })
 
     render(
       <MemoryRouter initialEntries={['/?routerId=router-1']}>
-        <TestHost onSnapshot={() => {}} />
+        <TestHost
+          overrides={{ transport: createHttpCaptivePortalTransport(client) }}
+          onSnapshot={() => {}}
+        />
       </MemoryRouter>
     )
 
