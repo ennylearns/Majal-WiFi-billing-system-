@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from 'react-router-dom'
 import { AlertCircle, ArrowLeft, Eye, EyeOff, Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAuth } from '../hooks/useAuth'
+import { MajalLogo } from '../components/MajalLogo'
 
 const AdminLogin: React.FC = () => {
   const [email, setEmail] = useState('')
@@ -43,19 +44,7 @@ const AdminLogin: React.FC = () => {
   return (
     <div className="admin-shell min-h-screen bg-admin-canvas text-admin-text antialiased grid grid-cols-1 lg:grid-cols-[440px_1fr]">
       <div className="bg-admin-surface border-r border-admin-border flex flex-col justify-between px-8 py-6 min-h-screen">
-        <div className="flex items-center gap-2.5">
-          <div className="w-6 h-6 rounded-md bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-display font-bold text-xs flex items-center justify-center">
-            M
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="font-display font-semibold text-sm text-admin-text tracking-tight">
-              MAJAL
-            </span>
-            <span className="font-display font-semibold text-sm text-admin-text tracking-tight">
-              ISP
-            </span>
-          </div>
-        </div>
+        <MajalLogo />
 
         <div className="w-full max-w-[320px] mx-auto py-12 space-y-6">
           <div className="space-y-1">

@@ -26,6 +26,7 @@ import SessionsManagement from '../components/SessionsManagement'
 import PaymentsManagement from '../components/PaymentsManagement'
 import SettingsPage from '../components/SettingsPage'
 import RoutersManagement from '../components/RoutersManagement'
+import { MajalLogo } from '../components/MajalLogo'
 
 interface NavItem {
   name: string
@@ -171,24 +172,14 @@ const AdminDashboard: React.FC = () => {
               sidebarCollapsed ? 'justify-between px-4 lg:justify-center lg:px-2' : 'justify-between px-4'
             }`}
           >
-            <Link to="/admin" className="flex items-center gap-2.5 min-w-0">
-              <div className="w-6 h-6 rounded-md bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-display font-bold text-xs flex items-center justify-center shrink-0">
-                M
-              </div>
-              <div
-                className={
+            <Link to="/admin" className="min-w-0">
+              <MajalLogo
+                wordmarkClassName={
                   sidebarCollapsed
                     ? 'flex items-baseline gap-1.5 min-w-0 lg:hidden'
                     : 'flex items-baseline gap-1.5 min-w-0'
                 }
-              >
-                <span className="font-display font-semibold text-sm text-admin-text tracking-tight truncate">
-                  MAJAL
-                </span>
-                <span className="font-display font-semibold text-sm text-admin-text tracking-tight">
-                  ISP
-                </span>
-              </div>
+              />
             </Link>
             <button
               type="button"

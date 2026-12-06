@@ -16,6 +16,7 @@ import {
 import { formatCurrency, formatDuration } from '../utils/formatters'
 import { useCaptivePortal } from '../hooks/useCaptivePortal'
 import { useAuth } from '../hooks/useAuth'
+import { MajalLogo } from '../components/MajalLogo'
 
 const CustomerPortal: React.FC = () => {
   const {
@@ -78,19 +79,7 @@ const CustomerPortal: React.FC = () => {
     <div className="admin-shell min-h-screen bg-admin-canvas text-admin-text antialiased flex flex-col justify-between px-4 py-8 sm:py-12">
       <div className="w-full max-w-[440px] mx-auto space-y-6">
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-6 h-6 rounded-md bg-admin-accent-bg border border-admin-accent/40 text-admin-text font-display font-bold text-xs flex items-center justify-center shrink-0">
-              M
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-display font-semibold text-sm text-admin-text tracking-tight">
-                MAJAL
-              </span>
-              <span className="font-display font-semibold text-sm text-admin-text tracking-tight">
-                ISP
-              </span>
-            </div>
-          </div>
+          <MajalLogo />
 
           <button
             type="button"
