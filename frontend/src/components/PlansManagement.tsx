@@ -7,7 +7,7 @@ import {
   Loader2,
   X,
 } from 'lucide-react'
-import { adminAPI } from '../services/api'
+import { adminEndpoints, getErrorMessage } from '../modules/http'
 import { formatDuration } from '../utils/formatters'
 import toast from 'react-hot-toast'
 import type { Plan, Router } from '../types'
@@ -85,14 +85,12 @@ export const PlanModal: React.FC<PlanModalProps> = ({
 
   useEffect(() => {
     setLoadingRouters(true)
-    adminAPI
+    adminEndpoints
       .getRouters()
-      .then((response) => {
-        if (response.success && response.data) {
-          setRouters(response.data)
-        }
+      .then((data) => {
+        setRouters(data)
       })
-      .catch(() => toast.error('Failed to load routers'))
+      .catch((error: unknown) => toast.error(getErrorMessage(error, 'Failed to load routers')))
       .finally(() => setLoadingRouters(false))
   }, [])
 
@@ -113,16 +111,16 @@ export const PlanModal: React.FC<PlanModalProps> = ({
         routerId: formData.routerId,
       }
       if (plan) {
-        await adminAPI.updatePlan(plan.id, planData)
+        await adminEndpoints.updatePlan(plan.id, planData)
         toast.success('Plan updated successfully')
       } else {
-        await adminAPI.createPlan(planData)
+        await adminEndpoints.createPlan(planData)
         toast.success('Plan created successfully')
       }
       onClose()
       onSuccess()
-    } catch {
-      toast.error('Failed to save plan')
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to save plan'))
     }
   }
 
@@ -292,12 +290,10 @@ const PlansManagement: React.FC = () => {
   const fetchPlans = useCallback(async () => {
     try {
       setLoading(true)
-      const response = await adminAPI.getPlans()
-      if (response.success && response.data) {
-        setPlans(response.data)
-      }
-    } catch {
-      toast.error('Failed to load plans')
+      const data = await adminEndpoints.getPlans()
+      setPlans(data)
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to load plans'))
     } finally {
       setLoading(false)
     }
@@ -306,12 +302,10 @@ const PlansManagement: React.FC = () => {
   const fetchRouters = useCallback(async () => {
     setLoadingRouters(true)
     try {
-      const response = await adminAPI.getRouters()
-      if (response.success && response.data) {
-        setRouters(response.data)
-      }
-    } catch {
-      toast.error('Failed to load routers')
+      const data = await adminEndpoints.getRouters()
+      setRouters(data)
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to load routers'))
     } finally {
       setLoadingRouters(false)
     }
@@ -354,16 +348,16 @@ const PlansManagement: React.FC = () => {
         routerId: formValues.routerId,
       }
       if (editingPlan) {
-        await adminAPI.updatePlan(editingPlan.id, planData)
+        await adminEndpoints.updatePlan(editingPlan.id, planData)
         toast.success('Plan updated successfully')
       } else {
-        await adminAPI.createPlan(planData)
+        await adminEndpoints.createPlan(planData)
         toast.success('Plan created successfully')
       }
       setDrawerOpen(false)
       await fetchPlans()
-    } catch {
-      toast.error('Failed to save plan')
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to save plan'))
     } finally {
       setSaving(false)
     }
@@ -372,11 +366,11 @@ const PlansManagement: React.FC = () => {
   const handleDeletePlan = async (planId: string) => {
     if (!confirm('Are you sure you want to delete this plan?')) return
     try {
-      await adminAPI.deletePlan(planId)
+      await adminEndpoints.deletePlan(planId)
       toast.success('Plan deleted successfully')
       fetchPlans()
-    } catch {
-      toast.error('Failed to delete plan')
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to delete plan'))
     }
   }
 

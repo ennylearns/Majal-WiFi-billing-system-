@@ -11,7 +11,7 @@ import {
   UserX,
   X,
 } from 'lucide-react'
-import { adminAPI } from '../services/api'
+import { adminEndpoints, getErrorMessage } from '../modules/http'
 import toast from 'react-hot-toast'
 import type { User, Session, MacBinding } from '../types'
 
@@ -80,18 +80,16 @@ const UsersManagement: React.FC = () => {
   const fetchUsers = useCallback(async () => {
     try {
       setLoading(true)
-      const response = await adminAPI.getUsers({
+      const res = await adminEndpoints.getUsers({
         page: currentPage,
         limit: 10,
         search: searchTerm || undefined,
       })
 
-      if (response.success && response.data) {
-        setUsers(response.data.users || response.data.data || [])
-        setTotalPages(response.data.pagination.pages)
-      }
-    } catch {
-      toast.error('Failed to load users')
+      setUsers(res.items)
+      setTotalPages(res.pagination.pages)
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to load users'))
     } finally {
       setLoading(false)
     }
@@ -117,24 +115,24 @@ const UsersManagement: React.FC = () => {
     setExpandedMacs([])
 
     try {
-      const [sessionsRes, macsRes] = await Promise.all([
-        adminAPI.getUserSessions(userId),
-        adminAPI.getUserMacBindings(userId),
+      const [sessionsRes, macsRes] = await Promise.allSettled([
+        adminEndpoints.getUserSessions(userId),
+        adminEndpoints.getUserMacBindings(userId),
       ])
 
-      if (sessionsRes.success && sessionsRes.data) {
-        setExpandedSessions(sessionsRes.data)
+      if (sessionsRes.status === 'fulfilled') {
+        setExpandedSessions(sessionsRes.value)
       } else {
-        toast.error(sessionsRes.error || 'Failed to load session history')
+        toast.error(getErrorMessage(sessionsRes.reason, 'Failed to load session history'))
       }
 
-      if (macsRes.success && macsRes.data) {
-        setExpandedMacs(macsRes.data)
+      if (macsRes.status === 'fulfilled') {
+        setExpandedMacs(macsRes.value)
       } else {
-        toast.error(macsRes.error || 'Failed to load MAC bindings')
+        toast.error(getErrorMessage(macsRes.reason, 'Failed to load MAC bindings'))
       }
-    } catch {
-      toast.error('Failed to load user details')
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to load user details'))
     } finally {
       setLoadingExpand(false)
     }
@@ -142,42 +140,26 @@ const UsersManagement: React.FC = () => {
 
   const handleTerminateActiveSessions = async (user: User) => {
     try {
-      const res = await adminAPI.terminateUserSessions(user.id)
-      if (res.success) {
-        const count = res.data?.terminatedCount ?? 0
-        toast.success(res.data?.message || `${count} active session(s) terminated`)
-        if (selectedUserId === user.id) {
-          const sessionsRes = await adminAPI.getUserSessions(user.id)
-          if (sessionsRes.success && sessionsRes.data) {
-            setExpandedSessions(sessionsRes.data)
-          }
-        }
-      } else {
-        toast.error(res.error || 'Failed to terminate active sessions')
+      const res = await adminEndpoints.terminateUserSessions(user.id)
+      toast.success(res.message || `${res.terminatedCount} active session(s) terminated`)
+      if (selectedUserId === user.id) {
+        const sessions = await adminEndpoints.getUserSessions(user.id)
+        setExpandedSessions(sessions)
       }
-    } catch {
-      toast.error('Failed to terminate active sessions')
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to terminate active sessions'))
     }
   }
 
   const handleToggleActive = async (user: User) => {
     try {
-      const res = await adminAPI.toggleUserActive(user.id)
-      if (res.success) {
-        const newActiveState = res.data?.isActive ?? !user.isActive
-        setUsers((prev) =>
-          prev.map((u) => (u.id === user.id ? { ...u, isActive: newActiveState } : u))
-        )
-        toast.success(
-          res.data?.isActive !== undefined
-            ? `User ${res.data.isActive ? 'activated' : 'deactivated'} successfully`
-            : 'User status updated successfully'
-        )
-      } else {
-        toast.error(res.error || 'Failed to update user status')
-      }
-    } catch {
-      toast.error('Failed to update user status')
+      const res = await adminEndpoints.toggleUserActive(user.id)
+      setUsers((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, isActive: res.isActive } : u))
+      )
+      toast.success(res.message)
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to update user status'))
     }
   }
 

@@ -1,18 +1,23 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import toast from 'react-hot-toast'
 import UsersManagement from './UsersManagement'
-import { adminAPI } from '../services/api'
+import { adminEndpoints, HttpError } from '../modules/http'
 
-vi.mock('../services/api', () => ({
-  adminAPI: {
-    getUsers: vi.fn(),
-    getUserSessions: vi.fn(),
-    terminateUserSessions: vi.fn(),
-    toggleUserActive: vi.fn(),
-    getUserMacBindings: vi.fn(),
-  },
-}))
+vi.mock('../modules/http', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../modules/http')>()
+  return {
+    ...actual,
+    adminEndpoints: {
+      getUsers: vi.fn(),
+      getUserSessions: vi.fn(),
+      terminateUserSessions: vi.fn(),
+      toggleUserActive: vi.fn(),
+      getUserMacBindings: vi.fn(),
+    },
+  }
+})
 
 vi.mock('react-hot-toast', () => ({
   default: {
@@ -47,15 +52,12 @@ describe('UsersManagement Component', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(adminAPI.getUsers).mockResolvedValue({
-      success: true,
-      data: {
-        users: mockUsers,
-        pagination: { page: 1, limit: 10, total: 2, pages: 1 },
-      },
+    vi.mocked(adminEndpoints.getUsers).mockResolvedValue({
+      items: mockUsers,
+      pagination: { page: 1, limit: 10, total: 2, pages: 1 },
     })
-    vi.mocked(adminAPI.getUserSessions).mockResolvedValue({ success: true, data: [] })
-    vi.mocked(adminAPI.getUserMacBindings).mockResolvedValue({ success: true, data: [] })
+    vi.mocked(adminEndpoints.getUserSessions).mockResolvedValue([])
+    vi.mocked(adminEndpoints.getUserMacBindings).mockResolvedValue([])
   })
 
   it('removes Export Users and Filters buttons', async () => {
@@ -95,9 +97,9 @@ describe('UsersManagement Component', () => {
   })
 
   it('terminates active sessions on clicking Terminate Active Sessions', async () => {
-    vi.mocked(adminAPI.terminateUserSessions).mockResolvedValueOnce({
-      success: true,
-      data: { terminatedCount: 2, message: '2 active session(s) terminated successfully' },
+    vi.mocked(adminEndpoints.terminateUserSessions).mockResolvedValueOnce({
+      terminatedCount: 2,
+      message: '2 active session(s) terminated successfully',
     })
 
     render(
@@ -116,20 +118,18 @@ describe('UsersManagement Component', () => {
     fireEvent.click(terminateBtn)
 
     await waitFor(() => {
-      expect(adminAPI.terminateUserSessions).toHaveBeenCalledWith('user-1')
+      expect(adminEndpoints.terminateUserSessions).toHaveBeenCalledWith('user-1')
     })
   })
 
   it('toggles user active status and updates row without full reload', async () => {
-    vi.mocked(adminAPI.toggleUserActive).mockResolvedValueOnce({
-      success: true,
-      data: {
+    vi.mocked(adminEndpoints.toggleUserActive).mockResolvedValueOnce({
+      isActive: false,
+      user: {
+        ...mockUsers[0],
         isActive: false,
-        data: {
-          ...mockUsers[0],
-          isActive: false,
-        },
       },
+      message: 'User deactivated successfully',
     })
 
     render(
@@ -148,36 +148,33 @@ describe('UsersManagement Component', () => {
     fireEvent.click(toggleBtn)
 
     await waitFor(() => {
-      expect(adminAPI.toggleUserActive).toHaveBeenCalledWith('user-1')
+      expect(adminEndpoints.toggleUserActive).toHaveBeenCalledWith('user-1')
     })
   })
 
   it('fetches and displays session history inline when expanding a row', async () => {
-    vi.mocked(adminAPI.getUserSessions).mockResolvedValueOnce({
-      success: true,
-      data: [
-        {
-          id: 'sess-1',
-          userId: 'user-1',
-          planId: 'plan-1',
-          sessionToken: 'tok-1',
-          status: 'ACTIVE',
-          startTime: '2026-03-01T10:00:00Z',
-          dataUsed: 1024,
-          plan: {
-            id: 'plan-1',
-            name: 'Daily 24h Plan',
-            price: 100,
-            duration: 24,
-            dataLimit: '5GB',
-            speedLimit: '10Mbps',
-            isActive: true,
-            createdAt: '2026-01-01',
-            updatedAt: '2026-01-01',
-          },
+    vi.mocked(adminEndpoints.getUserSessions).mockResolvedValueOnce([
+      {
+        id: 'sess-1',
+        userId: 'user-1',
+        planId: 'plan-1',
+        sessionToken: 'tok-1',
+        status: 'ACTIVE',
+        startTime: '2026-03-01T10:00:00Z',
+        dataUsed: 1024,
+        plan: {
+          id: 'plan-1',
+          name: 'Daily 24h Plan',
+          price: 100,
+          duration: 24,
+          dataLimit: '5GB',
+          speedLimit: '10Mbps',
+          isActive: true,
+          createdAt: '2026-01-01',
+          updatedAt: '2026-01-01',
         },
-      ],
-    })
+      },
+    ])
 
     render(
       <MemoryRouter>
@@ -192,21 +189,18 @@ describe('UsersManagement Component', () => {
     fireEvent.click(screen.getByText('John Doe'))
 
     await waitFor(() => {
-      expect(adminAPI.getUserSessions).toHaveBeenCalledWith('user-1')
+      expect(adminEndpoints.getUserSessions).toHaveBeenCalledWith('user-1')
       expect(screen.getByText('Daily 24h Plan')).toBeInTheDocument()
     })
   })
 
   it('fetches and displays MAC bindings inline when expanding a row', async () => {
-    vi.mocked(adminAPI.getUserMacBindings).mockResolvedValueOnce({
-      success: true,
-      data: [
-        {
-          macAddress: '00:11:22:33:44:55',
-          lastSeen: '2026-03-01T10:00:00Z',
-        },
-      ],
-    })
+    vi.mocked(adminEndpoints.getUserMacBindings).mockResolvedValueOnce([
+      {
+        macAddress: '00:11:22:33:44:55',
+        lastSeen: '2026-03-01T10:00:00Z',
+      },
+    ])
 
     render(
       <MemoryRouter>
@@ -221,8 +215,67 @@ describe('UsersManagement Component', () => {
     fireEvent.click(screen.getByText('John Doe'))
 
     await waitFor(() => {
-      expect(adminAPI.getUserMacBindings).toHaveBeenCalledWith('user-1')
+      expect(adminEndpoints.getUserMacBindings).toHaveBeenCalledWith('user-1')
       expect(screen.getByText('00:11:22:33:44:55')).toBeInTheDocument()
+    })
+  })
+
+  it('surfaces real HttpError.message in error toasts on load and mutation failures', async () => {
+    vi.mocked(adminEndpoints.getUsers).mockRejectedValueOnce(
+      new HttpError({ status: 500, message: 'Users index unreachable' })
+    )
+
+    render(
+      <MemoryRouter>
+        <UsersManagement />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Users index unreachable')
+    })
+
+    vi.mocked(adminEndpoints.getUsers).mockResolvedValueOnce({
+      items: mockUsers,
+      pagination: { page: 1, limit: 10, total: 2, pages: 1 },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('John Doe')).toBeInTheDocument()
+    })
+
+    vi.mocked(adminEndpoints.getUserSessions).mockRejectedValueOnce(
+      new HttpError({ status: 502, message: 'Session history service down' })
+    )
+    vi.mocked(adminEndpoints.getUserMacBindings).mockRejectedValueOnce(
+      new HttpError({ status: 502, message: 'MAC table unavailable' })
+    )
+
+    fireEvent.click(screen.getByText('John Doe'))
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Session history service down')
+      expect(toast.error).toHaveBeenCalledWith('MAC table unavailable')
+    })
+
+    vi.mocked(adminEndpoints.terminateUserSessions).mockRejectedValueOnce(
+      new HttpError({ status: 504, message: 'Router API timeout' })
+    )
+    fireEvent.click(await screen.findByRole('button', { name: /terminate active sessions/i }))
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Router API timeout')
+    })
+
+    vi.mocked(adminEndpoints.toggleUserActive).mockRejectedValueOnce(
+      new HttpError({ status: 403, message: 'Cannot deactivate super admin' })
+    )
+    fireEvent.click(await screen.findByRole('button', { name: /deactivate account/i }))
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Cannot deactivate super admin')
     })
   })
 })

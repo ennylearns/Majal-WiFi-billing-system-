@@ -15,7 +15,7 @@ import {
   Users,
 } from 'lucide-react'
 import { formatCurrency } from '../utils/formatters'
-import { adminAPI } from '../services/api'
+import { adminEndpoints } from '../modules/http'
 import type { DashboardStats, Payment, HealthCheckResponse } from '../types'
 
 interface DashboardOverviewProps {
@@ -114,12 +114,8 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const [healthLoading, setHealthLoading] = useState(true)
 
   const fetchHealth = useCallback(() => {
-    if (typeof adminAPI.getHealth !== 'function') {
-      setHealthLoading(false)
-      return
-    }
     setHealthLoading(true)
-    adminAPI
+    adminEndpoints
       .getHealth()
       .then((res) => {
         setHealth(res)
@@ -137,13 +133,10 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const fetchPayments = useCallback(() => {
     setPaymentsLoading(true)
     setPaymentsError(false)
-    adminAPI
+    adminEndpoints
       .getPayments({ limit: 5, page: 1 })
       .then((res) => {
-        if (res.success && res.data?.payments) setPayments(res.data.payments)
-        else if (res.success && (res.data as any)?.data) {
-          setPayments((res.data as any).data as Payment[])
-        }
+        setPayments(res.items)
       })
       .catch(() => {
         setPaymentsError(true)
