@@ -102,25 +102,6 @@ export interface ApiResponse<T> {
   }
 }
 
-export interface PaginatedResponse<T> {
-  data?: T[]
-  payments?: T[]
-  sessions?: T[]
-  users?: T[]
-  pagination: {
-    page: number
-    limit: number
-    total: number
-    pages: number
-  }
-  totals?: {
-    revenue: number
-    count: number
-    pending: number
-    failed: number
-  }
-}
-
 export interface PaymentRequest {
   phone?: string
   email?: string
@@ -129,21 +110,11 @@ export interface PaymentRequest {
   macAddress?: string
 }
 
-export interface PaymentInitiateData {
-  reference: string
-  access_code: string
-  authorization_url?: string
-}
-
 export interface PaymentStatusResponse {
   status: 'pending' | 'completed' | 'failed' | 'timeout' | 'cancelled'
   sessionToken?: string
   amount?: number
   payment?: Payment
-}
-
-export interface ConnectionRequest {
-  sessionToken: string
 }
 
 export type RouterProvisioningStatus = 'online' | 'pending' | 'unconfigured' | 'offline' | 'inactive'
@@ -217,8 +188,6 @@ export interface RouterReadinessResponse {
   message?: string
   error?: string
 }
-
-export type TestConnectionResponse = RouterReadinessResponse
 
 export interface ProvisionScriptResponse {
   success: boolean

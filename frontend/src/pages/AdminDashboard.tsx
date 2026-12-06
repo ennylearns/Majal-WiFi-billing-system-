@@ -15,7 +15,7 @@ import {
   PanelLeftOpen,
 } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
-import { adminAPI } from '../services/api'
+import { adminEndpoints, getErrorMessage } from '../modules/http'
 import toast from 'react-hot-toast'
 import type { DashboardStats } from '../types'
 
@@ -83,15 +83,11 @@ const AdminDashboard: React.FC = () => {
     try {
       if (showRefreshing) setRefreshing(true)
       setStatsError(false)
-      const response = await adminAPI.getDashboardStats()
-      if (response.success && response.data) {
-        setStats(response.data)
-      } else {
-        setStatsError(true)
-      }
-    } catch {
+      const data = await adminEndpoints.getDashboardStats()
+      setStats(data)
+    } catch (error: unknown) {
       setStatsError(true)
-      toast.error('Failed to load dashboard stats')
+      toast.error(getErrorMessage(error, 'Failed to load dashboard stats'))
     } finally {
       setLoading(false)
       if (showRefreshing) setRefreshing(false)

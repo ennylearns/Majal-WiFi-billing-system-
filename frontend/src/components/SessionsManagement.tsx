@@ -5,7 +5,7 @@ import {
   Loader2,
   X,
 } from 'lucide-react'
-import { adminAPI } from '../services/api'
+import { adminEndpoints, getErrorMessage } from '../modules/http'
 import toast from 'react-hot-toast'
 import type { Session } from '../types'
 
@@ -87,18 +87,16 @@ const SessionsManagement: React.FC = () => {
   const fetchSessions = useCallback(async () => {
     try {
       setLoading(true)
-      const response = await adminAPI.getSessions({
+      const res = await adminEndpoints.getSessions({
         page: currentPage,
         limit: 10,
         status: statusFilter === 'all' ? undefined : statusFilter,
       })
 
-      if (response.success && response.data) {
-        setSessions(response.data.sessions || response.data.data || [])
-        setTotalPages(response.data.pagination.pages)
-      }
-    } catch {
-      toast.error('Failed to load sessions')
+      setSessions(res.items)
+      setTotalPages(res.pagination.pages)
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to load sessions'))
     } finally {
       setLoading(false)
     }
@@ -117,12 +115,12 @@ const SessionsManagement: React.FC = () => {
   const handleTerminateSession = async (sessionId: string) => {
     if (!confirm('Are you sure you want to disconnect this session?')) return
     try {
-      await adminAPI.terminateSession(sessionId)
+      await adminEndpoints.terminateSession(sessionId)
       toast.success('Session disconnected')
       if (selectedSession?.id === sessionId) setSelectedSession(null)
       fetchSessions()
-    } catch {
-      toast.error('Failed to disconnect session')
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to disconnect session'))
     }
   }
 
