@@ -33,7 +33,12 @@ function readErrorMessage(error: unknown, fallback: string): string {
 }
 
 function isAdminRole(role: User['role'] | undefined): boolean {
-  return role === 'ADMIN' || role === 'SUPER_ADMIN'
+  return (
+    role === 'OPERATOR' ||
+    role === 'PLATFORM_ADMIN' ||
+    role === 'ADMIN' ||
+    role === 'SUPER_ADMIN'
+  )
 }
 
 function buildSnapshot(user: User | null, loading: boolean): AdminAuthSnapshot {
@@ -186,6 +191,65 @@ export function createAdminAuthModule(options: AdminAuthModuleOptions): AdminAut
         return {
           success: false,
           error: readErrorMessage(error, 'Login failed'),
+        }
+      }
+    },
+
+    async signup(input) {
+      if (!transport.signup) {
+        return { success: false, error: 'Signup not supported' }
+      }
+      try {
+        const { user, token } = await transport.signup(input)
+        generation += 1
+        storage.write({
+          token,
+          userJson: JSON.stringify(user),
+          lastVerifiedRaw: String(clock.now()),
+        })
+        currentToken = token
+        commit(user, false)
+        return { success: true }
+      } catch (error: unknown) {
+        return {
+          success: false,
+          error: readErrorMessage(error, 'Signup failed'),
+        }
+      }
+    },
+
+    async forgotPassword(email) {
+      if (!transport.forgotPassword) {
+        return { success: false, error: 'Password reset not supported' }
+      }
+      try {
+        const result = await transport.forgotPassword(email)
+        return {
+          success: true,
+          message: result.message || 'If an account exists for that email, a password reset link has been sent.',
+        }
+      } catch (error: unknown) {
+        return {
+          success: false,
+          error: readErrorMessage(error, 'Failed to send reset link'),
+        }
+      }
+    },
+
+    async resetPassword(token, password) {
+      if (!transport.resetPassword) {
+        return { success: false, error: 'Password reset not supported' }
+      }
+      try {
+        const result = await transport.resetPassword(token, password)
+        return {
+          success: true,
+          message: result.message || 'Password reset successful',
+        }
+      } catch (error: unknown) {
+        return {
+          success: false,
+          error: readErrorMessage(error, 'Failed to reset password'),
         }
       }
     },

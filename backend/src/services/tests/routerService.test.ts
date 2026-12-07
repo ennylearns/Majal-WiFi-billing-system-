@@ -130,6 +130,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     };
 
     const router = await service.createRouter({
+      operatorId: 'op-1',
       name: 'Branch Gateway',
       location: 'Nairobi HQ',
     });
@@ -160,6 +161,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     };
 
     await service.createRouter({
+      operatorId: 'op-1',
       name: 'Custom Router',
       location: 'Site B',
       port: 9999,
@@ -228,6 +230,7 @@ describe('RouterService - Foundation, CRUD and Rollback', () => {
     await assert.rejects(
       async () => {
         await service.createRouter({
+          operatorId: 'op-1',
           name: 'Rollback Router',
           location: 'Remote Site',
         });

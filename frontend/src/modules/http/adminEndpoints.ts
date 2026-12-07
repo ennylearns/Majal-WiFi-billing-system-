@@ -1,11 +1,18 @@
 import type {
+  BillingCheckoutResult,
   DashboardStats,
   HealthCheckResponse,
   MacBinding,
+  OnboardingStatus,
+  OperatorBillingSummary,
   Payment,
+  PaymentGatewaySettings,
   Plan,
+  PlatformOperator,
   Router,
   Session,
+  TestPaymentGatewayResult,
+  UpdatePaymentGatewayPayload,
   User,
 } from '../../types'
 import { readNonEmptyString } from './httpError'
@@ -52,6 +59,31 @@ export interface AdminEndpoints {
   }): Promise<PaginatedList<Payment>>
   getRouters(): Promise<Router[]>
   getHealth(): Promise<HealthCheckResponse>
+  getOnboardingStatus(): Promise<OnboardingStatus>
+  getPaymentGatewaySettings(): Promise<PaymentGatewaySettings>
+  updatePaymentGatewaySettings(
+    payload: UpdatePaymentGatewayPayload
+  ): Promise<PaymentGatewaySettings>
+  testPaymentGatewayConnection(
+    payload?: Partial<UpdatePaymentGatewayPayload>
+  ): Promise<TestPaymentGatewayResult>
+  getBillingSummary(): Promise<OperatorBillingSummary>
+  initiateBillingCheckout(): Promise<BillingCheckoutResult>
+  getPlatformOperators(): Promise<PlatformOperator[]>
+  toggleOperatorBillingExempt(
+    operatorId: string,
+    billingExempt: boolean
+  ): Promise<PlatformOperator>
+  grantOperatorSubscriptionDays(
+    operatorId: string,
+    days: number
+  ): Promise<PlatformOperator>
+  updateOperatorMaxRouters(
+    operatorId: string,
+    maxRouters: number
+  ): Promise<PlatformOperator>
+  suspendOperator(operatorId: string): Promise<PlatformOperator>
+  unsuspendOperator(operatorId: string): Promise<PlatformOperator>
 }
 
 interface ActionEnvelope {
@@ -225,6 +257,119 @@ export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
         url: '/admin/health',
         authenticated: true,
         fallbackMessage: 'Failed to fetch system health',
+      })
+    },
+
+    getOnboardingStatus() {
+      return client.requestObject<OnboardingStatus>({
+        method: 'GET',
+        url: '/admin/onboarding',
+        authenticated: true,
+        fallbackMessage: 'Failed to load onboarding status',
+      })
+    },
+
+    getPaymentGatewaySettings() {
+      return client.requestObject<PaymentGatewaySettings>({
+        method: 'GET',
+        url: '/admin/settings/payment-gateway',
+        authenticated: true,
+        fallbackMessage: 'Failed to load payment gateway settings',
+      })
+    },
+
+    updatePaymentGatewaySettings(payload) {
+      return client.requestObject<PaymentGatewaySettings>({
+        method: 'PUT',
+        url: '/admin/settings/payment-gateway',
+        data: payload,
+        authenticated: true,
+        fallbackMessage: 'Failed to save payment gateway settings',
+      })
+    },
+
+    testPaymentGatewayConnection(payload) {
+      return client.requestObject<TestPaymentGatewayResult>({
+        method: 'POST',
+        url: '/admin/settings/payment-gateway/test',
+        data: payload ?? {},
+        authenticated: true,
+        fallbackMessage: 'Gateway connection test failed',
+      })
+    },
+
+    getBillingSummary() {
+      return client.requestObject<OperatorBillingSummary>({
+        method: 'GET',
+        url: '/admin/billing',
+        authenticated: true,
+        fallbackMessage: 'Failed to load billing summary',
+      })
+    },
+
+    initiateBillingCheckout() {
+      return client.requestObject<BillingCheckoutResult>({
+        method: 'POST',
+        url: '/admin/billing/checkout',
+        authenticated: true,
+        fallbackMessage: 'Failed to initiate subscription checkout',
+      })
+    },
+
+    getPlatformOperators() {
+      return client.requestList<PlatformOperator>({
+        method: 'GET',
+        url: '/platform/operators',
+        authenticated: true,
+        fallbackMessage: 'Failed to load platform operators',
+      })
+    },
+
+    toggleOperatorBillingExempt(operatorId, billingExempt) {
+      return client.requestObject<PlatformOperator>({
+        method: 'PATCH',
+        url: `/platform/operators/${encodeURIComponent(operatorId)}/billing-exempt`,
+        data: { billingExempt },
+        authenticated: true,
+        fallbackMessage: 'Failed to update billing exemption',
+      })
+    },
+
+    grantOperatorSubscriptionDays(operatorId, days) {
+      return client.requestObject<PlatformOperator>({
+        method: 'POST',
+        url: `/platform/operators/${encodeURIComponent(operatorId)}/grant-days`,
+        data: { days },
+        authenticated: true,
+        fallbackMessage: 'Failed to grant subscription days',
+      })
+    },
+
+    updateOperatorMaxRouters(operatorId, maxRouters) {
+      return client.requestObject<PlatformOperator>({
+        method: 'PATCH',
+        url: `/platform/operators/${encodeURIComponent(operatorId)}/max-routers`,
+        data: { maxRouters },
+        authenticated: true,
+        fallbackMessage: 'Failed to update router cap',
+      })
+    },
+
+    suspendOperator(operatorId) {
+      return client.requestObject<PlatformOperator>({
+        method: 'POST',
+        url: `/platform/operators/${encodeURIComponent(operatorId)}/suspend`,
+        authenticated: true,
+        fallbackMessage: 'Failed to suspend operator',
+      })
+    },
+
+    unsuspendOperator(operatorId) {
+      return client.requestObject<PlatformOperator>({
+        method: 'POST',
+        url: `/platform/operators/${encodeURIComponent(operatorId)}/unsuspend`,
+        authenticated: true,
+        fallbackMessage: 'Failed to unsuspend operator',
       })
     },
   }

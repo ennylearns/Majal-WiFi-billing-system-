@@ -1,4 +1,5 @@
-import type { Plan, PublicRouter, TrialStatus } from '../../types'
+import { isHttpError } from '../http'
+import type { Plan, PortalBranding, PublicRouter, TrialStatus } from '../../types'
 import type {
   ActiveSession,
   CaptivePortalClock,
@@ -19,7 +20,7 @@ export interface CaptivePortalModuleDeps {
   notifier: CaptivePortalNotifier
 }
 
-const TRIAL_PLAN_NAME = '10-Minute Free Trial'
+const DEFAULT_TRIAL_DURATION_MINUTES = 10
 const TRIAL_WARNING_THRESHOLD_SECONDS = 120
 const COUNTDOWN_INTERVAL_MS = 1000
 const POLL_INTERVAL_MS = 10_000
@@ -55,7 +56,13 @@ function buildCountdownState(remainingSeconds: number): TrialCountdownState {
   }
 }
 
+function formatTrialPlanName(durationMinutes: number): string {
+  return `${durationMinutes}-Minute Free Trial`
+}
+
 const INITIAL_SNAPSHOT: CaptivePortalSnapshot = {
+  branding: null,
+  portalNotFound: false,
   routers: [],
   plans: [],
   displayedPlans: [],
@@ -126,6 +133,10 @@ function readOptionalParam(raw: string | null | undefined): string | null {
   return raw.trim()
 }
 
+function readSlugParam(query: CaptivePortalQuery): string | null {
+  return readOptionalParam(query.slug)
+}
+
 function readRouterParam(query: CaptivePortalQuery): string | null {
   return readOptionalParam(query.routerId) ?? readOptionalParam(query.router)
 }
@@ -150,6 +161,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
   let loadPromise: Promise<void> | null = null
   let latestQuery: CaptivePortalQuery = {}
   let lastMatchedRouterParam: string | null | undefined = undefined
+  let lastBootstrapKey: string | null = null
   let lastHydratedMac: string | null = null
   let trialHydrationGeneration = 0
   let cancelCountdownTimer: (() => void) | null = null
@@ -316,31 +328,79 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
   }
 
   async function ensureCatalogLoaded() {
-    if (catalogLoaded) {
+    const slug = readSlugParam(latestQuery)
+    const routerParam = readRouterParam(latestQuery)
+    const bootstrapKey = slug
+      ? `slug:${slug.toLowerCase()}`
+      : routerParam && deps.transport.getPortalBootstrap
+        ? `router:${routerParam}`
+        : 'default'
+
+    if (catalogLoaded && lastBootstrapKey === bootstrapKey) {
       return
     }
-    if (loadPromise) {
+    if (loadPromise && lastBootstrapKey === bootstrapKey) {
       await loadPromise
       return
     }
 
-    commit({ loadingData: true })
+    lastBootstrapKey = bootstrapKey
+    catalogLoaded = false
+    commit({ loadingData: true, portalNotFound: false })
 
     loadPromise = (async () => {
       try {
-        const [rawRouters, loadedPlans] = await Promise.all([
-          deps.transport.getRouters(),
-          deps.transport.getPlans(),
-        ])
-        if (disposed) {
-          return
+        let loadedRouters: PublicRouter[] = []
+        let loadedPlans: Plan[] = []
+        let loadedBranding: PortalBranding | null = null
+
+        if (deps.transport.getPortalBootstrap && (slug || routerParam)) {
+          const bootstrap = await deps.transport.getPortalBootstrap({
+            slug: slug ?? undefined,
+            routerId: !slug ? routerParam ?? undefined : undefined,
+          })
+          if (disposed) {
+            return
+          }
+          loadedBranding = bootstrap.operator
+          loadedPlans = bootstrap.plans
+          loadedRouters =
+            bootstrap.routers.length > 0
+              ? bootstrap.routers
+              : deriveRoutersFromPlans(loadedPlans)
+        } else {
+          const [rawRouters, plans] = await Promise.all([
+            deps.transport.getRouters(),
+            deps.transport.getPlans(),
+          ])
+          if (disposed) {
+            return
+          }
+          loadedPlans = plans
+          loadedRouters = rawRouters.length > 0 ? rawRouters : deriveRoutersFromPlans(plans)
         }
-        const loadedRouters = rawRouters.length > 0 ? rawRouters : deriveRoutersFromPlans(loadedPlans)
+
         catalogLoaded = true
-        applyRouterMatch(loadedRouters, loadedPlans, readRouterParam(latestQuery))
+        commit({ branding: loadedBranding, portalNotFound: false })
+        const effectiveRouterParam =
+          routerParam ?? (slug && loadedRouters.length === 1 ? loadedRouters[0].id : null)
+        applyRouterMatch(loadedRouters, loadedPlans, effectiveRouterParam)
       } catch (error) {
         loadPromise = null
         if (disposed) {
+          return
+        }
+        if (isHttpError(error) && error.status === 404) {
+          commit({
+            branding: null,
+            portalNotFound: true,
+            routers: [],
+            plans: [],
+            displayedPlans: [],
+            selectedRouter: null,
+            selectedPlan: null,
+            loadingData: false,
+          })
           return
         }
         commit({ loadingData: false })
@@ -352,10 +412,10 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
     await loadPromise
   }
 
-  async function hydrateTrialStatus(macAddress: string) {
+  async function hydrateTrialStatus(macAddress: string, routerId?: string) {
     const generation = ++trialHydrationGeneration
     try {
-      const status = await deps.transport.getTrialStatus(macAddress)
+      const status = await deps.transport.getTrialStatus(macAddress, routerId)
       if (disposed || generation !== trialHydrationGeneration) {
         return
       }
@@ -363,9 +423,16 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         return
       }
       if (status.status === 'ACTIVE' && status.session) {
-        activateTrialSession(status, TRIAL_PLAN_NAME, status.session.endTime, {
-          showActivationModal: false,
-        })
+        const durationMinutes =
+          snapshot.branding?.freeTrialDurationMinutes ??
+          status.durationMinutes ??
+          DEFAULT_TRIAL_DURATION_MINUTES
+        activateTrialSession(
+          status,
+          formatTrialPlanName(durationMinutes),
+          status.session.endTime,
+          { showActivationModal: false }
+        )
         return
       }
       stopCountdownTimer()
@@ -500,6 +567,15 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
   }
 
   async function initiatePaymentForPlan(plan: Plan, contact: { phone: string; email: string }) {
+    if (
+      snapshot.branding?.serviceUnavailable ||
+      snapshot.branding?.subscriptionStatus === 'SOFT_LOCKED' ||
+      snapshot.branding?.subscriptionStatus === 'SUSPENDED'
+    ) {
+      commit({ checkout: { phase: 'failed', message: 'Service temporarily unavailable' } })
+      deps.notifier({ level: 'error', message: 'Service temporarily unavailable' })
+      return
+    }
     cancelFulfillmentPolling()
     const opGeneration = pollGeneration
     const macAddress = readMacParam(latestQuery) ?? undefined
@@ -575,7 +651,14 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         })
       }
 
-      if (!catalogLoaded) {
+      const nextSlug = readSlugParam(query)
+      const nextBootstrapKey = nextSlug
+        ? `slug:${nextSlug.toLowerCase()}`
+        : nextRouterParam && deps.transport.getPortalBootstrap
+          ? `router:${nextRouterParam}`
+          : 'default'
+
+      if (!catalogLoaded || (nextSlug && nextBootstrapKey !== lastBootstrapKey)) {
         await ensureCatalogLoaded()
       } else if (nextRouterParam !== lastMatchedRouterParam) {
         applyRouterMatch(snapshot.routers, snapshot.plans, nextRouterParam)
@@ -588,7 +671,8 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
       if (nextMac !== lastHydratedMac) {
         lastHydratedMac = nextMac
         if (nextMac) {
-          await hydrateTrialStatus(nextMac)
+          const activeRouterId = snapshot.selectedRouter?.id ?? nextRouterParam ?? undefined
+          await hydrateTrialStatus(nextMac, activeRouterId)
         }
       }
 
@@ -834,20 +918,28 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         }
 
         cancelFulfillmentPolling()
-        const planName = connectResult?.planName || TRIAL_PLAN_NAME
+        const durationMinutes =
+          snapshot.branding?.freeTrialDurationMinutes ??
+          outcome.session.durationMinutes ??
+          DEFAULT_TRIAL_DURATION_MINUTES
+        const planName = connectResult?.planName || formatTrialPlanName(durationMinutes)
         const endTime = connectResult?.endTime || outcome.session.endTime
         activateTrialSession(
           {
             status: 'ACTIVE',
             isEligible: false,
             inCooldown: false,
+            durationMinutes,
             session: outcome.session,
           },
           planName,
           endTime,
           { showActivationModal: true }
         )
-        deps.notifier({ level: 'success', message: '10-minute free trial activated!' })
+        deps.notifier({
+          level: 'success',
+          message: `${durationMinutes}-minute free trial activated!`,
+        })
       } catch (error) {
         if (disposed) {
           return

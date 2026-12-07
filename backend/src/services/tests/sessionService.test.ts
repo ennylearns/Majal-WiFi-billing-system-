@@ -296,7 +296,7 @@ describe('SessionService.cleanupExpiredSessions', () => {
   test('terminates only expired ACTIVE sessions, removes hotspot users, and returns cleanup counts', async () => {
     const mockPrisma = createMockPrisma();
     const router = await mockPrisma.router.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'Cleanup Router',
         location: 'Zone A',
         host: '10.250.0.10',
@@ -307,7 +307,7 @@ describe('SessionService.cleanupExpiredSessions', () => {
 
     const now = Date.now();
     const expired1 = await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         routerId: router.id,
         sessionToken: 'tok-expired-1',
         status: 'ACTIVE',
@@ -316,7 +316,7 @@ describe('SessionService.cleanupExpiredSessions', () => {
       },
     });
     const expired2 = await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         routerId: router.id,
         sessionToken: 'tok-expired-2',
         status: 'ACTIVE',
@@ -325,7 +325,7 @@ describe('SessionService.cleanupExpiredSessions', () => {
       },
     });
     const stillActive = await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         routerId: router.id,
         sessionToken: 'tok-active',
         status: 'ACTIVE',
@@ -334,7 +334,7 @@ describe('SessionService.cleanupExpiredSessions', () => {
       },
     });
     const alreadyTerminated = await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         routerId: router.id,
         sessionToken: 'tok-already-terminated',
         status: 'TERMINATED',
@@ -364,7 +364,7 @@ describe('SessionService.cleanupExpiredSessions', () => {
   test('continues processing remaining sessions when one termination fails and reports inspected/cleaned/failed counts', async () => {
     const mockPrisma = createMockPrisma();
     const router = await mockPrisma.router.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'Batch Router',
         location: 'Zone B',
         host: '10.250.0.11',
@@ -375,7 +375,7 @@ describe('SessionService.cleanupExpiredSessions', () => {
 
     const now = Date.now();
     const expiredFail = await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         routerId: router.id,
         sessionToken: 'tok-fail',
         status: 'ACTIVE',
@@ -384,7 +384,7 @@ describe('SessionService.cleanupExpiredSessions', () => {
       },
     });
     const expiredOk = await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         routerId: router.id,
         sessionToken: 'tok-ok',
         status: 'ACTIVE',
@@ -417,7 +417,7 @@ describe('SessionService.cleanupExpiredSessions', () => {
   test('marks expired session TERMINATED in DB first even when Hotspot removal fails', async () => {
     const mockPrisma = createMockPrisma();
     const router = await mockPrisma.router.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'Offline Router',
         location: 'Zone C',
         host: '10.250.0.12',
@@ -428,7 +428,7 @@ describe('SessionService.cleanupExpiredSessions', () => {
 
     const now = Date.now();
     const expired = await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         routerId: router.id,
         sessionToken: 'tok-offline-router',
         status: 'ACTIVE',
@@ -470,7 +470,7 @@ describe('SessionService - UserSessionCollaborator methods', () => {
       data: { phone: '+254700200002', role: 'CUSTOMER', isActive: true },
     });
     const router = await mockPrisma.router.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'Main Hotspot',
         location: 'Lobby',
         host: '10.0.0.1',
@@ -479,7 +479,7 @@ describe('SessionService - UserSessionCollaborator methods', () => {
       },
     });
     const plan = await mockPrisma.plan.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: '2hr Express',
         price: 100,
         duration: 2,
@@ -490,7 +490,7 @@ describe('SessionService - UserSessionCollaborator methods', () => {
     });
 
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: user.id,
         planId: plan.id,
         routerId: router.id,
@@ -501,7 +501,7 @@ describe('SessionService - UserSessionCollaborator methods', () => {
       },
     });
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: user.id,
         planId: plan.id,
         routerId: router.id,
@@ -511,7 +511,7 @@ describe('SessionService - UserSessionCollaborator methods', () => {
       },
     });
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: otherUser.id,
         sessionToken: 'sess-other-user',
         status: 'ACTIVE',
@@ -538,16 +538,16 @@ describe('SessionService - UserSessionCollaborator methods', () => {
     });
 
     const s1 = await mockPrisma.session.create({
-      data: { userId: user.id, sessionToken: 'active-1', status: 'ACTIVE' },
+      data: { operatorId: 'op-1', userId: user.id, sessionToken: 'active-1', status: 'ACTIVE' },
     });
     const s2 = await mockPrisma.session.create({
-      data: { userId: user.id, sessionToken: 'active-2', status: 'ACTIVE' },
+      data: { operatorId: 'op-1', userId: user.id, sessionToken: 'active-2', status: 'ACTIVE' },
     });
     const sExpired = await mockPrisma.session.create({
-      data: { userId: user.id, sessionToken: 'expired-1', status: 'EXPIRED' },
+      data: { operatorId: 'op-1', userId: user.id, sessionToken: 'expired-1', status: 'EXPIRED' },
     });
     const sOther = await mockPrisma.session.create({
-      data: { userId: otherUser.id, sessionToken: 'other-active', status: 'ACTIVE' },
+      data: { operatorId: 'op-1', userId: otherUser.id, sessionToken: 'other-active', status: 'ACTIVE' },
     });
 
     const svc = new SessionService(mockPrisma);
@@ -585,7 +585,7 @@ describe('SessionService.listSessions', () => {
       },
     });
     const plan = await mockPrisma.plan.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'Daily Unlimited',
         price: 250,
         duration: 24,
@@ -595,7 +595,7 @@ describe('SessionService.listSessions', () => {
     });
 
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: user.id,
         planId: plan.id,
         sessionToken: 'tok-1',
@@ -604,7 +604,7 @@ describe('SessionService.listSessions', () => {
       },
     });
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: user.id,
         planId: plan.id,
         sessionToken: 'tok-2',
@@ -613,7 +613,7 @@ describe('SessionService.listSessions', () => {
       },
     });
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: user.id,
         planId: plan.id,
         sessionToken: 'tok-3',
@@ -662,7 +662,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
   test('createSession persists normalized macAddress when valid and null when invalid or omitted', async () => {
     const mockPrisma = createMockPrisma();
     const router = await mockPrisma.router.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'R1',
         location: 'Loc',
         host: '10.0.0.1',
@@ -671,7 +671,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
       },
     });
     const plan = await mockPrisma.plan.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: '1h',
         price: 50,
         duration: 1,
@@ -714,7 +714,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
     const svc = new SessionService(mockPrisma);
 
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: 'u-1',
         planId: 'p-1',
         sessionToken: 'tok-terminated',
@@ -723,7 +723,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
       },
     });
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: 'u-1',
         planId: 'p-1',
         sessionToken: 'tok-older',
@@ -732,7 +732,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
       },
     });
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: 'u-1',
         planId: 'p-1',
         sessionToken: 'tok-latest',
@@ -741,7 +741,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
       },
     });
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: 'u-other',
         planId: 'p-2',
         macAddress: 'aa:bb:cc:dd:ee:01',
@@ -751,7 +751,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
       },
     });
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: 'u-other',
         planId: 'p-3',
         macAddress: null,
@@ -783,7 +783,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
     const mockPrisma = createMockPrisma();
     const fakeHotspot = new FakeHotspot();
     const router = await mockPrisma.router.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'Expiry Router',
         location: 'Loc',
         host: '10.0.0.4',
@@ -792,7 +792,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
       },
     });
     const plan = await mockPrisma.plan.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: '1h Plan',
         price: 50,
         duration: 1,
@@ -806,7 +806,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
     });
 
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: user.id,
         planId: plan.id,
         routerId: router.id,
@@ -849,7 +849,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
     const svc = new SessionService(mockPrisma);
 
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: 'u-owner',
         planId: 'p-raw-mac',
         macAddress: 'invalid-mac',
@@ -879,7 +879,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
     const svc = new SessionService(mockPrisma, () => fakeHotspot);
 
     const existing = await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: 'u-other',
         planId: 'p-reuse',
         macAddress: '00:11:22:33:44:55',
@@ -905,7 +905,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
     const mockPrisma = createMockPrisma();
     const fakeHotspot = new FakeHotspot();
     const router = await mockPrisma.router.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'Trial Router',
         location: 'Loc',
         host: '10.0.0.2',
@@ -914,7 +914,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
       },
     });
     const plan = await mockPrisma.plan.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'Gold 4h',
         price: 200,
         duration: 4,
@@ -929,7 +929,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
 
     await fakeHotspot.createHotspotUser('trial_mac_tok', 'trial_mac_tok', 'trial_10m');
     const trialByMac = await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: null,
         planId: null,
         routerId: router.id,
@@ -966,7 +966,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
     });
     await fakeHotspot.createHotspotUser('trial_user_tok', 'trial_user_tok', 'trial_10m');
     const trialByUser = await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: user2.id,
         planId: null,
         routerId: router.id,
@@ -996,7 +996,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
     const mockPrisma = createMockPrisma();
     const fakeHotspot = new FakeHotspot();
     const router = await mockPrisma.router.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'Trial Upgrade Router',
         location: 'Loc',
         host: '10.0.0.5',
@@ -1005,7 +1005,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
       },
     });
     const plan = await mockPrisma.plan.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'Gold 4h',
         price: 200,
         duration: 4,
@@ -1020,7 +1020,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
 
     await fakeHotspot.createHotspotUser('trial_null_mac', 'trial_null_mac', 'trial_10m');
     const trial = await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: user.id,
         planId: null,
         routerId: router.id,
@@ -1050,7 +1050,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
     const mockPrisma = createMockPrisma();
     const fakeHotspot = new FakeHotspot();
     const router = await mockPrisma.router.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'Create Router',
         location: 'Loc',
         host: '10.0.0.3',
@@ -1059,7 +1059,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
       },
     });
     const plan = await mockPrisma.plan.create({
-      data: {
+      data: { operatorId: 'op-1',
         name: 'Silver 2h',
         price: 100,
         duration: 2,
@@ -1073,7 +1073,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
     });
 
     await mockPrisma.session.create({
-      data: {
+      data: { operatorId: 'op-1',
         userId: user.id,
         planId: null,
         routerId: router.id,

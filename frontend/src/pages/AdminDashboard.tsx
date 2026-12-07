@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react'
-import { Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom'
+import React, { useState, useEffect, useCallback } from 'react'
+import { Routes, Route, Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import {
+  Building2,
   LayoutGrid,
   Users,
   Tag,
@@ -15,18 +16,20 @@ import {
   PanelLeftOpen,
 } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
-import { getErrorMessage } from '../modules/http'
+import { getErrorMessage, isHttpError } from '../modules/http'
 import { adminEndpoints } from '../runtime'
 import toast from 'react-hot-toast'
-import type { DashboardStats } from '../types'
+import type { DashboardStats, OnboardingStatus } from '../types'
 
 import DashboardOverview from '../components/DashboardOverview'
+import OnboardingChecklist from '../components/OnboardingChecklist'
 import UsersManagement from '../components/UsersManagement'
 import PlansManagement from '../components/PlansManagement'
 import SessionsManagement from '../components/SessionsManagement'
 import PaymentsManagement from '../components/PaymentsManagement'
 import SettingsPage from '../components/SettingsPage'
 import RoutersManagement from '../components/RoutersManagement'
+import PlatformOperatorsManagement from '../components/PlatformOperatorsManagement'
 import { MajalLogo } from '../components/MajalLogo'
 
 interface NavItem {
@@ -48,7 +51,11 @@ const INFRA_NAV: NavItem[] = [
   { name: 'Settings', href: '/admin/settings', icon: Settings },
 ]
 
-const ALL_NAV = [...PRIMARY_NAV, ...INFRA_NAV]
+const PLATFORM_NAV: NavItem[] = [
+  { name: 'Operators', href: '/admin/operators', icon: Building2 },
+]
+
+const ALL_NAV = [...PRIMARY_NAV, ...INFRA_NAV, ...PLATFORM_NAV]
 
 function isNavActive(pathname: string, href: string): boolean {
   const currentPath = pathname.replace(/\/+$/, '') || '/'
@@ -60,7 +67,9 @@ const AdminDashboard: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [stats, setStats] = useState<DashboardStats | null>(null)
+  const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null)
   const [statsError, setStatsError] = useState(false)
+  const [subscriptionLocked, setSubscriptionLocked] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const { user, loading: authLoading, logout } = useAuth()
@@ -74,26 +83,50 @@ const AdminDashboard: React.FC = () => {
     }
   }, [])
 
-  useEffect(() => {
-    if (!authLoading && user) {
-      fetchDashboardStats()
-    }
-  }, [authLoading, user])
-
-  const fetchDashboardStats = async (showRefreshing = false) => {
+  const fetchDashboardStats = useCallback(async (showRefreshing = false) => {
     try {
       if (showRefreshing) setRefreshing(true)
       setStatsError(false)
-      const data = await adminEndpoints.getDashboardStats()
+      const [data, onboardingData] = await Promise.all([
+        adminEndpoints.getDashboardStats(),
+        adminEndpoints.getOnboardingStatus?.().catch(() => null) ?? Promise.resolve(null),
+      ])
       setStats(data)
+      setOnboarding(onboardingData)
     } catch (error: unknown) {
+      if (
+        isHttpError(error) &&
+        (error.status === 402 ||
+          (typeof error.payload === 'object' &&
+            error.payload !== null &&
+            (error.payload as { code?: string }).code === 'SUBSCRIPTION_LOCKED'))
+      ) {
+        setSubscriptionLocked(true)
+        navigate('/admin/settings?tab=billing', { replace: true })
+        return
+      }
       setStatsError(true)
       toast.error(getErrorMessage(error, 'Failed to load dashboard stats'))
     } finally {
       setLoading(false)
       if (showRefreshing) setRefreshing(false)
     }
-  }
+  }, [navigate])
+
+  useEffect(() => {
+    if (!authLoading && user) {
+      if (user.subscriptionStatus === 'SOFT_LOCKED' || user.subscriptionStatus === 'SUSPENDED') {
+        setSubscriptionLocked(true)
+        setLoading(false)
+        const tab = new URLSearchParams(location.search).get('tab')
+        if (!location.pathname.startsWith('/admin/settings') || tab !== 'billing') {
+          navigate('/admin/settings?tab=billing', { replace: true })
+        }
+        return
+      }
+      void fetchDashboardStats()
+    }
+  }, [authLoading, user, location.pathname, location.search, navigate, fetchDashboardStats])
 
   const handleLogout = () => {
     logout()
@@ -190,6 +223,12 @@ const AdminDashboard: React.FC = () => {
             {PRIMARY_NAV.map(renderNavLink)}
             <div className="my-2 h-px bg-admin-border mx-1" />
             {INFRA_NAV.map(renderNavLink)}
+            {user?.role === 'PLATFORM_ADMIN' && (
+              <>
+                <div className="my-2 h-px bg-admin-border mx-1" />
+                {PLATFORM_NAV.map(renderNavLink)}
+              </>
+            )}
           </nav>
         </div>
 
@@ -258,6 +297,21 @@ const AdminDashboard: React.FC = () => {
 
         <main className="min-h-[calc(100vh-3rem)]">
           <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-10 py-8">
+            {subscriptionLocked ? (
+              <div className="mb-6 p-4 rounded-panel bg-admin-danger-bg border border-admin-danger/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-admin-danger">
+                  <span className="font-semibold">Subscription Soft-Locked:</span> Renew your ₦8,000 / 30-day pass to restore dashboard access and captive-portal purchases.
+                </div>
+                <Link
+                  to="/admin/settings?tab=billing"
+                  className="self-start sm:self-auto px-3 py-1.5 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 shrink-0"
+                >
+                  Go to Billing
+                </Link>
+              </div>
+            ) : (
+              <OnboardingChecklist status={onboarding} />
+            )}
             <Routes>
               <Route
                 path="/"
@@ -276,6 +330,16 @@ const AdminDashboard: React.FC = () => {
               <Route path="/payments" element={<PaymentsManagement />} />
               <Route path="/routers" element={<RoutersManagement />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route
+                path="/operators"
+                element={
+                  user?.role === 'PLATFORM_ADMIN' ? (
+                    <PlatformOperatorsManagement />
+                  ) : (
+                    <Navigate to="/admin" replace />
+                  )
+                }
+              />
             </Routes>
           </div>
         </main>

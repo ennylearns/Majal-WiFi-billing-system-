@@ -43,9 +43,37 @@ export interface AdminLoginOutcome {
   error?: string
 }
 
+export interface OperatorSignupInput {
+  businessName: string
+  email: string
+  phone: string
+  password: string
+}
+
+export interface OperatorSignupResult {
+  user: User
+  operator: {
+    id: string
+    name: string
+    slug: string
+    subscriptionStatus: string
+    trialEndsAt: string | null
+  }
+  token: string
+}
+
+export interface AdminAuthActionOutcome {
+  success: boolean
+  message?: string
+  error?: string
+}
+
 export interface AdminAuthTransport {
   login(credentials: AdminLoginCredentials): Promise<AdminLoginResult>
   getProfile(): Promise<User>
+  signup?(input: OperatorSignupInput): Promise<OperatorSignupResult>
+  forgotPassword?(email: string): Promise<{ message?: string }>
+  resetPassword?(token: string, password: string): Promise<{ message?: string }>
 }
 
 export interface AdminAuthSnapshot {
@@ -67,6 +95,9 @@ export interface AdminAuthModule {
   subscribe(listener: () => void): () => void
   initialize(): Promise<void>
   login(email: string, password: string): Promise<AdminLoginOutcome>
+  signup(input: OperatorSignupInput): Promise<AdminLoginOutcome>
+  forgotPassword(email: string): Promise<AdminAuthActionOutcome>
+  resetPassword(token: string, password: string): Promise<AdminAuthActionOutcome>
   logout(): void
   getToken(): string | null
   handleUnauthorized(): void

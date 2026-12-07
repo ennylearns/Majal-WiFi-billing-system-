@@ -6,6 +6,7 @@ export {
 } from './browserAdapters'
 export { createHttpAdminAuthTransport } from './httpTransport'
 export type {
+  AdminAuthActionOutcome,
   AdminAuthClock,
   AdminAuthModule,
   AdminAuthModuleOptions,
@@ -17,5 +18,7 @@ export type {
   AdminLoginCredentials,
   AdminLoginOutcome,
   AdminLoginResult,
+  OperatorSignupInput,
+  OperatorSignupResult,
   StorageLike,
 } from './types'

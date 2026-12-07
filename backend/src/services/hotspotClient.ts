@@ -330,7 +330,7 @@ export function buildWalledGardenHosts(portalDomain: string, apiDomain?: string)
   if (apiHost && apiHost !== portalHost) {
     hosts.push(apiHost);
   }
-  hosts.push('*bachs.io*');
+  hosts.push('*.paystack.com', '*.paystack.co', '*.bachs.io');
   return hosts;
 }
 

@@ -1,43 +1,232 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import SettingsPage from './SettingsPage'
+import type { PaymentGatewaySettings } from '../types'
+import { createOperatorSettingsModule } from '../modules/operator-settings'
+import type { OperatorSettings, OperatorSettingsTransport } from '../modules/operator-settings'
 
-describe('SettingsPage Component', () => {
-  it('renders General section fields as read-only without Save buttons', () => {
-    render(
-      <MemoryRouter>
-        <SettingsPage />
-      </MemoryRouter>
-    )
+function createFakeEndpoints(initial?: Partial<PaymentGatewaySettings>) {
+  const settings: PaymentGatewaySettings = {
+    operatorId: 'op-123',
+    provider: 'PAYSTACK',
+    isConfigured: true,
+    paystack: {
+      publicKey: 'pk_test_abc123',
+      secretKey: { isConfigured: true, last4: '9876', masked: '••••9876' },
+    },
+    bachs: {
+      apiKey: { isConfigured: false, last4: null, masked: null },
+      webhookSecret: { isConfigured: false, last4: null, masked: null },
+    },
+    webhookUrls: {
+      paystack: '/api/payments/webhook/op-123/paystack',
+      bachs: '/api/payments/webhook/op-123/bachs',
+    },
+    ...initial,
+  }
 
-    expect(screen.getByText(/business \/ system name/i)).toBeInTheDocument()
-    expect(screen.getByText(/company name/i)).toBeInTheDocument()
-    expect(screen.getByText(/support email/i)).toBeInTheDocument()
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument()
+  return {
+    getPaymentGatewaySettings: vi.fn().mockResolvedValue(settings),
+    updatePaymentGatewaySettings: vi.fn().mockResolvedValue(settings),
+    testPaymentGatewayConnection: vi.fn().mockResolvedValue({
+      ok: true,
+      message: 'Paystack connection verified',
+    }),
+    getBillingSummary: vi.fn().mockResolvedValue({
+      operatorId: 'op-123',
+      status: 'TRIAL',
+      billingExempt: false,
+      subscriptionStatus: 'TRIAL',
+      trialEndsAt: '2026-06-08T00:00:00.000Z',
+      subscriptionExpiresAt: null,
+      graceEndsAt: null,
+      routerCount: 2,
+      maxRouters: 5,
+      priceNgn: 8000,
+      periodDays: 30,
+      payments: [],
+    }),
+    initiateBillingCheckout: vi.fn().mockResolvedValue({
+      subscriptionPaymentId: 'sub-pay-1',
+      reference: 'plat_ref_1',
+      authorizationUrl: 'https://checkout.bachs.io/plat_ref_1',
+      amount: 8000,
+      periodDays: 30,
+    }),
+  }
+}
+
+function createFakeSettingsModule(overrides?: Partial<OperatorSettings>) {
+  let current: OperatorSettings = {
+    id: 'op-1',
+    name: 'Alpha WiFi',
+    slug: 'alpha-wifi',
+    supportPhone: '+2348011111111',
+    logoUrl: null,
+    freeTrialEnabled: true,
+    freeTrialDurationMinutes: 10,
+    ...overrides,
+  }
+
+  const transport: OperatorSettingsTransport = {
+    getSettings: vi.fn(async () => current),
+    updateSettings: vi.fn(async (input) => {
+      current = {
+        ...current,
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.supportPhone !== undefined ? { supportPhone: input.supportPhone } : {}),
+        ...(input.freeTrialEnabled !== undefined
+          ? { freeTrialEnabled: input.freeTrialEnabled }
+          : {}),
+        ...(input.freeTrialDurationMinutes !== undefined
+          ? { freeTrialDurationMinutes: input.freeTrialDurationMinutes }
+          : {}),
+      }
+      return current
+    }),
+    uploadLogo: vi.fn(async () => {
+      current = { ...current, logoUrl: 'https://cdn.example.com/alpha-logo.png' }
+      return { logoUrl: current.logoUrl, operator: current }
+    }),
+  }
+
+  const mod = createOperatorSettingsModule({
+    transport,
+    notifier: vi.fn(),
+    readFileAsDataUrl: vi.fn().mockResolvedValue('data:image/png;base64,AAAA'),
   })
 
-  it('renders Bachs section as read-only with masked keys and no Save button', () => {
+  return { mod, transport }
+}
+
+describe('SettingsPage Component', () => {
+  it('renders live General / Branding form, portal URL, and saves changes', async () => {
+    const { mod, transport } = createFakeSettingsModule()
     render(
       <MemoryRouter>
-        <SettingsPage />
+        <SettingsPage settingsModule={mod} endpoints={createFakeEndpoints()} />
       </MemoryRouter>
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /bachs/i }))
+    const nameInput = await screen.findByLabelText(/business name/i)
+    expect(nameInput).toHaveValue('Alpha WiFi')
+    expect(screen.getByTestId('operator-portal-url').textContent).toContain('/p/alpha-wifi')
 
-    expect(screen.getByText('BACHS_API_KEY')).toBeInTheDocument()
-    expect(screen.getByText('BACHS_WEBHOOK_SECRET')).toBeInTheDocument()
-    expect(screen.getAllByText('••••••••••••••••••••••••••••••••')).toHaveLength(2)
-    expect(screen.getAllByText('/api/public/payment/webhook').length).toBeGreaterThanOrEqual(1)
-    expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument()
+    fireEvent.change(nameInput, { target: { value: 'Alpha Fiber' } })
+    fireEvent.change(screen.getByLabelText(/support phone/i), {
+      target: { value: '+2348099999999' },
+    })
+    fireEvent.change(screen.getByLabelText(/free trial duration/i), {
+      target: { value: '20' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+
+    await waitFor(() => {
+      expect(transport.updateSettings).toHaveBeenCalledWith({
+        name: 'Alpha Fiber',
+        supportPhone: '+2348099999999',
+        freeTrialEnabled: true,
+        freeTrialDurationMinutes: 20,
+      })
+    })
+  })
+
+  it('uploads operator logo and renders preview', async () => {
+    const { mod, transport } = createFakeSettingsModule()
+    render(
+      <MemoryRouter>
+        <SettingsPage settingsModule={mod} />
+      </MemoryRouter>
+    )
+
+    await screen.findByLabelText(/business name/i)
+    const fileInput = screen.getByLabelText(/upload logo/i)
+    const file = new File(['png-bytes'], 'logo.png', { type: 'image/png' })
+    fireEvent.change(fileInput, { target: { files: [file] } })
+
+    await waitFor(() => {
+      expect(transport.uploadLogo).toHaveBeenCalled()
+    })
+    const img = await screen.findByRole('img', { name: 'Alpha WiFi' })
+    expect(img).toHaveAttribute('src', 'https://cdn.example.com/alpha-logo.png')
+  })
+
+  it('renders Payment Gateway tab with Paystack/Bachs toggle, masked last-4, Test Connection, and tenant webhook URL', async () => {
+    const { mod } = createFakeSettingsModule()
+    const endpoints = createFakeEndpoints()
+    render(
+      <MemoryRouter>
+        <SettingsPage settingsModule={mod} endpoints={endpoints} />
+      </MemoryRouter>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /payment gateway/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Configured')).toBeInTheDocument()
+    })
+
+    expect(screen.getByText(/••••9876/)).toBeInTheDocument()
+    expect(screen.getByText('/api/payments/webhook/op-123/paystack')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /test connection/i }))
+    await waitFor(() => {
+      expect(endpoints.testPaymentGatewayConnection).toHaveBeenCalled()
+      expect(screen.getByText('Paystack connection verified')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /bachs\.io/i }))
+    expect(screen.getByText('/api/payments/webhook/op-123/bachs')).toBeInTheDocument()
+    expect(screen.getByLabelText(/bachs api key/i)).toBeInTheDocument()
+  })
+
+  it('saves updated gateway credentials via updatePaymentGatewaySettings', async () => {
+    const { mod } = createFakeSettingsModule()
+    const endpoints = createFakeEndpoints({
+      provider: null,
+      isConfigured: false,
+      paystack: {
+        publicKey: null,
+        secretKey: { isConfigured: false, last4: null, masked: null },
+      },
+    })
+
+    render(
+      <MemoryRouter>
+        <SettingsPage settingsModule={mod} endpoints={endpoints} />
+      </MemoryRouter>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /payment gateway/i }))
+    await waitFor(() => {
+      expect(screen.getByLabelText(/paystack public key/i)).toBeInTheDocument()
+    })
+
+    fireEvent.change(screen.getByLabelText(/paystack public key/i), {
+      target: { value: 'pk_test_new_1111' },
+    })
+    fireEvent.change(screen.getByLabelText(/paystack secret key/i), {
+      target: { value: 'sk_test_new_2222' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /save gateway settings/i }))
+
+    await waitFor(() => {
+      expect(endpoints.updatePaymentGatewaySettings).toHaveBeenCalledWith({
+        provider: 'PAYSTACK',
+        paystack: {
+          publicKey: 'pk_test_new_1111',
+          secretKey: 'sk_test_new_2222',
+        },
+      })
+    })
   })
 
   it('renders Router section linking to /admin/routers with no form or Test Connection button', () => {
+    const { mod } = createFakeSettingsModule()
     render(
       <MemoryRouter>
-        <SettingsPage />
+        <SettingsPage settingsModule={mod} endpoints={createFakeEndpoints()} />
       </MemoryRouter>
     )
 
@@ -48,22 +237,73 @@ describe('SettingsPage Component', () => {
 
     expect(screen.queryByLabelText(/router ip address/i)).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/api port/i)).not.toBeInTheDocument()
-    expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument()
-    expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /test connection/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument()
   })
-
   it('does not render Security or Database section entries or panels', () => {
+    const { mod } = createFakeSettingsModule()
     render(
       <MemoryRouter>
-        <SettingsPage />
+        <SettingsPage settingsModule={mod} endpoints={createFakeEndpoints()} />
       </MemoryRouter>
     )
 
     expect(screen.queryByRole('button', { name: /security/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /database/i })).not.toBeInTheDocument()
-    expect(screen.queryByText(/security settings coming soon/i)).not.toBeInTheDocument()
-    expect(screen.queryByText(/database management coming soon/i)).not.toBeInTheDocument()
+  })
+
+  it('renders Billing tab via ?tab=billing with status badge, router quota, and Renew ₦8,000 / 30 Days checkout', async () => {
+    const { mod } = createFakeSettingsModule()
+    const endpoints = createFakeEndpoints()
+    endpoints.getBillingSummary = vi.fn().mockResolvedValue({
+      operatorId: 'op-123',
+      status: 'SOFT_LOCKED',
+      billingExempt: false,
+      subscriptionStatus: 'SOFT_LOCKED',
+      trialEndsAt: '2026-06-08T00:00:00.000Z',
+      subscriptionExpiresAt: null,
+      graceEndsAt: '2026-06-11T00:00:00.000Z',
+      routerCount: 3,
+      maxRouters: 5,
+      priceNgn: 8000,
+      periodDays: 30,
+      payments: [
+        {
+          id: 'sp-1',
+          operatorId: 'op-123',
+          amount: 8000,
+          status: 'PENDING',
+          providerReference: 'ref_1',
+          periodDays: 30,
+          createdAt: '2026-06-11T10:00:00.000Z',
+        },
+      ],
+    })
+
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+
+    render(
+      <MemoryRouter initialEntries={['/admin/settings?tab=billing']}>
+        <SettingsPage settingsModule={mod} endpoints={endpoints} />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('SOFT_LOCKED')).toBeInTheDocument()
+    expect(screen.getByText('3 / 5')).toBeInTheDocument()
+    expect(screen.getByText(/subscription is soft-locked/i)).toBeInTheDocument()
+
+    const renewBtn = screen.getByRole('button', { name: /renew ₦8,000 \/ 30 days/i })
+    fireEvent.click(renewBtn)
+
+    await waitFor(() => {
+      expect(endpoints.initiateBillingCheckout).toHaveBeenCalled()
+      expect(openSpy).toHaveBeenCalledWith(
+        'https://checkout.bachs.io/plat_ref_1',
+        '_blank',
+        'noopener,noreferrer'
+      )
+    })
+
+    openSpy.mockRestore()
   })
 })

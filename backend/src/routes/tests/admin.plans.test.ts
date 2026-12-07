@@ -17,6 +17,7 @@ describe('Plan API with routerId - Integration Tests', () => {
   let adminUserId: string;
   let testRouterId: string;
   let secondRouterId: string;
+  let testOperatorId: string;
   const originalEnv = { ...process.env };
   const JWT_SECRET = 'test_jwt_secret_for_plan_tests';
 
@@ -40,18 +41,25 @@ describe('Plan API with routerId - Integration Tests', () => {
     adminBaseUrl = `http://127.0.0.1:${port}/api/admin`;
     publicBaseUrl = `http://127.0.0.1:${port}/api/public`;
 
+    const operator = await prisma.operator.create({
+      data: { name: 'Plan Test Op', slug: `plan-op-${Date.now()}` },
+    });
+    testOperatorId = operator.id;
+
     const adminUser = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: `+254700${Math.floor(100000 + Math.random() * 900000)}`,
-        role: 'ADMIN',
+        role: 'OPERATOR',
         isActive: true
       }
     });
     adminUserId = adminUser.id;
-    adminToken = jwt.sign({ userId: adminUser.id }, JWT_SECRET);
+    adminToken = jwt.sign({ userId: adminUser.id, role: 'OPERATOR', operatorId: testOperatorId }, JWT_SECRET);
 
     const testRouter = await prisma.router.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Test Plan Router',
         location: 'Building Alpha',
         host: '192.168.10.1',
@@ -64,6 +72,7 @@ describe('Plan API with routerId - Integration Tests', () => {
 
     const secondRouter = await prisma.router.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Second Plan Router',
         location: 'Building Beta',
         host: '192.168.10.2',
@@ -170,6 +179,7 @@ describe('Plan API with routerId - Integration Tests', () => {
   test('PUT /api/admin/plans/:id rejects routerId update when router does not exist', async () => {
     const plan = await prisma.plan.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Plan For Update Test',
         price: 30,
         duration: 4,
@@ -198,6 +208,7 @@ describe('Plan API with routerId - Integration Tests', () => {
   test('PUT /api/admin/plans/:id updates routerId when valid router referenced', async () => {
     const plan = await prisma.plan.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Plan For Reassignment',
         price: 40,
         duration: 5,
@@ -234,6 +245,7 @@ describe('Plan API with routerId - Integration Tests', () => {
   test('GET /api/public/plans response includes routerId, router name, and router location for each plan', async () => {
     const plan = await prisma.plan.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Public Location Plan',
         price: 50,
         duration: 6,
@@ -244,7 +256,7 @@ describe('Plan API with routerId - Integration Tests', () => {
       }
     });
 
-    const res = await fetch(`${publicBaseUrl}/plans`);
+    const res = await fetch(`${publicBaseUrl}/plans?operatorId=${testOperatorId}`);
     assert.equal(res.status, 200);
     const body = await res.json() as any;
     assert.equal(body.success, true);
@@ -261,6 +273,7 @@ describe('Plan API with routerId - Integration Tests', () => {
   test('GET /api/admin/plans response includes router name for each plan', async () => {
     const plan = await prisma.plan.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Admin List Plan',
         price: 60,
         duration: 7,

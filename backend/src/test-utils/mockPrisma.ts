@@ -2,6 +2,9 @@ import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 
 export interface MockStore {
+  operators: any[];
+  subscriptionPayments: any[];
+  passwordResetTokens: any[];
   users: any[];
   routers: any[];
   plans: any[];
@@ -24,25 +27,55 @@ interface RelationDef {
 }
 
 const RELATIONS: Record<ModelName, Record<string, RelationDef>> = {
+  operators: {
+    users: { type: 'many', target: 'users', foreignKey: 'operatorId', localKey: 'id' },
+    routers: { type: 'many', target: 'routers', foreignKey: 'operatorId', localKey: 'id' },
+    plans: { type: 'many', target: 'plans', foreignKey: 'operatorId', localKey: 'id' },
+    sessions: { type: 'many', target: 'sessions', foreignKey: 'operatorId', localKey: 'id' },
+    payments: { type: 'many', target: 'payments', foreignKey: 'operatorId', localKey: 'id' },
+    subscriptionPayments: {
+      type: 'many',
+      target: 'subscriptionPayments',
+      foreignKey: 'operatorId',
+      localKey: 'id',
+    },
+  },
+  subscriptionPayments: {
+    operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
+  },
+  passwordResetTokens: {
+    user: { type: 'one', target: 'users', foreignKey: 'id', localKey: 'userId' },
+  },
   users: {
+    operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
     sessions: { type: 'many', target: 'sessions', foreignKey: 'userId', localKey: 'id' },
     payments: { type: 'many', target: 'payments', foreignKey: 'userId', localKey: 'id' },
+    passwordResetTokens: {
+      type: 'many',
+      target: 'passwordResetTokens',
+      foreignKey: 'userId',
+      localKey: 'id',
+    },
   },
   routers: {
+    operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
     plans: { type: 'many', target: 'plans', foreignKey: 'routerId', localKey: 'id' },
     sessions: { type: 'many', target: 'sessions', foreignKey: 'routerId', localKey: 'id' },
   },
   plans: {
+    operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
     router: { type: 'one', target: 'routers', foreignKey: 'id', localKey: 'routerId' },
     sessions: { type: 'many', target: 'sessions', foreignKey: 'planId', localKey: 'id' },
     payments: { type: 'many', target: 'payments', foreignKey: 'planId', localKey: 'id' },
   },
   sessions: {
+    operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
     user: { type: 'one', target: 'users', foreignKey: 'id', localKey: 'userId' },
     plan: { type: 'one', target: 'plans', foreignKey: 'id', localKey: 'planId' },
     router: { type: 'one', target: 'routers', foreignKey: 'id', localKey: 'routerId' },
   },
   payments: {
+    operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
     user: { type: 'one', target: 'users', foreignKey: 'id', localKey: 'userId' },
     plan: { type: 'one', target: 'plans', foreignKey: 'id', localKey: 'planId' },
   },
@@ -154,6 +187,14 @@ function matchesWhere(record: any, where: any, model: ModelName, store: MockStor
     if (key === 'NOT') {
       const clauses = Array.isArray(condition) ? condition : [condition];
       if (clauses.some((c) => matchesWhere(record, c, model, store))) {
+        return false;
+      }
+      continue;
+    }
+
+    if (key === 'operatorId_phone' && condition !== null && typeof condition === 'object') {
+      const composite = condition as { operatorId?: string | null; phone?: string };
+      if (record.operatorId !== (composite.operatorId ?? null) || record.phone !== composite.phone) {
         return false;
       }
       continue;
@@ -284,8 +325,48 @@ function applyDefaults(model: ModelName, data: any): any {
   }
 
   switch (model) {
+    case 'operators':
+      return {
+        supportPhone: null,
+        logoUrl: null,
+        freeTrialEnabled: true,
+        freeTrialDurationMinutes: 10,
+        maxRouters: 5,
+        billingExempt: false,
+        subscriptionStatus: 'TRIAL',
+        trialEndsAt: null,
+        subscriptionExpiresAt: null,
+        graceEndsAt: null,
+        reminderMilestonesSent: [],
+        activePaymentProvider: null,
+        encryptedPaymentConfig: null,
+        createdAt: now,
+        updatedAt: now,
+        ...clean,
+        id,
+      };
+    case 'subscriptionPayments':
+      return {
+        status: 'PENDING',
+        providerReference: null,
+        checkoutUrl: null,
+        periodDays: 30,
+        paidAt: null,
+        createdAt: now,
+        updatedAt: now,
+        ...clean,
+        id,
+      };
+    case 'passwordResetTokens':
+      return {
+        usedAt: null,
+        createdAt: now,
+        ...clean,
+        id,
+      };
     case 'users':
       return {
+        operatorId: null,
         email: null,
         password: null,
         role: 'CUSTOMER',
@@ -379,6 +460,27 @@ function createModelDelegate(model: ModelName, store: MockStore) {
 
     create: async (args: any) => {
       const record = applyDefaults(model, args.data ?? {});
+      if (model === 'users') {
+        if (
+          record.email !== null &&
+          record.email !== undefined &&
+          store.users.some((u) => u.email === record.email)
+        ) {
+          throw new Error('Unique constraint failed on the fields: (`email`)');
+        }
+        if (
+          store.users.some(
+            (u) => (u.operatorId ?? null) === (record.operatorId ?? null) && u.phone === record.phone
+          )
+        ) {
+          throw new Error('Unique constraint failed on the fields: (`operatorId`,`phone`)');
+        }
+      }
+      if (model === 'operators') {
+        if (store.operators.some((op) => op.slug === record.slug)) {
+          throw new Error('Unique constraint failed on the fields: (`slug`)');
+        }
+      }
       store[model].push(record);
       return applySelectAndInclude(record, args, model, store);
     },
@@ -459,6 +561,9 @@ function createModelDelegate(model: ModelName, store: MockStore) {
 
 export function createMockPrisma(seed?: Partial<MockStore>): MockPrismaClient {
   const store: MockStore = {
+    operators: [...(seed?.operators ?? [])],
+    subscriptionPayments: [...(seed?.subscriptionPayments ?? [])],
+    passwordResetTokens: [...(seed?.passwordResetTokens ?? [])],
     users: [...(seed?.users ?? [])],
     routers: [...(seed?.routers ?? [])],
     plans: [...(seed?.plans ?? [])],
@@ -469,12 +574,18 @@ export function createMockPrisma(seed?: Partial<MockStore>): MockPrismaClient {
   const client: any = {
     _store: store,
     _reset: () => {
+      store.operators.length = 0;
+      store.subscriptionPayments.length = 0;
+      store.passwordResetTokens.length = 0;
       store.users.length = 0;
       store.routers.length = 0;
       store.plans.length = 0;
       store.sessions.length = 0;
       store.payments.length = 0;
     },
+    operator: createModelDelegate('operators', store),
+    subscriptionPayment: createModelDelegate('subscriptionPayments', store),
+    passwordResetToken: createModelDelegate('passwordResetTokens', store),
     user: createModelDelegate('users', store),
     router: createModelDelegate('routers', store),
     plan: createModelDelegate('plans', store),

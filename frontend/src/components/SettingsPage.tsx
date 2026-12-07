@@ -1,59 +1,110 @@
-import React, { useState } from 'react'
-import { Link } from 'react-router-dom'
+import React, { useEffect, useState, useSyncExternalStore } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import { Settings, Wifi, CreditCard, Receipt } from 'lucide-react'
+import { adminEndpoints, httpClient } from '../runtime'
+import type { AdminEndpoints } from '../modules/http'
 import {
-  Settings,
-  Wifi,
-  DollarSign,
-  ArrowRight,
-  Copy,
-  Check,
-} from 'lucide-react'
+  createHttpOperatorSettingsTransport,
+  createOperatorSettingsModule,
+} from '../modules/operator-settings'
+import type { OperatorSettingsModule } from '../modules/operator-settings'
+import SettingsGeneralTab from './SettingsGeneralTab'
+import SettingsGatewayTab from './SettingsGatewayTab'
+import SettingsBillingTab from './SettingsBillingTab'
+import SettingsRoutersTab from './SettingsRoutersTab'
 
 const SECTION_NAV = [
   { id: 'general', name: 'General', icon: Settings },
-  { id: 'bachs', name: 'Bachs', icon: DollarSign },
+  { id: 'payment-gateway', name: 'Payment Gateway', icon: CreditCard },
+  { id: 'billing', name: 'Billing', icon: Receipt },
   { id: 'router', name: 'Routers', icon: Wifi },
 ] as const
 
 type SectionId = (typeof SECTION_NAV)[number]['id']
 
-function CopyInlineButton({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false)
-  const handleCopy = () => {
-    navigator.clipboard?.writeText(value)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
-  return (
-    <button
-      type="button"
-      onClick={handleCopy}
-      aria-label="Copy value"
-      className="inline-flex items-center gap-1 px-2 py-1 rounded-badge bg-admin-control border border-admin-border text-[11px] font-mono text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
-    >
-      {copied ? <Check className="w-3 h-3 text-admin-accent" /> : <Copy className="w-3 h-3" />}
-      {copied ? 'Copied' : 'Copy'}
-    </button>
-  )
+export interface SettingsPageProps {
+  settingsModule?: OperatorSettingsModule
+  endpoints?: Pick<
+    AdminEndpoints,
+    | 'getPaymentGatewaySettings'
+    | 'updatePaymentGatewaySettings'
+    | 'testPaymentGatewayConnection'
+    | 'getBillingSummary'
+    | 'initiateBillingCheckout'
+  >
 }
 
-const SettingsPage: React.FC = () => {
-  const [active, setActive] = useState<SectionId>('general')
+const SettingsPage: React.FC<SettingsPageProps> = ({
+  settingsModule,
+  endpoints = adminEndpoints,
+}) => {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const initialTabParam = searchParams.get('tab')
+  const initialSection: SectionId =
+    initialTabParam === 'billing' ||
+    initialTabParam === 'payment-gateway' ||
+    initialTabParam === 'router'
+      ? initialTabParam
+      : 'general'
 
-  const generalConfig = {
-    businessName:
-      import.meta.env.VITE_BUSINESS_NAME || import.meta.env.VITE_SYSTEM_NAME || 'Majal ISP',
-    companyName: import.meta.env.VITE_COMPANY_NAME || 'Majal ISP Ltd',
-    supportEmail: import.meta.env.VITE_SUPPORT_EMAIL || 'support@majalisp.com',
-    supportPhone: import.meta.env.VITE_SUPPORT_PHONE || '+2348000000000',
-    timezone: import.meta.env.VITE_TIMEZONE || 'Africa/Lagos',
+  const [active, setActive] = useState<SectionId>(initialSection)
+
+  useEffect(() => {
+    const tab = searchParams.get('tab')
+    if (
+      tab === 'billing' ||
+      tab === 'payment-gateway' ||
+      tab === 'router' ||
+      tab === 'general'
+    ) {
+      setActive(tab)
+    }
+  }, [searchParams])
+
+  const handleSelectSection = (id: SectionId) => {
+    setActive(id)
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (id === 'general') {
+        next.delete('tab')
+      } else {
+        next.set('tab', id)
+      }
+      return next
+    })
   }
 
-  const bachsConfig = {
-    webhookUrl: '/api/public/payment/webhook',
-    apiKey: '••••••••••••••••••••••••••••••••',
-    webhookSecret: '••••••••••••••••••••••••••••••••',
-  }
+  const [internalModule] = useState<OperatorSettingsModule | null>(() =>
+    settingsModule
+      ? null
+      : createOperatorSettingsModule({
+          transport: createHttpOperatorSettingsTransport(httpClient),
+          notifier: (notice) => {
+            if (notice.level === 'success') {
+              toast.success(notice.message)
+              return
+            }
+            toast.error(notice.message)
+          },
+        })
+  )
+  const mod = settingsModule ?? internalModule!
+
+  useEffect(() => {
+    void mod.load()
+    return () => {
+      if (!settingsModule) {
+        mod.dispose()
+      }
+    }
+  }, [mod, settingsModule])
+
+  const { settings, loading, saving, uploadingLogo, error, logoError } = useSyncExternalStore(
+    mod.subscribe,
+    mod.getSnapshot,
+    mod.getSnapshot
+  )
 
   return (
     <div className="space-y-6">
@@ -62,7 +113,7 @@ const SettingsPage: React.FC = () => {
           Settings
         </h1>
         <p className="text-[13px] text-admin-text-muted mt-1">
-          Environment configuration and deployment settings.
+          Operator branding, captive portal, and payment gateway settings.
         </p>
       </div>
 
@@ -75,7 +126,7 @@ const SettingsPage: React.FC = () => {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActive(item.id)}
+                onClick={() => handleSelectSection(item.id)}
                 className={`flex items-center gap-2.5 px-3 py-2 rounded-control text-[13px] font-medium whitespace-nowrap transition-colors border-l-2 ${
                   isActive
                     ? 'bg-admin-surface text-admin-text border-l-admin-accent'
@@ -91,85 +142,28 @@ const SettingsPage: React.FC = () => {
 
         <div className="lg:col-span-9">
           {active === 'general' && (
-            <div className="space-y-4">
-              <div className="text-xs text-admin-text-muted">
-                System configuration values are read-only and sourced from deployment environment variables.
-              </div>
-              <div className="border-y border-admin-border divide-y divide-admin-border">
-                {[
-                  { id: 'businessName', label: 'Business / System Name', value: generalConfig.businessName },
-                  { id: 'companyName', label: 'Company Name', value: generalConfig.companyName },
-                  { id: 'supportEmail', label: 'Support Email', value: generalConfig.supportEmail },
-                  { id: 'supportPhone', label: 'Support Phone', value: generalConfig.supportPhone },
-                  { id: 'timezone', label: 'Timezone', value: generalConfig.timezone },
-                ].map((item) => (
-                  <div
-                    key={item.id}
-                    className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                  >
-                    <span className="text-xs font-mono uppercase tracking-[0.04em] text-admin-text-secondary">
-                      {item.label}
-                    </span>
-                    <span className="font-mono text-xs text-admin-text">{item.value}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <SettingsGeneralTab
+              settings={settings}
+              loading={loading}
+              saving={saving}
+              uploadingLogo={uploadingLogo}
+              error={error}
+              logoError={logoError}
+              onRetryLoad={() => void mod.load()}
+              onSave={async (payload) => {
+                await mod.updateSettings(payload)
+              }}
+              onUploadLogo={async (file) => {
+                await mod.uploadLogoFile(file)
+              }}
+            />
           )}
 
-          {active === 'bachs' && (
-            <div className="space-y-4">
-              <div className="p-3.5 rounded-control bg-admin-accent-bg/40 border border-admin-accent/30 text-xs text-admin-text-secondary">
-                Register <code className="font-mono text-admin-text">{bachsConfig.webhookUrl}</code> in your Bachs dashboard under{' '}
-                <strong className="text-admin-text">Developers → Webhooks</strong>.
-              </div>
-              <div className="border-y border-admin-border divide-y divide-admin-border">
-                <div className="py-3.5 flex items-center justify-between gap-3">
-                  <span className="text-xs font-mono text-admin-text-secondary">Webhook URL</span>
-                  <div className="flex items-center gap-2">
-                    <code className="font-mono text-xs text-admin-text">
-                      {bachsConfig.webhookUrl}
-                    </code>
-                    <CopyInlineButton value={bachsConfig.webhookUrl} />
-                  </div>
-                </div>
-                <div className="py-3.5 flex items-center justify-between gap-3">
-                  <span className="text-xs font-mono text-admin-text-secondary">BACHS_API_KEY</span>
-                  <span className="font-mono text-xs text-admin-text-muted">
-                    {bachsConfig.apiKey}
-                  </span>
-                </div>
-                <div className="py-3.5 flex items-center justify-between gap-3">
-                  <span className="text-xs font-mono text-admin-text-secondary">
-                    BACHS_WEBHOOK_SECRET
-                  </span>
-                  <span className="font-mono text-xs text-admin-text-muted">
-                    {bachsConfig.webhookSecret}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
+          {active === 'payment-gateway' && <SettingsGatewayTab endpoints={endpoints} />}
 
-          {active === 'router' && (
-            <div className="border-y border-admin-border py-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <h3 className="font-display text-base font-semibold text-admin-text">
-                  Router Management
-                </h3>
-                <p className="text-xs text-admin-text-muted max-w-md">
-                  Router configuration, credentials, status diagnostics, and provisioning scripts are managed centrally under Routers.
-                </p>
-              </div>
-              <Link
-                to="/admin/routers"
-                className="self-start sm:self-auto inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
-              >
-                Go to Routers Management
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-          )}
+          {active === 'billing' && <SettingsBillingTab endpoints={endpoints} />}
+
+          {active === 'router' && <SettingsRoutersTab />}
         </div>
       </div>
     </div>

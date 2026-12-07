@@ -1,8 +1,18 @@
+export type SubscriptionStatus =
+  | 'EXEMPT'
+  | 'TRIAL'
+  | 'ACTIVE'
+  | 'GRACE'
+  | 'SOFT_LOCKED'
+  | 'SUSPENDED'
+
 export interface User {
   id: string
+  operatorId?: string | null
   email?: string
   phone: string
-  role: 'CUSTOMER' | 'ADMIN' | 'SUPER_ADMIN' | 'TECHNICIAN' | 'SUPPORT'
+  role: 'CUSTOMER' | 'OPERATOR' | 'PLATFORM_ADMIN' | 'ADMIN' | 'SUPER_ADMIN' | 'TECHNICIAN' | 'SUPPORT'
+  subscriptionStatus?: SubscriptionStatus
   isActive: boolean
   createdAt: string
 }
@@ -83,6 +93,14 @@ export interface HealthCheckResponse {
   postgres: HealthServiceStatus
   bachs: HealthServiceStatus
   wireguard: HealthServiceStatus
+}
+
+export interface OnboardingStatus {
+  gatewayConfigured: boolean
+  routerProvisioned: boolean
+  planCreated: boolean
+  completed: boolean
+  operatorSlug?: string
 }
 
 export interface ApiResponse<T> {
@@ -206,10 +224,24 @@ export interface CreateRouterData {
   isActive?: boolean
 }
 
+export interface PortalBranding {
+  id: string
+  name: string
+  slug: string
+  logoUrl: string | null
+  supportPhone: string | null
+  freeTrialEnabled: boolean
+  freeTrialDurationMinutes: number
+  subscriptionStatus?: SubscriptionStatus
+  serviceUnavailable?: boolean
+}
+
 export interface TrialStatus {
-  status: 'ACTIVE' | 'COOLDOWN' | 'ELIGIBLE'
+  status: 'ACTIVE' | 'COOLDOWN' | 'ELIGIBLE' | 'DISABLED'
   isEligible: boolean
   inCooldown: boolean
+  freeTrialEnabled?: boolean
+  durationMinutes?: number
   remainingSeconds?: number
   remainingHours?: number
   remainingMinutes?: number
@@ -245,4 +277,101 @@ export interface MacBinding {
   lastSeen?: string
   ipAddress?: string | null
   routerId?: string | null
+}
+
+export type PaymentProvider = 'PAYSTACK' | 'BACHS'
+
+export interface MaskedSecret {
+  isConfigured: boolean
+  last4: string | null
+  masked: string | null
+}
+
+export interface PaymentGatewaySettings {
+  operatorId: string
+  provider: PaymentProvider | null
+  isConfigured: boolean
+  paystack: {
+    publicKey: string | null
+    secretKey: MaskedSecret
+  }
+  bachs: {
+    apiKey: MaskedSecret
+    webhookSecret: MaskedSecret
+  }
+  webhookUrls: {
+    paystack: string
+    bachs: string
+  }
+}
+
+export interface UpdatePaymentGatewayPayload {
+  provider: PaymentProvider
+  paystack?: {
+    publicKey?: string
+    secretKey?: string
+  }
+  bachs?: {
+    apiKey?: string
+    webhookSecret?: string
+  }
+}
+
+export interface TestPaymentGatewayResult {
+  ok: boolean
+  message?: string
+}
+
+export interface SubscriptionPaymentRecord {
+  id: string
+  operatorId: string
+  amount: number
+  status: string
+  providerReference?: string | null
+  checkoutUrl?: string | null
+  periodDays: number
+  paidAt?: string | null
+  createdAt: string
+}
+
+export interface OperatorBillingSummary {
+  operatorId: string
+  status: SubscriptionStatus
+  billingExempt: boolean
+  subscriptionStatus: string
+  trialEndsAt: string | null
+  subscriptionExpiresAt: string | null
+  graceEndsAt: string | null
+  routerCount: number
+  maxRouters: number
+  priceNgn: number
+  periodDays: number
+  payments: SubscriptionPaymentRecord[]
+}
+
+export interface BillingCheckoutResult {
+  subscriptionPaymentId: string
+  reference: string
+  accessCode?: string
+  authorizationUrl: string | null
+  amount: number
+  periodDays: number
+}
+
+export interface PlatformOperator {
+  id: string
+  name: string
+  slug: string
+  billingExempt: boolean
+  maxRouters: number
+  routerCount: number
+  subscriptionStatus: SubscriptionStatus
+  rawSubscriptionStatus: string
+  trialEndsAt: string | null
+  subscriptionExpiresAt: string | null
+  graceEndsAt: string | null
+  expiryDate: string | null
+  totalPaymentVolume: number
+  createdAt: string
+  updatedAt: string
 }

@@ -18,25 +18,32 @@ describe('Admin Session Endpoints - Integration Tests', () => {
   let baseUrl: string;
   let adminToken: string;
   let nonAdminToken: string;
+  let testOperatorId: string;
   const originalEnv = { ...process.env };
 
   async function seedAuthUsers() {
+    const operator = await prisma.operator.create({
+      data: { name: 'Session Test Op', slug: `sess-op-${Date.now()}-${Math.random()}` },
+    });
+    testOperatorId = operator.id;
     const adminUser = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: '+254700500001',
-        role: 'ADMIN',
+        role: 'OPERATOR',
         isActive: true,
       },
     });
     const nonAdminUser = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: '+254700500002',
         role: 'CUSTOMER',
         isActive: true,
       },
     });
-    adminToken = jwt.sign({ userId: adminUser.id }, JWT_SECRET);
-    nonAdminToken = jwt.sign({ userId: nonAdminUser.id }, JWT_SECRET);
+    adminToken = jwt.sign({ userId: adminUser.id, role: 'OPERATOR', operatorId: testOperatorId }, JWT_SECRET);
+    nonAdminToken = jwt.sign({ userId: nonAdminUser.id, role: 'CUSTOMER', operatorId: testOperatorId }, JWT_SECRET);
     return { adminUser, nonAdminUser };
   }
 
@@ -95,6 +102,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
   test('GET /api/admin/sessions supports pagination and status filtering', async () => {
     const sessionUser = await prisma.user.create({
       data: {
+        operatorId: testOperatorId,
         phone: '+254700500010',
         role: 'CUSTOMER',
         isActive: true,
@@ -102,6 +110,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
     });
     const plan = await prisma.plan.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Pro 24h',
         price: 150,
         duration: 24,
@@ -112,6 +121,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
 
     await prisma.session.create({
       data: {
+        operatorId: testOperatorId,
         userId: sessionUser.id,
         planId: plan.id,
         sessionToken: 'admin-sess-1',
@@ -121,6 +131,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
     });
     await prisma.session.create({
       data: {
+        operatorId: testOperatorId,
         userId: sessionUser.id,
         planId: plan.id,
         sessionToken: 'admin-sess-2',
@@ -130,6 +141,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
     });
     await prisma.session.create({
       data: {
+        operatorId: testOperatorId,
         userId: sessionUser.id,
         planId: plan.id,
         sessionToken: 'admin-sess-3',
@@ -200,7 +212,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
       });
       assert.equal(res.status, 200);
       const body = (await res.json()) as any;
-      assert.deepEqual(capturedParams, { page: 3, limit: 5, status: 'EXPIRED' });
+      assert.deepEqual(capturedParams, { page: 3, limit: 5, status: 'EXPIRED', operatorId: testOperatorId });
       assert.deepEqual(body, {
         success: true,
         data: {
@@ -216,6 +228,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
   test('POST /api/admin/sessions/:id/terminate returns 200, marks session TERMINATED, and cleans up hotspot user', async () => {
     const routerRecord = await prisma.router.create({
       data: {
+        operatorId: testOperatorId,
         name: 'Session Router',
         location: 'Hall A',
         host: '10.250.0.21',
@@ -227,6 +240,7 @@ describe('Admin Session Endpoints - Integration Tests', () => {
     await fakeHotspot.createHotspotUser('term-tok-1', 'term-tok-1', 'plan_1');
     const session = await prisma.session.create({
       data: {
+        operatorId: testOperatorId,
         routerId: routerRecord.id,
         sessionToken: 'term-tok-1',
         status: 'ACTIVE',

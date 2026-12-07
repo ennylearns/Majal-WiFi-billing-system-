@@ -93,6 +93,7 @@ export type ProvisioningScriptGenerator = (
 ) => string;
 
 export interface CreateRouterInput {
+  operatorId: string;
   name: string;
   location: string;
   port?: number;
@@ -144,6 +145,13 @@ export class RouterInactiveError extends Error {
   constructor(message = 'Router is inactive') {
     super(message);
     this.name = 'RouterInactiveError';
+  }
+}
+
+export class RouterLimitReachedError extends Error {
+  constructor(message = 'Router limit reached') {
+    super(message);
+    this.name = 'RouterLimitReachedError';
   }
 }
 
@@ -229,8 +237,9 @@ export class RouterService {
     this.provisioningConfig = provisioningConfig;
   }
 
-  async listRouters(): Promise<RouterWithStatus[]> {
+  async listRouters(operatorId?: string): Promise<RouterWithStatus[]> {
     const routers = await this.prisma.router.findMany({
+      ...(operatorId ? { where: { operatorId } } : {}),
       orderBy: { createdAt: 'desc' },
     });
 
@@ -298,13 +307,35 @@ export class RouterService {
     });
   }
 
-  async getRouterById(id: string): Promise<Router | null> {
-    return await this.prisma.router.findUnique({
+  async getRouterById(id: string, operatorId?: string): Promise<Router | null> {
+    const routerRecord = await this.prisma.router.findUnique({
       where: { id },
     });
+    if (!routerRecord || (operatorId && routerRecord.operatorId !== operatorId)) {
+      return null;
+    }
+    return routerRecord;
   }
 
   async createRouter(data: CreateRouterInput): Promise<Router> {
+    const operator =
+      this.prisma.operator && typeof this.prisma.operator.findUnique === 'function'
+        ? await this.prisma.operator.findUnique({
+            where: { id: data.operatorId },
+            select: { id: true, maxRouters: true },
+          })
+        : null;
+    if (operator) {
+      const existingCount = await this.prisma.router.count({
+        where: { operatorId: data.operatorId },
+      });
+      if (existingCount >= operator.maxRouters) {
+        throw new RouterLimitReachedError(
+          `Router limit reached (${operator.maxRouters} routers max). Contact support or upgrade to add more routers.`
+        );
+      }
+    }
+
     const username: string =
       data.username || `router_${crypto.randomBytes(4).toString('hex')}`;
     const password: string =
@@ -325,6 +356,7 @@ export class RouterService {
 
     const routerRecord = await this.prisma.router.create({
       data: {
+        operatorId: data.operatorId,
         name: data.name,
         location: data.location,
         host,
@@ -347,8 +379,8 @@ export class RouterService {
     return routerRecord;
   }
 
-  async updateRouter(id: string, data: UpdateRouterInput): Promise<Router> {
-    await this.requireRouter(id);
+  async updateRouter(id: string, data: UpdateRouterInput, operatorId?: string): Promise<Router> {
+    await this.requireRouter(id, operatorId);
 
     const updateData: any = {};
     if (data.name !== undefined) updateData.name = data.name;
@@ -365,9 +397,9 @@ export class RouterService {
     });
   }
 
-  async deleteRouter(id: string): Promise<DeleteRouterResult> {
+  async deleteRouter(id: string, operatorId?: string): Promise<DeleteRouterResult> {
     const existingRouter = await this.prisma.router.findUnique({ where: { id } });
-    if (!existingRouter) {
+    if (!existingRouter || (operatorId && existingRouter.operatorId !== operatorId)) {
       throw new RouterNotFoundError(`Router not found: ${id}`);
     }
 
@@ -391,8 +423,8 @@ export class RouterService {
     return { outcome: 'deleted' };
   }
 
-  async checkReadiness(id: string): Promise<RouterReadinessResult> {
-    const routerRecord = await this.requireRouter(id);
+  async checkReadiness(id: string, operatorId?: string): Promise<RouterReadinessResult> {
+    const routerRecord = await this.requireRouter(id, operatorId);
     const portalUrl = buildRouterPortalUrl(routerRecord.id, this.provisioningConfig.portalDomain);
     const portalPatch = portalUrl ? { portalUrl } : {};
 
@@ -524,8 +556,8 @@ export class RouterService {
     }
   }
 
-  async testConnection(id: string): Promise<TestConnectionResult> {
-    const readiness = await this.checkReadiness(id);
+  async testConnection(id: string, operatorId?: string): Promise<TestConnectionResult> {
+    const readiness = await this.checkReadiness(id, operatorId);
     if (readiness.checks.tunnel.passed && readiness.checks.api.passed) {
       return {
         ...readiness,
@@ -538,32 +570,33 @@ export class RouterService {
     return readiness;
   }
 
-  async getActiveUsers(id: string): Promise<UserSession[]> {
-    const routerRecord = await this.requireRouter(id);
+  async getActiveUsers(id: string, operatorId?: string): Promise<UserSession[]> {
+    const routerRecord = await this.requireRouter(id, operatorId);
     const hotspot = this.hotspotClientFactory(toHotspotCredentials(routerRecord));
 
     return await hotspot.getActiveUsers();
   }
 
-  async getRouterStatus(id: string): Promise<RouterStatusResult> {
-    const users = await this.getActiveUsers(id);
+  async getRouterStatus(id: string, operatorId?: string): Promise<RouterStatusResult> {
+    const users = await this.getActiveUsers(id, operatorId);
     return {
       activeUsers: users.length,
       users,
     };
   }
 
-  async getRouterInterfaces(id: string): Promise<RouterInterfaceInfo[]> {
-    const routerRecord = await this.requireRouter(id);
+  async getRouterInterfaces(id: string, operatorId?: string): Promise<RouterInterfaceInfo[]> {
+    const routerRecord = await this.requireRouter(id, operatorId);
     const hotspot = this.hotspotClientFactory(toHotspotCredentials(routerRecord));
     return await hotspot.listInterfaces();
   }
 
   async configureHotspot(
     id: string,
-    input: ConfigureRouterHotspotInput
+    input: ConfigureRouterHotspotInput,
+    operatorId?: string
   ): Promise<Router & { portalUrl?: string }> {
-    const routerRecord = await this.requireRouter(id);
+    const routerRecord = await this.requireRouter(id, operatorId);
     const rawPorts = Array.isArray(input.ports) ? input.ports : [];
     const normalizedPorts = Array.from(
       new Set(
@@ -628,9 +661,9 @@ export class RouterService {
     return portalUrl ? { ...updated, portalUrl } : updated;
   }
 
-  private async requireRouter(id: string): Promise<Router> {
+  private async requireRouter(id: string, operatorId?: string): Promise<Router> {
     const routerRecord = await this.prisma.router.findUnique({ where: { id } });
-    if (!routerRecord) {
+    if (!routerRecord || (operatorId && routerRecord.operatorId !== operatorId)) {
       throw new RouterNotFoundError();
     }
     return routerRecord;
@@ -654,9 +687,10 @@ export class RouterService {
 
   async getProvisioningBundle(
     id: string,
-    fallbackBaseUrl = ''
+    fallbackBaseUrl = '',
+    operatorId?: string
   ): Promise<ProvisioningBundle> {
-    const routerRecord = await this.requireRouter(id);
+    const routerRecord = await this.requireRouter(id, operatorId);
     const script = this.renderScriptFor(routerRecord);
     const token = signProvisioningToken(routerRecord.id, this.provisioningConfig.jwtSecret);
     const baseUrl = resolveProvisionBaseUrl(fallbackBaseUrl, this.provisioningConfig.apiDomain ?? '');

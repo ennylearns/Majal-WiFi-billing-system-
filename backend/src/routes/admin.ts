@@ -6,6 +6,7 @@ import { body, validationResult } from 'express-validator';
 import defaultSessionService, { SessionNotFoundError, SessionService } from '../services/sessionService';
 import defaultRouterService, {
   HotspotValidationError,
+  RouterLimitReachedError,
   RouterNotFoundError,
   RouterService,
 } from '../services/routerService';
@@ -15,6 +16,20 @@ import defaultUserAuthService, {
   UserAuthService,
   UserNotFoundError,
 } from '../services/userAuthService';
+import defaultGatewayResolver, {
+  GatewayNotConfiguredError,
+  GatewayResolver,
+} from '../services/gatewayResolver';
+import defaultLogoStorage, {
+  LogoStorage,
+  MAX_LOGO_SIZE_BYTES,
+  normalizeLogoMimeType,
+} from '../services/logoStorage';
+import defaultSubscriptionService, {
+  isLockedSubscriptionStatus,
+  OperatorNotFoundError,
+  SubscriptionService,
+} from '../services/subscriptionService';
 
 export interface AdminRouterDeps {
   prisma?: PrismaClient;
@@ -23,6 +38,9 @@ export interface AdminRouterDeps {
   paymentService?: PaymentService;
   healthService?: HealthService;
   userAuthService?: UserAuthService;
+  gatewayResolver?: GatewayResolver;
+  logoStorage?: LogoStorage;
+  subscriptionService?: SubscriptionService;
   authenticateToken?: RequestHandler;
 }
 
@@ -38,12 +56,71 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
     (deps.prisma || deps.sessionService
       ? new UserAuthService(prisma, sessionService)
       : defaultUserAuthService);
+  const gatewayResolver =
+    deps.gatewayResolver ??
+    (deps.prisma ? new GatewayResolver(prisma) : defaultGatewayResolver);
+  const logoStorage = deps.logoStorage ?? defaultLogoStorage;
+  const subscriptionService =
+    deps.subscriptionService ??
+    (deps.prisma ? new SubscriptionService(prisma) : defaultSubscriptionService);
   const authenticate = deps.authenticateToken ?? createAuthenticateToken(userAuthService);
 
   const router = express.Router();
 
+  const resolveScopedOperatorId = (req: AuthRequest): string | undefined => {
+    if (req.user?.role === 'OPERATOR') {
+      return req.user.operatorId ?? undefined;
+    }
+    if (typeof req.query.operatorId === 'string' && req.query.operatorId.trim() !== '') {
+      return req.query.operatorId.trim();
+    }
+    return req.user?.operatorId ?? undefined;
+  };
+
+  const resolveRequiredCreateOperatorId = (req: AuthRequest): string | null => {
+    if (req.user?.role === 'OPERATOR') {
+      return req.user.operatorId ?? null;
+    }
+    if (typeof req.body?.operatorId === 'string' && req.body.operatorId.trim() !== '') {
+      return req.body.operatorId.trim();
+    }
+    return req.user?.operatorId ?? null;
+  };
+
   router.use(authenticate);
-  router.use(requireRole(['ADMIN', 'SUPER_ADMIN']));
+  router.use(requireRole(['OPERATOR', 'PLATFORM_ADMIN']));
+  router.use((req: AuthRequest, res: Response, next) => {
+    if (req.user?.role === 'OPERATOR' && !req.user.operatorId) {
+      return res.status(403).json({ success: false, error: 'Operator assignment required' });
+    }
+    next();
+  });
+
+  router.use(async (req: AuthRequest, res: Response, next) => {
+    if (req.user?.role !== 'OPERATOR' || !req.user.operatorId) {
+      return next();
+    }
+    if (req.path === '/billing' || req.path.startsWith('/billing/')) {
+      return next();
+    }
+    try {
+      const effectiveStatus = await subscriptionService.getEffectiveStatus(req.user.operatorId);
+      if (isLockedSubscriptionStatus(effectiveStatus)) {
+        return res.status(402).json({
+          success: false,
+          code: 'SUBSCRIPTION_LOCKED',
+          subscriptionStatus: effectiveStatus,
+          error: 'Subscription expired. Renew to restore dashboard access.',
+        });
+      }
+      next();
+    } catch (error) {
+      if (error instanceof OperatorNotFoundError) {
+        return res.status(404).json({ success: false, error: 'Operator not found' });
+      }
+      next(error);
+    }
+  });
 
 router.get('/health', async (req: AuthRequest, res: Response) => {
   try {
@@ -58,8 +135,74 @@ router.get('/health', async (req: AuthRequest, res: Response) => {
   }
 });
 
+router.get('/onboarding', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.json({
+        success: true,
+        data: {
+          gatewayConfigured: true,
+          routerProvisioned: true,
+          planCreated: true,
+          completed: true,
+        },
+      });
+    }
+
+    const [operator, provisionedRouterCount, activePlanCount] = await Promise.all([
+      prisma.operator.findUnique({
+        where: { id: operatorId },
+        select: {
+          slug: true,
+          activePaymentProvider: true,
+          encryptedPaymentConfig: true,
+        },
+      }),
+      prisma.router.count({
+        where: {
+          operatorId,
+          isActive: true,
+          configuredAt: { not: null },
+        },
+      }),
+      prisma.plan.count({
+        where: {
+          operatorId,
+          isActive: true,
+        },
+      }),
+    ]);
+
+    const gatewayConfigured = Boolean(
+      operator?.activePaymentProvider && operator?.encryptedPaymentConfig
+    );
+    const routerProvisioned = provisionedRouterCount > 0;
+    const planCreated = activePlanCount > 0;
+
+    res.json({
+      success: true,
+      data: {
+        gatewayConfigured,
+        routerProvisioned,
+        planCreated,
+        completed: gatewayConfigured && routerProvisioned && planCreated,
+        ...(operator?.slug ? { operatorSlug: operator.slug } : {}),
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({
+      success: false,
+      error: error?.message || 'Failed to load onboarding status',
+    });
+  }
+});
+
 router.get('/dashboard', async (req: AuthRequest, res: Response) => {
   try {
+    const operatorId = resolveScopedOperatorId(req);
+    const tenantWhere = operatorId ? { operatorId } : {};
+
     const [
       totalUsers,
       activeUsers,
@@ -68,14 +211,15 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
       activeSessions,
       totalSessions
     ] = await Promise.all([
-      prisma.user.count({ where: { role: 'CUSTOMER' } }),
-      prisma.user.count({ where: { role: 'CUSTOMER', isActive: true } }),
+      prisma.user.count({ where: { ...tenantWhere, role: 'CUSTOMER' } }),
+      prisma.user.count({ where: { ...tenantWhere, role: 'CUSTOMER', isActive: true } }),
       prisma.payment.aggregate({
-        where: { status: 'COMPLETED' },
+        where: { ...tenantWhere, status: 'COMPLETED' },
         _sum: { amount: true }
       }),
       prisma.payment.aggregate({
         where: {
+          ...tenantWhere,
           status: 'COMPLETED',
           createdAt: {
             gte: new Date(new Date().setHours(0, 0, 0, 0))
@@ -83,8 +227,8 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
         },
         _sum: { amount: true }
       }),
-      prisma.session.count({ where: { status: 'ACTIVE' } }),
-      prisma.session.count()
+      prisma.session.count({ where: { ...tenantWhere, status: 'ACTIVE' } }),
+      prisma.session.count({ where: tenantWhere })
     ]);
 
     res.json({
@@ -109,7 +253,9 @@ router.get('/users', async (req: AuthRequest, res: Response) => {
     const limit = req.query.limit !== undefined ? Number(req.query.limit) : 20;
     const search = typeof req.query.search === 'string' ? req.query.search : undefined;
 
-    const result = await userAuthService.listUsers({ page, limit, search });
+    const operatorId = resolveScopedOperatorId(req);
+
+    const result = await userAuthService.listUsers({ page, limit, search, operatorId });
 
     res.json({
       success: true,
@@ -130,7 +276,10 @@ function handleUserActionError(res: Response, error: unknown, fallbackMessage: s
 
 router.get('/users/:id/sessions', async (req: AuthRequest, res: Response) => {
   try {
-    const sessions = await userAuthService.listUserSessions(req.params.id);
+    const sessions = await userAuthService.listUserSessions(
+      req.params.id,
+      resolveScopedOperatorId(req)
+    );
     res.json({ success: true, data: sessions });
   } catch (error) {
     handleUserActionError(res, error, 'Failed to get user sessions');
@@ -139,7 +288,10 @@ router.get('/users/:id/sessions', async (req: AuthRequest, res: Response) => {
 
 router.post('/users/:id/terminate-sessions', async (req: AuthRequest, res: Response) => {
   try {
-    const { terminatedCount } = await userAuthService.terminateUserSessions(req.params.id);
+    const { terminatedCount } = await userAuthService.terminateUserSessions(
+      req.params.id,
+      resolveScopedOperatorId(req)
+    );
     res.json({
       success: true,
       terminatedCount,
@@ -152,7 +304,10 @@ router.post('/users/:id/terminate-sessions', async (req: AuthRequest, res: Respo
 
 router.post('/users/:id/toggle-active', async (req: AuthRequest, res: Response) => {
   try {
-    const result = await userAuthService.toggleUserActive(req.params.id);
+    const result = await userAuthService.toggleUserActive(
+      req.params.id,
+      resolveScopedOperatorId(req)
+    );
     res.json({
       success: true,
       isActive: result.isActive,
@@ -166,7 +321,10 @@ router.post('/users/:id/toggle-active', async (req: AuthRequest, res: Response) 
 
 router.get('/users/:id/mac-bindings', async (req: AuthRequest, res: Response) => {
   try {
-    const bindings = await userAuthService.getUserMacBindings(req.params.id);
+    const bindings = await userAuthService.getUserMacBindings(
+      req.params.id,
+      resolveScopedOperatorId(req)
+    );
     res.json({ success: true, data: bindings });
   } catch (error) {
     handleUserActionError(res, error, 'Failed to get user MAC bindings');
@@ -175,7 +333,9 @@ router.get('/users/:id/mac-bindings', async (req: AuthRequest, res: Response) =>
 
 router.get('/plans', async (req: AuthRequest, res: Response) => {
   try {
+    const operatorId = resolveScopedOperatorId(req);
     const plans = await prisma.plan.findMany({
+      where: operatorId ? { operatorId } : undefined,
       orderBy: { createdAt: 'desc' },
       include: {
         router: {
@@ -214,18 +374,24 @@ router.post('/plans', [
       return res.status(400).json({ success: false, errors: errors.array() });
     }
 
+    const operatorId = resolveRequiredCreateOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'operatorId is required' });
+    }
+
     const { name, description, price, duration, dataLimit, speedLimit, routerId } = req.body;
 
-    const router = await prisma.router.findUnique({
+    const targetRouter = await prisma.router.findUnique({
       where: { id: routerId }
     });
 
-    if (!router) {
+    if (!targetRouter || targetRouter.operatorId !== operatorId) {
       return res.status(400).json({ success: false, error: 'Router not found' });
     }
 
     const plan = await prisma.plan.create({
       data: {
+        operatorId,
         name,
         description,
         price,
@@ -255,22 +421,23 @@ router.put('/plans/:id', [
     }
 
     const { id } = req.params;
-    const updates = req.body;
+    const operatorId = resolveScopedOperatorId(req);
+    const { operatorId: _ignoredOperatorId, ...updates } = req.body;
 
     const existingPlan = await prisma.plan.findUnique({
       where: { id }
     });
 
-    if (!existingPlan) {
+    if (!existingPlan || (operatorId && existingPlan.operatorId !== operatorId)) {
       return res.status(404).json({ success: false, error: 'Plan not found' });
     }
 
     if (updates.routerId !== undefined) {
-      const router = await prisma.router.findUnique({
+      const targetRouter = await prisma.router.findUnique({
         where: { id: updates.routerId }
       });
 
-      if (!router) {
+      if (!targetRouter || targetRouter.operatorId !== existingPlan.operatorId) {
         return res.status(400).json({ success: false, error: 'Router not found' });
       }
     }
@@ -289,6 +456,15 @@ router.put('/plans/:id', [
 router.delete('/plans/:id', async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
+    const operatorId = resolveScopedOperatorId(req);
+
+    const existingPlan = await prisma.plan.findUnique({
+      where: { id }
+    });
+
+    if (!existingPlan || (operatorId && existingPlan.operatorId !== operatorId)) {
+      return res.status(404).json({ success: false, error: 'Plan not found' });
+    }
 
     await prisma.plan.update({
       where: { id },
@@ -306,8 +482,9 @@ router.get('/sessions', async (req: AuthRequest, res: Response) => {
     const page = req.query.page !== undefined ? Number(req.query.page) : 1;
     const limit = req.query.limit !== undefined ? Number(req.query.limit) : 20;
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const operatorId = resolveScopedOperatorId(req);
 
-    const result = await sessionService.listSessions({ page, limit, status });
+    const result = await sessionService.listSessions({ page, limit, status, operatorId });
 
     res.json({
       success: true,
@@ -323,7 +500,7 @@ router.post('/sessions/:id/terminate', async (req: AuthRequest, res: Response) =
   try {
     const { id } = req.params;
 
-    await sessionService.terminateSession(id);
+    await sessionService.terminateSession(id, resolveScopedOperatorId(req));
 
     res.json({ success: true, message: 'Session terminated successfully' });
   } catch (error) {
@@ -336,7 +513,11 @@ router.post('/sessions/:id/terminate', async (req: AuthRequest, res: Response) =
 
 router.get('/payments', async (req: AuthRequest, res: Response) => {
   try {
-    const result = await paymentService.listPayments(req.query as any);
+    const operatorId = resolveScopedOperatorId(req);
+    const result = await paymentService.listPayments({
+      ...(req.query as any),
+      operatorId,
+    });
 
     res.json({
       success: true,
@@ -353,7 +534,7 @@ router.get('/routers/:id/interfaces', async (req: AuthRequest, res: Response) =>
     const { id } = req.params;
 
     try {
-      const data = await routerService.getRouterInterfaces(id);
+      const data = await routerService.getRouterInterfaces(id, resolveScopedOperatorId(req));
       res.json({
         success: true,
         data,
@@ -387,10 +568,14 @@ router.post('/routers/:id/configure-hotspot', [
     const { ports, antiShare } = req.body;
 
     try {
-      const updated = await routerService.configureHotspot(id, {
-        ports,
-        antiShare: Boolean(antiShare),
-      });
+      const updated = await routerService.configureHotspot(
+        id,
+        {
+          ports,
+          antiShare: Boolean(antiShare),
+        },
+        resolveScopedOperatorId(req)
+      );
       res.json({
         success: true,
         data: updated,
@@ -414,7 +599,7 @@ router.post('/routers/:id/configure-hotspot', [
 
 router.get('/routers', async (req: AuthRequest, res: Response) => {
   try {
-    const routers = await routerService.listRouters();
+    const routers = await routerService.listRouters(resolveScopedOperatorId(req));
     res.json({ success: true, data: routers });
   } catch (error) {
     res.status(500).json({ success: false, error: 'Failed to get routers' });
@@ -432,9 +617,15 @@ router.post('/routers', [
       return res.status(400).json({ success: false, errors: errors.array() });
     }
 
+    const operatorId = resolveRequiredCreateOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'operatorId is required' });
+    }
+
     const { name, location, port, username, password, host } = req.body;
 
     const routerRecord = await routerService.createRouter({
+      operatorId,
       name,
       location,
       port,
@@ -445,6 +636,13 @@ router.post('/routers', [
 
     res.status(201).json({ success: true, data: routerRecord });
   } catch (error) {
+    if (error instanceof RouterLimitReachedError) {
+      return res.status(403).json({
+        success: false,
+        code: 'ROUTER_LIMIT_REACHED',
+        error: error.message,
+      });
+    }
     res.status(500).json({ success: false, error: 'Failed to create router' });
   }
 });
@@ -468,15 +666,19 @@ router.put('/routers/:id', [
     const { name, location, host, port, username, password, isActive } = req.body;
 
     try {
-      const updatedRouter = await routerService.updateRouter(id, {
-        name,
-        location,
-        host,
-        port,
-        username,
-        password,
-        isActive
-      });
+      const updatedRouter = await routerService.updateRouter(
+        id,
+        {
+          name,
+          location,
+          host,
+          port,
+          username,
+          password,
+          isActive
+        },
+        resolveScopedOperatorId(req)
+      );
 
       res.json({ success: true, data: updatedRouter });
     } catch (err: any) {
@@ -495,7 +697,7 @@ router.delete('/routers/:id', async (req: AuthRequest, res: Response) => {
     const { id } = req.params;
 
     try {
-      const result = await routerService.deleteRouter(id);
+      const result = await routerService.deleteRouter(id, resolveScopedOperatorId(req));
 
       if (result.outcome === 'deactivated') {
         return res.json({
@@ -521,7 +723,11 @@ router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Respon
   try {
     const { id } = req.params;
     const fallbackBaseUrl = `${req.protocol}://${req.get('host')}`;
-    const bundle = await routerService.getProvisioningBundle(id, fallbackBaseUrl);
+    const bundle = await routerService.getProvisioningBundle(
+      id,
+      fallbackBaseUrl,
+      resolveScopedOperatorId(req)
+    );
 
     if (req.headers.accept === 'text/plain' || req.query.format === 'text') {
       return res.type('text/plain').send(bundle.script);
@@ -546,7 +752,7 @@ router.get('/routers/:id/provision-script', async (req: AuthRequest, res: Respon
 
 router.post('/routers/:id/readiness', async (req: AuthRequest, res: Response) => {
   try {
-    const result = await routerService.checkReadiness(req.params.id);
+    const result = await routerService.checkReadiness(req.params.id, resolveScopedOperatorId(req));
     return res.json(result);
   } catch (err: any) {
     if (err instanceof RouterNotFoundError) {
@@ -555,6 +761,300 @@ router.post('/routers/:id/readiness', async (req: AuthRequest, res: Response) =>
     return res.status(500).json({
       success: false,
       error: 'Failed to check router readiness',
+    });
+  }
+});
+
+const OPERATOR_SETTINGS_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  supportPhone: true,
+  logoUrl: true,
+  freeTrialEnabled: true,
+  freeTrialDurationMinutes: true,
+};
+
+function extractLogoUpload(req: AuthRequest): {
+  mimeType: string;
+  buffer: Buffer;
+  filename?: string;
+} | null {
+  if (typeof req.body?.dataUrl === 'string') {
+    const match = req.body.dataUrl.match(/^data:([^;]+);base64,([A-Za-z0-9+/=\s]+)$/);
+    if (!match) {
+      return null;
+    }
+    return {
+      mimeType: match[1],
+      buffer: Buffer.from(match[2].replace(/\s+/g, ''), 'base64'),
+      filename: typeof req.body.filename === 'string' ? req.body.filename : undefined,
+    };
+  }
+
+  if (typeof req.body?.data === 'string' && typeof req.body?.mimeType === 'string') {
+    return {
+      mimeType: req.body.mimeType,
+      buffer: Buffer.from(req.body.data.replace(/\s+/g, ''), 'base64'),
+      filename: typeof req.body.filename === 'string' ? req.body.filename : undefined,
+    };
+  }
+
+  if (Buffer.isBuffer(req.body) && typeof req.headers['content-type'] === 'string') {
+    return {
+      mimeType: req.headers['content-type'],
+      buffer: req.body,
+    };
+  }
+
+  return null;
+}
+
+router.get('/settings', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator context required' });
+    }
+
+    const operator = await prisma.operator.findUnique({
+      where: { id: operatorId },
+      select: OPERATOR_SETTINGS_SELECT,
+    });
+
+    if (!operator) {
+      return res.status(404).json({ success: false, error: 'Operator not found' });
+    }
+
+    return res.json({ success: true, data: operator });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: 'Failed to load operator settings' });
+  }
+});
+
+router.put(
+  '/settings',
+  [
+    body('name')
+      .optional()
+      .isString()
+      .trim()
+      .notEmpty()
+      .withMessage('Business name cannot be empty')
+      .isLength({ max: 120 })
+      .withMessage('Business name must be 120 characters or fewer'),
+    body('supportPhone')
+      .optional({ nullable: true })
+      .isString()
+      .trim()
+      .isLength({ max: 40 })
+      .withMessage('Support phone must be 40 characters or fewer'),
+    body('freeTrialEnabled')
+      .optional()
+      .isBoolean()
+      .withMessage('freeTrialEnabled must be a boolean'),
+    body('freeTrialDurationMinutes')
+      .optional()
+      .isInt({ min: 1, max: 1440 })
+      .withMessage('freeTrialDurationMinutes must be between 1 and 1440'),
+  ],
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ success: false, errors: errors.array() });
+      }
+
+      const operatorId = resolveScopedOperatorId(req);
+      if (!operatorId) {
+        return res.status(400).json({ success: false, error: 'Operator context required' });
+      }
+
+      const updateData: Record<string, unknown> = {};
+      if (req.body.name !== undefined) {
+        updateData.name = String(req.body.name).trim();
+      }
+      if (req.body.supportPhone !== undefined) {
+        const trimmed =
+          req.body.supportPhone === null ? '' : String(req.body.supportPhone).trim();
+        updateData.supportPhone = trimmed === '' ? null : trimmed;
+      }
+      if (req.body.freeTrialEnabled !== undefined) {
+        updateData.freeTrialEnabled = Boolean(req.body.freeTrialEnabled);
+      }
+      if (req.body.freeTrialDurationMinutes !== undefined) {
+        updateData.freeTrialDurationMinutes = Number(req.body.freeTrialDurationMinutes);
+      }
+
+      const updated = await prisma.operator.update({
+        where: { id: operatorId },
+        data: updateData,
+        select: OPERATOR_SETTINGS_SELECT,
+      });
+
+      return res.json({ success: true, data: updated });
+    } catch (error) {
+      return res.status(500).json({ success: false, error: 'Failed to update operator settings' });
+    }
+  }
+);
+
+router.post('/settings/logo', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator context required' });
+    }
+
+    const extracted = extractLogoUpload(req);
+    if (!extracted || extracted.buffer.length === 0) {
+      return res.status(400).json({ success: false, error: 'Logo file is required' });
+    }
+
+    const normalizedMime = normalizeLogoMimeType(extracted.mimeType);
+    if (!normalizedMime) {
+      return res.status(400).json({
+        success: false,
+        error: 'Unsupported logo format. Allowed: PNG, JPG, WebP, SVG',
+      });
+    }
+
+    if (extracted.buffer.length > MAX_LOGO_SIZE_BYTES) {
+      return res.status(400).json({
+        success: false,
+        error: 'Logo file exceeds 1MB limit',
+      });
+    }
+
+    const logoUrl = await logoStorage.uploadLogo({
+      operatorId,
+      mimeType: normalizedMime,
+      buffer: extracted.buffer,
+      filename: extracted.filename,
+    });
+
+    const updated = await prisma.operator.update({
+      where: { id: operatorId },
+      data: { logoUrl },
+      select: OPERATOR_SETTINGS_SELECT,
+    });
+
+    return res.json({
+      success: true,
+      data: {
+        logoUrl: updated.logoUrl,
+        operator: updated,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: 'Failed to upload operator logo' });
+  }
+});
+
+router.get('/settings/payment-gateway', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator ID is required' });
+    }
+    const settings = await gatewayResolver.getMaskedSettings(operatorId);
+    return res.json({ success: true, data: settings });
+  } catch (error: any) {
+    return res.status(500).json({
+      success: false,
+      error: error?.message || 'Failed to load payment gateway settings',
+    });
+  }
+});
+
+router.put('/settings/payment-gateway', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator ID is required' });
+    }
+    const { provider, paystack, bachs } = req.body ?? {};
+    if (!provider || typeof provider !== 'string') {
+      return res.status(400).json({ success: false, error: 'Payment gateway is required' });
+    }
+    const settings = await gatewayResolver.saveSettings(operatorId, {
+      provider: provider as any,
+      paystack,
+      bachs,
+    });
+    return res.json({ success: true, data: settings });
+  } catch (error: any) {
+    return res.status(400).json({
+      success: false,
+      error: error?.message || 'Failed to save payment gateway settings',
+    });
+  }
+});
+
+router.post('/settings/payment-gateway/test', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator ID is required' });
+    }
+    const { provider, paystack, bachs } = req.body ?? {};
+    const override = provider ? { provider, paystack, bachs } : undefined;
+    const result = await gatewayResolver.testConnection(operatorId, override);
+    if (!result.ok) {
+      return res.status(400).json({
+        success: false,
+        error: result.message || 'Gateway connection failed',
+      });
+    }
+    return res.json({ success: true, data: result });
+  } catch (error: any) {
+    if (error instanceof GatewayNotConfiguredError) {
+      return res.status(400).json({ success: false, error: error.message });
+    }
+    return res.status(400).json({
+      success: false,
+      error: error?.message || 'Gateway connection test failed',
+    });
+  }
+});
+
+router.get('/billing', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator context required' });
+    }
+    const summary = await subscriptionService.getBillingSummary(operatorId);
+    return res.json({ success: true, data: summary });
+  } catch (error: any) {
+    if (error instanceof OperatorNotFoundError) {
+      return res.status(404).json({ success: false, error: error.message });
+    }
+    return res.status(500).json({
+      success: false,
+      error: error?.message || 'Failed to load billing summary',
+    });
+  }
+});
+
+router.post('/billing/checkout', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator context required' });
+    }
+    const checkout = await subscriptionService.initiateCheckout(
+      operatorId,
+      req.user?.email ?? undefined
+    );
+    return res.json({ success: true, data: checkout });
+  } catch (error: any) {
+    if (error instanceof OperatorNotFoundError) {
+      return res.status(404).json({ success: false, error: error.message });
+    }
+    return res.status(500).json({
+      success: false,
+      error: error?.message || 'Failed to initiate subscription checkout',
     });
   }
 });

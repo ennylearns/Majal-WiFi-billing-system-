@@ -234,4 +234,95 @@ describe('httpTransport', () => {
     expect(storageBacking.snapshot()).toEqual({})
     expect(listener).toHaveBeenCalled()
   })
+
+  it('signs up a new operator, persists session immediately, and exposes authenticated snapshot', async () => {
+    const operatorUser = makeUser({
+      id: 'op-user-1',
+      email: 'owner@campus.ng',
+      role: 'OPERATOR',
+      operatorId: 'op-1',
+    })
+    const { transport, requests } = createStubHttpTransport(async ({ method, url }) => {
+      if (method === 'POST' && url === '/auth/operator/signup') {
+        return {
+          status: 201,
+          data: {
+            success: true,
+            data: {
+              user: operatorUser,
+              operator: {
+                id: 'op-1',
+                name: 'Campus WiFi',
+                slug: 'campus-wifi',
+                subscriptionStatus: 'TRIAL',
+                trialEndsAt: '2026-06-08T00:00:00.000Z',
+              },
+              token: 'jwt-signup-1',
+            },
+          },
+        }
+      }
+      return { status: 404, data: { error: 'Not found' } }
+    })
+
+    const { authModule, storageBacking } = createWiredAdminAuth(transport, {}, 1_700_000_000_000)
+    await authModule.initialize()
+
+    const outcome = await authModule.signup({
+      businessName: 'Campus WiFi',
+      email: 'owner@campus.ng',
+      phone: '+2348012345678',
+      password: 'password123',
+    })
+
+    expect(outcome).toEqual({ success: true })
+    expect(requests[0]).toMatchObject({
+      method: 'POST',
+      url: '/auth/operator/signup',
+    })
+    expect(authModule.getToken()).toBe('jwt-signup-1')
+    expect(authModule.getSnapshot()).toEqual({
+      user: operatorUser,
+      loading: false,
+      isAuthenticated: true,
+      isAdmin: true,
+    })
+    expect(storageBacking.snapshot().auth_token).toBe('jwt-signup-1')
+  })
+
+  it('sends forgot-password and reset-password requests unauthenticated and surfaces errors', async () => {
+    const { transport, requests } = createStubHttpTransport(async ({ method, url, data }) => {
+      if (method === 'POST' && url === '/auth/forgot-password') {
+        return {
+          status: 200,
+          data: { success: true, message: 'Reset link sent' },
+        }
+      }
+      if (method === 'POST' && url === '/auth/reset-password') {
+        const body = data as { token?: string }
+        if (body?.token === 'expired') {
+          return { status: 400, data: { success: false, error: 'Invalid or expired reset token' } }
+        }
+        return { status: 200, data: { success: true, message: 'Password reset successful' } }
+      }
+      return { status: 404, data: { error: 'Not found' } }
+    })
+
+    const { authModule } = createWiredAdminAuth(transport)
+    await authModule.initialize()
+
+    const forgotRes = await authModule.forgotPassword('owner@campus.ng')
+    expect(forgotRes).toEqual({ success: true, message: 'Reset link sent' })
+
+    const badReset = await authModule.resetPassword('expired', 'newPass123')
+    expect(badReset).toEqual({ success: false, error: 'Invalid or expired reset token' })
+
+    const goodReset = await authModule.resetPassword('valid-token', 'newPass123')
+    expect(goodReset).toEqual({ success: true, message: 'Password reset successful' })
+    expect(requests.map((r) => r.url)).toEqual([
+      '/auth/forgot-password',
+      '/auth/reset-password',
+      '/auth/reset-password',
+    ])
+  })
 })
