@@ -10,6 +10,7 @@ import adminRoutes from './routes/admin';
 import publicRoutes from './routes/public';
 import paymentRoutes from './routes/payments';
 import billingRoutes from './routes/billing';
+import platformRoutes from './routes/platform';
 
 import { errorHandler } from './middleware/errorHandler';
 import sessionService from './services/sessionService';
@@ -48,6 +49,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/public', publicRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/billing', billingRoutes);
+app.use('/api/platform', platformRoutes);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'OK', timestamp: new Date().toISOString() });

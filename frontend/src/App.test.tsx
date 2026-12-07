@@ -564,4 +564,77 @@ describe('Admin Auth App Integration', () => {
       expect(screen.getByRole('button', { name: /renew ₦8,000 \/ 30 days/i })).toBeInTheDocument()
     })
   })
+
+  it('hides /admin/operators tab from OPERATOR and shows it only to PLATFORM_ADMIN', async () => {
+    const operatorUser = makeUser({ role: 'OPERATOR', operatorId: 'op-1' })
+    const operatorHarness = createAppHarness({
+      initialStorage: {
+        token: 'op-token',
+        userJson: JSON.stringify(operatorUser),
+        lastVerifiedRaw: String(NOW_MS),
+      },
+    })
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/admin']}>
+        <App authModule={operatorHarness.authModule} />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: /^overview$/i })).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('link', { name: /^operators$/i })).not.toBeInTheDocument()
+    unmount()
+
+    const platformUser = makeUser({ role: 'PLATFORM_ADMIN', operatorId: null })
+    const platformHarness = createAppHarness({
+      initialStorage: {
+        token: 'platform-token',
+        userJson: JSON.stringify(platformUser),
+        lastVerifiedRaw: String(NOW_MS),
+      },
+      responder: async (request) => {
+        if (request.method === 'GET' && request.url === '/platform/operators') {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: [
+                {
+                  id: 'op-1',
+                  name: 'Majal ISP',
+                  slug: 'majal',
+                  billingExempt: true,
+                  maxRouters: 5,
+                  routerCount: 1,
+                  subscriptionStatus: 'EXEMPT',
+                  rawSubscriptionStatus: 'ACTIVE',
+                  trialEndsAt: null,
+                  subscriptionExpiresAt: null,
+                  graceEndsAt: null,
+                  expiryDate: null,
+                  totalPaymentVolume: 12000,
+                  createdAt: '2026-06-01T00:00:00.000Z',
+                  updatedAt: '2026-06-01T00:00:00.000Z',
+                },
+              ],
+            },
+          }
+        }
+        return platformHarness.defaultResponder(request)
+      },
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/admin/operators']}>
+        <App authModule={platformHarness.authModule} />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: /^operators$/i })).toBeInTheDocument()
+      expect(screen.getByText('Majal ISP')).toBeInTheDocument()
+    })
+  })
 })

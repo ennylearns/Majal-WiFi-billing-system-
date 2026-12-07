@@ -357,3 +357,21 @@ export interface BillingCheckoutResult {
   amount: number
   periodDays: number
 }
+
+export interface PlatformOperator {
+  id: string
+  name: string
+  slug: string
+  billingExempt: boolean
+  maxRouters: number
+  routerCount: number
+  subscriptionStatus: SubscriptionStatus
+  rawSubscriptionStatus: string
+  trialEndsAt: string | null
+  subscriptionExpiresAt: string | null
+  graceEndsAt: string | null
+  expiryDate: string | null
+  totalPaymentVolume: number
+  createdAt: string
+  updatedAt: string
+}

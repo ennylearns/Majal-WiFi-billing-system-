@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom'
+import { Routes, Route, Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import {
+  Building2,
   LayoutGrid,
   Users,
   Tag,
@@ -28,6 +29,7 @@ import SessionsManagement from '../components/SessionsManagement'
 import PaymentsManagement from '../components/PaymentsManagement'
 import SettingsPage from '../components/SettingsPage'
 import RoutersManagement from '../components/RoutersManagement'
+import PlatformOperatorsManagement from '../components/PlatformOperatorsManagement'
 import { MajalLogo } from '../components/MajalLogo'
 
 interface NavItem {
@@ -49,7 +51,11 @@ const INFRA_NAV: NavItem[] = [
   { name: 'Settings', href: '/admin/settings', icon: Settings },
 ]
 
-const ALL_NAV = [...PRIMARY_NAV, ...INFRA_NAV]
+const PLATFORM_NAV: NavItem[] = [
+  { name: 'Operators', href: '/admin/operators', icon: Building2 },
+]
+
+const ALL_NAV = [...PRIMARY_NAV, ...INFRA_NAV, ...PLATFORM_NAV]
 
 function isNavActive(pathname: string, href: string): boolean {
   const currentPath = pathname.replace(/\/+$/, '') || '/'
@@ -216,6 +222,12 @@ const AdminDashboard: React.FC = () => {
             {PRIMARY_NAV.map(renderNavLink)}
             <div className="my-2 h-px bg-admin-border mx-1" />
             {INFRA_NAV.map(renderNavLink)}
+            {user?.role === 'PLATFORM_ADMIN' && (
+              <>
+                <div className="my-2 h-px bg-admin-border mx-1" />
+                {PLATFORM_NAV.map(renderNavLink)}
+              </>
+            )}
           </nav>
         </div>
 
@@ -317,6 +329,16 @@ const AdminDashboard: React.FC = () => {
               <Route path="/payments" element={<PaymentsManagement />} />
               <Route path="/routers" element={<RoutersManagement />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route
+                path="/operators"
+                element={
+                  user?.role === 'PLATFORM_ADMIN' ? (
+                    <PlatformOperatorsManagement />
+                  ) : (
+                    <Navigate to="/admin" replace />
+                  )
+                }
+              />
             </Routes>
           </div>
         </main>

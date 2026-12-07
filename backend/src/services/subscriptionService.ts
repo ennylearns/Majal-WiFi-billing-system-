@@ -108,11 +108,11 @@ export class SubscriptionService {
     >,
     now: Date = this.clock.now()
   ): EffectiveSubscriptionStatus {
-    if (operator.billingExempt) {
-      return 'EXEMPT';
-    }
     if (operator.subscriptionStatus === 'SUSPENDED') {
       return 'SUSPENDED';
+    }
+    if (operator.billingExempt) {
+      return 'EXEMPT';
     }
 
     const activeUntil = operator.subscriptionExpiresAt ?? operator.trialEndsAt;
@@ -387,6 +387,125 @@ export class SubscriptionService {
     });
 
     return { alreadyProcessed: false, operatorId: operator.id };
+  }
+
+  async grantDays(operatorId: string, days: number) {
+    const operator = await this.prisma.operator.findUnique({
+      where: { id: operatorId },
+      select: {
+        id: true,
+        trialEndsAt: true,
+        subscriptionExpiresAt: true,
+      },
+    });
+    if (!operator) {
+      throw new OperatorNotFoundError();
+    }
+
+    const now = this.clock.now();
+    const currentExpiry = operator.subscriptionExpiresAt ?? operator.trialEndsAt;
+    const baseDate =
+      currentExpiry && new Date(currentExpiry).getTime() > now.getTime()
+        ? new Date(currentExpiry)
+        : now;
+    const newExpiresAt = addDays(baseDate, days);
+
+    return this.prisma.operator.update({
+      where: { id: operator.id },
+      data: {
+        subscriptionStatus: 'ACTIVE',
+        subscriptionExpiresAt: newExpiresAt,
+        graceEndsAt: null,
+        reminderMilestonesSent: [],
+      },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        billingExempt: true,
+        maxRouters: true,
+        subscriptionStatus: true,
+        trialEndsAt: true,
+        subscriptionExpiresAt: true,
+        graceEndsAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  }
+
+  async suspendOperator(operatorId: string) {
+    const operator = await this.prisma.operator.findUnique({
+      where: { id: operatorId },
+      select: { id: true },
+    });
+    if (!operator) {
+      throw new OperatorNotFoundError();
+    }
+
+    return this.prisma.operator.update({
+      where: { id: operator.id },
+      data: { subscriptionStatus: 'SUSPENDED' },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        billingExempt: true,
+        maxRouters: true,
+        subscriptionStatus: true,
+        trialEndsAt: true,
+        subscriptionExpiresAt: true,
+        graceEndsAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  }
+
+  async unsuspendOperator(operatorId: string) {
+    const operator = await this.prisma.operator.findUnique({
+      where: { id: operatorId },
+      select: {
+        id: true,
+        billingExempt: true,
+        subscriptionStatus: true,
+        trialEndsAt: true,
+        subscriptionExpiresAt: true,
+        graceEndsAt: true,
+      },
+    });
+    if (!operator) {
+      throw new OperatorNotFoundError();
+    }
+
+    const restoredStatus = this.evaluateStatus(
+      {
+        ...operator,
+        billingExempt: false,
+        subscriptionStatus: operator.subscriptionExpiresAt ? 'ACTIVE' : 'TRIAL',
+      },
+      this.clock.now()
+    );
+
+    return this.prisma.operator.update({
+      where: { id: operator.id },
+      data: {
+        subscriptionStatus: restoredStatus === 'EXEMPT' ? 'ACTIVE' : restoredStatus,
+      },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        billingExempt: true,
+        maxRouters: true,
+        subscriptionStatus: true,
+        trialEndsAt: true,
+        subscriptionExpiresAt: true,
+        graceEndsAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
   }
 
   async runSubscriptionSweep(): Promise<{

@@ -8,6 +8,7 @@ import type {
   Payment,
   PaymentGatewaySettings,
   Plan,
+  PlatformOperator,
   Router,
   Session,
   TestPaymentGatewayResult,
@@ -68,6 +69,21 @@ export interface AdminEndpoints {
   ): Promise<TestPaymentGatewayResult>
   getBillingSummary(): Promise<OperatorBillingSummary>
   initiateBillingCheckout(): Promise<BillingCheckoutResult>
+  getPlatformOperators(): Promise<PlatformOperator[]>
+  toggleOperatorBillingExempt(
+    operatorId: string,
+    billingExempt: boolean
+  ): Promise<PlatformOperator>
+  grantOperatorSubscriptionDays(
+    operatorId: string,
+    days: number
+  ): Promise<PlatformOperator>
+  updateOperatorMaxRouters(
+    operatorId: string,
+    maxRouters: number
+  ): Promise<PlatformOperator>
+  suspendOperator(operatorId: string): Promise<PlatformOperator>
+  unsuspendOperator(operatorId: string): Promise<PlatformOperator>
 }
 
 interface ActionEnvelope {
@@ -297,6 +313,63 @@ export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
         url: '/admin/billing/checkout',
         authenticated: true,
         fallbackMessage: 'Failed to initiate subscription checkout',
+      })
+    },
+
+    getPlatformOperators() {
+      return client.requestList<PlatformOperator>({
+        method: 'GET',
+        url: '/platform/operators',
+        authenticated: true,
+        fallbackMessage: 'Failed to load platform operators',
+      })
+    },
+
+    toggleOperatorBillingExempt(operatorId, billingExempt) {
+      return client.requestObject<PlatformOperator>({
+        method: 'PATCH',
+        url: `/platform/operators/${encodeURIComponent(operatorId)}/billing-exempt`,
+        data: { billingExempt },
+        authenticated: true,
+        fallbackMessage: 'Failed to update billing exemption',
+      })
+    },
+
+    grantOperatorSubscriptionDays(operatorId, days) {
+      return client.requestObject<PlatformOperator>({
+        method: 'POST',
+        url: `/platform/operators/${encodeURIComponent(operatorId)}/grant-days`,
+        data: { days },
+        authenticated: true,
+        fallbackMessage: 'Failed to grant subscription days',
+      })
+    },
+
+    updateOperatorMaxRouters(operatorId, maxRouters) {
+      return client.requestObject<PlatformOperator>({
+        method: 'PATCH',
+        url: `/platform/operators/${encodeURIComponent(operatorId)}/max-routers`,
+        data: { maxRouters },
+        authenticated: true,
+        fallbackMessage: 'Failed to update router cap',
+      })
+    },
+
+    suspendOperator(operatorId) {
+      return client.requestObject<PlatformOperator>({
+        method: 'POST',
+        url: `/platform/operators/${encodeURIComponent(operatorId)}/suspend`,
+        authenticated: true,
+        fallbackMessage: 'Failed to suspend operator',
+      })
+    },
+
+    unsuspendOperator(operatorId) {
+      return client.requestObject<PlatformOperator>({
+        method: 'POST',
+        url: `/platform/operators/${encodeURIComponent(operatorId)}/unsuspend`,
+        authenticated: true,
+        fallbackMessage: 'Failed to unsuspend operator',
       })
     },
   }
