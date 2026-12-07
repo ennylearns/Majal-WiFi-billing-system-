@@ -67,6 +67,10 @@ const CustomerPortal: React.FC = () => {
     (branding?.freeTrialEnabled ?? true) && trialStatus?.freeTrialEnabled !== false
   const trialDurationMinutes =
     branding?.freeTrialDurationMinutes ?? trialStatus?.durationMinutes ?? 10
+  const isServiceUnavailable =
+    Boolean(branding?.serviceUnavailable) ||
+    branding?.subscriptionStatus === 'SOFT_LOCKED' ||
+    branding?.subscriptionStatus === 'SUSPENDED'
 
   const formatExpiry = (dateStr?: string) => {
     if (!dateStr) return 'Active'
@@ -254,6 +258,16 @@ const CustomerPortal: React.FC = () => {
             <p className="text-sm font-medium text-admin-text">Portal not found</p>
             <p className="text-xs text-admin-text-muted">
               This WiFi portal link is invalid or no longer active.
+            </p>
+          </div>
+        ) : isServiceUnavailable ? (
+          <div className="py-8 px-5 rounded-[10px] bg-admin-surface border border-admin-border text-center space-y-2">
+            <AlertTriangle className="w-6 h-6 text-admin-warning mx-auto" />
+            <p className="text-sm font-semibold text-admin-text">
+              Service temporarily unavailable
+            </p>
+            <p className="text-xs text-admin-text-muted">
+              New plan purchases are currently paused. Existing active WiFi sessions remain unaffected.
             </p>
           </div>
         ) : loadingData ? (

@@ -4,6 +4,10 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { prisma as defaultPrisma } from '../database/db';
 import defaultEmailSender, { EmailSender } from './emailSender';
+import defaultSubscriptionService, {
+  EffectiveSubscriptionStatus,
+  SubscriptionService,
+} from './subscriptionService';
 import defaultSessionService, {
   SessionService,
   UserSessionSummary,
@@ -99,6 +103,7 @@ export interface AdminLoginResult {
     email: string | null;
     role: string;
     operatorId: string | null;
+    subscriptionStatus?: EffectiveSubscriptionStatus;
   };
   token: string;
 }
@@ -133,6 +138,7 @@ export interface UserProfile {
   phone: string;
   role: string;
   operatorId: string | null;
+  subscriptionStatus?: EffectiveSubscriptionStatus;
   createdAt: Date;
 }
 
@@ -348,19 +354,29 @@ export class UserAuthService {
       operatorId: user.operatorId ?? null,
     });
 
+    let subscriptionStatus: EffectiveSubscriptionStatus | undefined;
+    if (user.operatorId) {
+      const subService =
+        this.prisma === defaultPrisma
+          ? defaultSubscriptionService
+          : new SubscriptionService(this.prisma);
+      subscriptionStatus = await subService.getEffectiveStatus(user.operatorId).catch(() => undefined);
+    }
+
     return {
       user: {
         id: user.id,
         email: user.email,
         role: user.role,
         operatorId: user.operatorId ?? null,
+        ...(subscriptionStatus ? { subscriptionStatus } : {}),
       },
       token,
     };
   }
 
   async getProfile(userId: string): Promise<UserProfile | null> {
-    return this.prisma.user.findUnique({
+    const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
         id: true,
@@ -371,6 +387,23 @@ export class UserAuthService {
         createdAt: true,
       },
     });
+    if (!user) {
+      return null;
+    }
+
+    let subscriptionStatus: EffectiveSubscriptionStatus | undefined;
+    if (user.operatorId) {
+      const subService =
+        this.prisma === defaultPrisma
+          ? defaultSubscriptionService
+          : new SubscriptionService(this.prisma);
+      subscriptionStatus = await subService.getEffectiveStatus(user.operatorId).catch(() => undefined);
+    }
+
+    return {
+      ...user,
+      ...(subscriptionStatus ? { subscriptionStatus } : {}),
+    };
   }
 
   async listUsers(input: ListUsersInput = {}): Promise<ListUsersResult> {

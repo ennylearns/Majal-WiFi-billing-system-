@@ -567,6 +567,15 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
   }
 
   async function initiatePaymentForPlan(plan: Plan, contact: { phone: string; email: string }) {
+    if (
+      snapshot.branding?.serviceUnavailable ||
+      snapshot.branding?.subscriptionStatus === 'SOFT_LOCKED' ||
+      snapshot.branding?.subscriptionStatus === 'SUSPENDED'
+    ) {
+      commit({ checkout: { phase: 'failed', message: 'Service temporarily unavailable' } })
+      deps.notifier({ level: 'error', message: 'Service temporarily unavailable' })
+      return
+    }
     cancelFulfillmentPolling()
     const opGeneration = pollGeneration
     const macAddress = readMacParam(latestQuery) ?? undefined

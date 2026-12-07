@@ -148,6 +148,13 @@ export class RouterInactiveError extends Error {
   }
 }
 
+export class RouterLimitReachedError extends Error {
+  constructor(message = 'Router limit reached') {
+    super(message);
+    this.name = 'RouterLimitReachedError';
+  }
+}
+
 export class HotspotValidationError extends Error {
   constructor(message: string) {
     super(message);
@@ -311,6 +318,24 @@ export class RouterService {
   }
 
   async createRouter(data: CreateRouterInput): Promise<Router> {
+    const operator =
+      this.prisma.operator && typeof this.prisma.operator.findUnique === 'function'
+        ? await this.prisma.operator.findUnique({
+            where: { id: data.operatorId },
+            select: { id: true, maxRouters: true },
+          })
+        : null;
+    if (operator) {
+      const existingCount = await this.prisma.router.count({
+        where: { operatorId: data.operatorId },
+      });
+      if (existingCount >= operator.maxRouters) {
+        throw new RouterLimitReachedError(
+          `Router limit reached (${operator.maxRouters} routers max). Contact support or upgrade to add more routers.`
+        );
+      }
+    }
+
     const username: string =
       data.username || `router_${crypto.randomBytes(4).toString('hex')}`;
     const password: string =

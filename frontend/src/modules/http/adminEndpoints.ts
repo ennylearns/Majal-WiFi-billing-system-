@@ -1,8 +1,10 @@
 import type {
+  BillingCheckoutResult,
   DashboardStats,
   HealthCheckResponse,
   MacBinding,
   OnboardingStatus,
+  OperatorBillingSummary,
   Payment,
   PaymentGatewaySettings,
   Plan,
@@ -64,6 +66,8 @@ export interface AdminEndpoints {
   testPaymentGatewayConnection(
     payload?: Partial<UpdatePaymentGatewayPayload>
   ): Promise<TestPaymentGatewayResult>
+  getBillingSummary(): Promise<OperatorBillingSummary>
+  initiateBillingCheckout(): Promise<BillingCheckoutResult>
 }
 
 interface ActionEnvelope {
@@ -275,6 +279,24 @@ export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
         data: payload ?? {},
         authenticated: true,
         fallbackMessage: 'Gateway connection test failed',
+      })
+    },
+
+    getBillingSummary() {
+      return client.requestObject<OperatorBillingSummary>({
+        method: 'GET',
+        url: '/admin/billing',
+        authenticated: true,
+        fallbackMessage: 'Failed to load billing summary',
+      })
+    },
+
+    initiateBillingCheckout() {
+      return client.requestObject<BillingCheckoutResult>({
+        method: 'POST',
+        url: '/admin/billing/checkout',
+        authenticated: true,
+        fallbackMessage: 'Failed to initiate subscription checkout',
       })
     },
   }

@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { body, validationResult } from 'express-validator';
 import defaultPaymentService, {
   CrossTenantWebhookError,
+  OperatorSubscriptionLockedError,
   PaymentService,
 } from '../services/paymentService';
 import {
@@ -61,6 +62,13 @@ router.post(
         access_code: result.access_code,
       });
     } catch (error: any) {
+      if (error instanceof OperatorSubscriptionLockedError) {
+        return res.status(503).json({
+          success: false,
+          code: 'SERVICE_UNAVAILABLE',
+          error: error.message,
+        });
+      }
       if (error instanceof GatewayNotConfiguredError) {
         return res.status(400).json({
           success: false,

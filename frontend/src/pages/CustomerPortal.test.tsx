@@ -341,4 +341,24 @@ describe('CustomerPortal UI wiring', () => {
     renderPortal({ portalNotFound: true })
     expect(screen.getByText('Portal not found')).toBeInTheDocument()
   })
+
+  it('displays "Service temporarily unavailable" and pauses new purchases when operator is soft-locked', () => {
+    const state = renderPortal({
+      branding: {
+        id: 'op-1',
+        name: 'Locked WiFi',
+        slug: 'locked-wifi',
+        logoUrl: null,
+        supportPhone: null,
+        freeTrialEnabled: true,
+        freeTrialDurationMinutes: 10,
+        subscriptionStatus: 'SOFT_LOCKED',
+        serviceUnavailable: true,
+      },
+    })
+
+    expect(screen.getByText(/Service temporarily unavailable/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Pay/i })).not.toBeInTheDocument()
+    expect(state.pay).not.toHaveBeenCalled()
+  })
 })

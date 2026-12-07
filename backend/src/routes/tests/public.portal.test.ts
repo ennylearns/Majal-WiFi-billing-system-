@@ -152,6 +152,8 @@ describe('Public Portal Bootstrap & Free Trial Config - /api/public', () => {
       supportPhone: '+2348011111111',
       freeTrialEnabled: true,
       freeTrialDurationMinutes: 25,
+      subscriptionStatus: 'TRIAL',
+      serviceUnavailable: false,
     });
     assert.equal(body.data.routers.length, 1);
     assert.equal(body.data.routers[0].id, routerAId);

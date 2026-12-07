@@ -118,6 +118,7 @@ describe('Auth Router & Middleware - Integration Tests', () => {
         email: 'admin@majal.test',
         role: 'OPERATOR',
         operatorId: op.id,
+        subscriptionStatus: 'TRIAL',
       });
       assert.equal(typeof body.data.token, 'string');
       const decoded = jwt.verify(body.data.token, TEST_SECRET) as jwt.JwtPayload;

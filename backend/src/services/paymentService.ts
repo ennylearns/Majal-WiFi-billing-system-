@@ -13,6 +13,7 @@ import sessionServiceInstance, {
   normalizeMac,
 } from './sessionService';
 import { prisma as defaultPrisma } from '../database/db';
+import defaultSubscriptionService, { SubscriptionService } from './subscriptionService';
 
 interface ResolvedUser {
   id: string;
@@ -89,23 +90,37 @@ export class CrossTenantWebhookError extends Error {
   }
 }
 
+export class OperatorSubscriptionLockedError extends Error {
+  constructor(message = 'Service temporarily unavailable') {
+    super(message);
+    this.name = 'OperatorSubscriptionLockedError';
+  }
+}
+
 export class PaymentService {
   private prisma: PrismaClient;
   private gatewayInstance?: PaymentGateway;
   private gatewayResolver: GatewayResolver;
   private sessionService: SessionServiceLike;
+  private subscriptionService: SubscriptionService;
   private inFlightFulfillments = new Map<string, Promise<FulfillPaymentResult>>();
 
   constructor(
     prismaClient: PrismaClient = defaultPrisma,
     gateway?: PaymentGateway,
     sessionService: SessionServiceLike = sessionServiceInstance,
-    gatewayResolver?: GatewayResolver
+    gatewayResolver?: GatewayResolver,
+    subscriptionService?: SubscriptionService
   ) {
     this.prisma = prismaClient;
     this.gatewayInstance = gateway;
     this.sessionService = sessionService;
     this.gatewayResolver = gatewayResolver ?? new GatewayResolver(prismaClient);
+    this.subscriptionService =
+      subscriptionService ??
+      (prismaClient === defaultPrisma
+        ? defaultSubscriptionService
+        : new SubscriptionService(prismaClient));
   }
 
   private get gateway(): PaymentGateway {
@@ -141,6 +156,11 @@ export class PaymentService {
     const plan = await this.prisma.plan.findUnique({ where: { id: planId } });
     if (!plan || !(plan as any).isActive) {
       throw new Error('Plan not found or inactive');
+    }
+
+    const paused = await this.subscriptionService.isPortalPaused(plan.operatorId);
+    if (paused) {
+      throw new OperatorSubscriptionLockedError('Service temporarily unavailable');
     }
 
     const { provider, gateway } = await this.resolveGatewayForOperator(plan.operatorId);

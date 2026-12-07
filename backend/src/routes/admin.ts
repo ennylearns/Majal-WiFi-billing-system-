@@ -6,6 +6,7 @@ import { body, validationResult } from 'express-validator';
 import defaultSessionService, { SessionNotFoundError, SessionService } from '../services/sessionService';
 import defaultRouterService, {
   HotspotValidationError,
+  RouterLimitReachedError,
   RouterNotFoundError,
   RouterService,
 } from '../services/routerService';
@@ -24,6 +25,11 @@ import defaultLogoStorage, {
   MAX_LOGO_SIZE_BYTES,
   normalizeLogoMimeType,
 } from '../services/logoStorage';
+import defaultSubscriptionService, {
+  isLockedSubscriptionStatus,
+  OperatorNotFoundError,
+  SubscriptionService,
+} from '../services/subscriptionService';
 
 export interface AdminRouterDeps {
   prisma?: PrismaClient;
@@ -34,6 +40,7 @@ export interface AdminRouterDeps {
   userAuthService?: UserAuthService;
   gatewayResolver?: GatewayResolver;
   logoStorage?: LogoStorage;
+  subscriptionService?: SubscriptionService;
   authenticateToken?: RequestHandler;
 }
 
@@ -53,6 +60,9 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
     deps.gatewayResolver ??
     (deps.prisma ? new GatewayResolver(prisma) : defaultGatewayResolver);
   const logoStorage = deps.logoStorage ?? defaultLogoStorage;
+  const subscriptionService =
+    deps.subscriptionService ??
+    (deps.prisma ? new SubscriptionService(prisma) : defaultSubscriptionService);
   const authenticate = deps.authenticateToken ?? createAuthenticateToken(userAuthService);
 
   const router = express.Router();
@@ -84,6 +94,32 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
       return res.status(403).json({ success: false, error: 'Operator tenant assignment required' });
     }
     next();
+  });
+
+  router.use(async (req: AuthRequest, res: Response, next) => {
+    if (req.user?.role !== 'OPERATOR' || !req.user.operatorId) {
+      return next();
+    }
+    if (req.path === '/billing' || req.path.startsWith('/billing/')) {
+      return next();
+    }
+    try {
+      const effectiveStatus = await subscriptionService.getEffectiveStatus(req.user.operatorId);
+      if (isLockedSubscriptionStatus(effectiveStatus)) {
+        return res.status(402).json({
+          success: false,
+          code: 'SUBSCRIPTION_LOCKED',
+          subscriptionStatus: effectiveStatus,
+          error: 'Subscription expired. Renew to restore dashboard access.',
+        });
+      }
+      next();
+    } catch (error) {
+      if (error instanceof OperatorNotFoundError) {
+        return res.status(404).json({ success: false, error: 'Operator not found' });
+      }
+      next(error);
+    }
   });
 
 router.get('/health', async (req: AuthRequest, res: Response) => {
@@ -600,6 +636,13 @@ router.post('/routers', [
 
     res.status(201).json({ success: true, data: routerRecord });
   } catch (error) {
+    if (error instanceof RouterLimitReachedError) {
+      return res.status(403).json({
+        success: false,
+        code: 'ROUTER_LIMIT_REACHED',
+        error: error.message,
+      });
+    }
     res.status(500).json({ success: false, error: 'Failed to create router' });
   }
 });
@@ -971,6 +1014,47 @@ router.post('/settings/payment-gateway/test', async (req: AuthRequest, res: Resp
     return res.status(400).json({
       success: false,
       error: error?.message || 'Gateway connection test failed',
+    });
+  }
+});
+
+router.get('/billing', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator context required' });
+    }
+    const summary = await subscriptionService.getBillingSummary(operatorId);
+    return res.json({ success: true, data: summary });
+  } catch (error: any) {
+    if (error instanceof OperatorNotFoundError) {
+      return res.status(404).json({ success: false, error: error.message });
+    }
+    return res.status(500).json({
+      success: false,
+      error: error?.message || 'Failed to load billing summary',
+    });
+  }
+});
+
+router.post('/billing/checkout', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator context required' });
+    }
+    const checkout = await subscriptionService.initiateCheckout(
+      operatorId,
+      req.user?.email ?? undefined
+    );
+    return res.json({ success: true, data: checkout });
+  } catch (error: any) {
+    if (error instanceof OperatorNotFoundError) {
+      return res.status(404).json({ success: false, error: error.message });
+    }
+    return res.status(500).json({
+      success: false,
+      error: error?.message || 'Failed to initiate subscription checkout',
     });
   }
 });

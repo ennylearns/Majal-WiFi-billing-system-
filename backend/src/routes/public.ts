@@ -10,6 +10,10 @@ import defaultSessionService, {
 } from '../services/sessionService';
 import defaultPaymentsRouter, { createPaymentsRouter } from './payments';
 import { PaymentService } from '../services/paymentService';
+import defaultSubscriptionService, {
+  isLockedSubscriptionStatus,
+  SubscriptionService,
+} from '../services/subscriptionService';
 import defaultRouterService, {
   ProvisioningTokenError,
   RouterInactiveError,
@@ -24,11 +28,16 @@ export interface PublicRouterDeps {
   paymentService?: PaymentService;
   paymentsRouter?: express.Router;
   routerService?: RouterService;
+  subscriptionService?: SubscriptionService;
 }
 
 export function createPublicRouter(deps: PublicRouterDeps = {}) {
   const prisma = deps.prisma ?? defaultPrisma;
-  const sessionService = deps.sessionService ?? defaultSessionService;
+  const sessionService =
+    deps.sessionService ?? (deps.prisma ? new SessionService(prisma) : defaultSessionService);
+  const subscriptionService =
+    deps.subscriptionService ??
+    (deps.prisma ? new SubscriptionService(prisma) : defaultSubscriptionService);
   const routerService =
     deps.routerService ??
     (deps.prisma
@@ -42,10 +51,11 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
       : defaultRouterService);
   const paymentsRouter =
     deps.paymentsRouter ??
-    (deps.paymentService || deps.prisma || deps.sessionService
+    (deps.paymentService || deps.prisma || deps.sessionService || deps.subscriptionService
       ? createPaymentsRouter({
           paymentService:
-            deps.paymentService ?? new PaymentService(prisma, undefined, sessionService),
+            deps.paymentService ??
+            new PaymentService(prisma, undefined, sessionService, undefined, subscriptionService),
           prisma,
         })
       : defaultPaymentsRouter);
@@ -165,9 +175,19 @@ const PUBLIC_OPERATOR_SELECT = {
   supportPhone: true,
   freeTrialEnabled: true,
   freeTrialDurationMinutes: true,
+  billingExempt: true,
+  subscriptionStatus: true,
+  trialEndsAt: true,
+  subscriptionExpiresAt: true,
+  graceEndsAt: true,
 };
 
-async function handlePortalBootstrap(req: Request, res: Response, prisma: PrismaClient) {
+async function handlePortalBootstrap(
+  req: Request,
+  res: Response,
+  prisma: PrismaClient,
+  subscriptionService: SubscriptionService
+) {
   try {
     const rawSlug =
       typeof req.params.slug === 'string'
@@ -251,10 +271,23 @@ async function handlePortalBootstrap(req: Request, res: Response, prisma: Prisma
       }),
     ]);
 
+    const evaluatedStatus = subscriptionService.evaluateStatus(operator!);
+    const serviceUnavailable = isLockedSubscriptionStatus(evaluatedStatus);
+
     return res.json({
       success: true,
       data: {
-        operator,
+        operator: {
+          id: operator!.id,
+          name: operator!.name,
+          slug: operator!.slug,
+          logoUrl: operator!.logoUrl,
+          supportPhone: operator!.supportPhone,
+          freeTrialEnabled: operator!.freeTrialEnabled,
+          freeTrialDurationMinutes: operator!.freeTrialDurationMinutes,
+          subscriptionStatus: evaluatedStatus,
+          serviceUnavailable,
+        },
         routers,
         plans,
       },
@@ -265,11 +298,11 @@ async function handlePortalBootstrap(req: Request, res: Response, prisma: Prisma
 }
 
 router.get('/portal', async (req: Request, res: Response) => {
-  return handlePortalBootstrap(req, res, prisma);
+  return handlePortalBootstrap(req, res, prisma, subscriptionService);
 });
 
 router.get('/portal/:slug', async (req: Request, res: Response) => {
-  return handlePortalBootstrap(req, res, prisma);
+  return handlePortalBootstrap(req, res, prisma, subscriptionService);
 });
 
 router.post('/connect', [

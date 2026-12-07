@@ -1,9 +1,18 @@
+export type SubscriptionStatus =
+  | 'EXEMPT'
+  | 'TRIAL'
+  | 'ACTIVE'
+  | 'GRACE'
+  | 'SOFT_LOCKED'
+  | 'SUSPENDED'
+
 export interface User {
   id: string
   operatorId?: string | null
   email?: string
   phone: string
   role: 'CUSTOMER' | 'OPERATOR' | 'PLATFORM_ADMIN' | 'ADMIN' | 'SUPER_ADMIN' | 'TECHNICIAN' | 'SUPPORT'
+  subscriptionStatus?: SubscriptionStatus
   isActive: boolean
   createdAt: string
 }
@@ -223,6 +232,8 @@ export interface PortalBranding {
   supportPhone: string | null
   freeTrialEnabled: boolean
   freeTrialDurationMinutes: number
+  subscriptionStatus?: SubscriptionStatus
+  serviceUnavailable?: boolean
 }
 
 export interface TrialStatus {
@@ -309,4 +320,40 @@ export interface UpdatePaymentGatewayPayload {
 export interface TestPaymentGatewayResult {
   ok: boolean
   message?: string
+}
+
+export interface SubscriptionPaymentRecord {
+  id: string
+  operatorId: string
+  amount: number
+  status: string
+  providerReference?: string | null
+  checkoutUrl?: string | null
+  periodDays: number
+  paidAt?: string | null
+  createdAt: string
+}
+
+export interface OperatorBillingSummary {
+  operatorId: string
+  status: SubscriptionStatus
+  billingExempt: boolean
+  subscriptionStatus: string
+  trialEndsAt: string | null
+  subscriptionExpiresAt: string | null
+  graceEndsAt: string | null
+  routerCount: number
+  maxRouters: number
+  priceNgn: number
+  periodDays: number
+  payments: SubscriptionPaymentRecord[]
+}
+
+export interface BillingCheckoutResult {
+  subscriptionPaymentId: string
+  reference: string
+  accessCode?: string
+  authorizationUrl: string | null
+  amount: number
+  periodDays: number
 }

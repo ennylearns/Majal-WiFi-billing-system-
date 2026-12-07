@@ -33,6 +33,27 @@ function createFakeEndpoints(initial?: Partial<PaymentGatewaySettings>) {
       ok: true,
       message: 'Paystack connection verified',
     }),
+    getBillingSummary: vi.fn().mockResolvedValue({
+      operatorId: 'op-123',
+      status: 'TRIAL',
+      billingExempt: false,
+      subscriptionStatus: 'TRIAL',
+      trialEndsAt: '2026-06-08T00:00:00.000Z',
+      subscriptionExpiresAt: null,
+      graceEndsAt: null,
+      routerCount: 2,
+      maxRouters: 5,
+      priceNgn: 8000,
+      periodDays: 30,
+      payments: [],
+    }),
+    initiateBillingCheckout: vi.fn().mockResolvedValue({
+      subscriptionPaymentId: 'sub-pay-1',
+      reference: 'plat_ref_1',
+      authorizationUrl: 'https://checkout.bachs.io/plat_ref_1',
+      amount: 8000,
+      periodDays: 30,
+    }),
   }
 }
 
@@ -229,5 +250,60 @@ describe('SettingsPage Component', () => {
 
     expect(screen.queryByRole('button', { name: /security/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /database/i })).not.toBeInTheDocument()
+  })
+
+  it('renders Billing tab via ?tab=billing with status badge, router quota, and Renew ₦8,000 / 30 Days checkout', async () => {
+    const { mod } = createFakeSettingsModule()
+    const endpoints = createFakeEndpoints()
+    endpoints.getBillingSummary = vi.fn().mockResolvedValue({
+      operatorId: 'op-123',
+      status: 'SOFT_LOCKED',
+      billingExempt: false,
+      subscriptionStatus: 'SOFT_LOCKED',
+      trialEndsAt: '2026-06-08T00:00:00.000Z',
+      subscriptionExpiresAt: null,
+      graceEndsAt: '2026-06-11T00:00:00.000Z',
+      routerCount: 3,
+      maxRouters: 5,
+      priceNgn: 8000,
+      periodDays: 30,
+      payments: [
+        {
+          id: 'sp-1',
+          operatorId: 'op-123',
+          amount: 8000,
+          status: 'PENDING',
+          providerReference: 'ref_1',
+          periodDays: 30,
+          createdAt: '2026-06-11T10:00:00.000Z',
+        },
+      ],
+    })
+
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+
+    render(
+      <MemoryRouter initialEntries={['/admin/settings?tab=billing']}>
+        <SettingsPage settingsModule={mod} endpoints={endpoints} />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('SOFT_LOCKED')).toBeInTheDocument()
+    expect(screen.getByText('3 / 5')).toBeInTheDocument()
+    expect(screen.getByText(/subscription is soft-locked/i)).toBeInTheDocument()
+
+    const renewBtn = screen.getByRole('button', { name: /renew ₦8,000 \/ 30 days/i })
+    fireEvent.click(renewBtn)
+
+    await waitFor(() => {
+      expect(endpoints.initiateBillingCheckout).toHaveBeenCalled()
+      expect(openSpy).toHaveBeenCalledWith(
+        'https://checkout.bachs.io/plat_ref_1',
+        '_blank',
+        'noopener,noreferrer'
+      )
+    })
+
+    openSpy.mockRestore()
   })
 })

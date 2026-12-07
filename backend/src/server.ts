@@ -9,9 +9,11 @@ import authRoutes from './routes/auth';
 import adminRoutes from './routes/admin';
 import publicRoutes from './routes/public';
 import paymentRoutes from './routes/payments';
+import billingRoutes from './routes/billing';
 
 import { errorHandler } from './middleware/errorHandler';
 import sessionService from './services/sessionService';
+import subscriptionService from './services/subscriptionService';
 
 dotenv.config();
 
@@ -45,6 +47,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/public', publicRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/billing', billingRoutes);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'OK', timestamp: new Date().toISOString() });
@@ -54,6 +57,10 @@ app.use(errorHandler);
 
 cron.schedule('*/5 * * * *', () => {
   void sessionService.cleanupExpiredSessions();
+});
+
+cron.schedule('0 8 * * *', () => {
+  void subscriptionService.runSubscriptionSweep();
 });
 
 app.listen(PORT, () => {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutGrid,
@@ -15,7 +15,7 @@ import {
   PanelLeftOpen,
 } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
-import { getErrorMessage } from '../modules/http'
+import { getErrorMessage, isHttpError } from '../modules/http'
 import { adminEndpoints } from '../runtime'
 import toast from 'react-hot-toast'
 import type { DashboardStats, OnboardingStatus } from '../types'
@@ -63,6 +63,7 @@ const AdminDashboard: React.FC = () => {
   const [stats, setStats] = useState<DashboardStats | null>(null)
   const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null)
   const [statsError, setStatsError] = useState(false)
+  const [subscriptionLocked, setSubscriptionLocked] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const { user, loading: authLoading, logout } = useAuth()
@@ -76,13 +77,7 @@ const AdminDashboard: React.FC = () => {
     }
   }, [])
 
-  useEffect(() => {
-    if (!authLoading && user) {
-      fetchDashboardStats()
-    }
-  }, [authLoading, user])
-
-  const fetchDashboardStats = async (showRefreshing = false) => {
+  const fetchDashboardStats = useCallback(async (showRefreshing = false) => {
     try {
       if (showRefreshing) setRefreshing(true)
       setStatsError(false)
@@ -93,13 +88,38 @@ const AdminDashboard: React.FC = () => {
       setStats(data)
       setOnboarding(onboardingData)
     } catch (error: unknown) {
+      if (
+        isHttpError(error) &&
+        (error.status === 402 ||
+          (typeof error.payload === 'object' &&
+            error.payload !== null &&
+            (error.payload as { code?: string }).code === 'SUBSCRIPTION_LOCKED'))
+      ) {
+        setSubscriptionLocked(true)
+        navigate('/admin/settings?tab=billing', { replace: true })
+        return
+      }
       setStatsError(true)
       toast.error(getErrorMessage(error, 'Failed to load dashboard stats'))
     } finally {
       setLoading(false)
       if (showRefreshing) setRefreshing(false)
     }
-  }
+  }, [navigate])
+
+  useEffect(() => {
+    if (!authLoading && user) {
+      if (user.subscriptionStatus === 'SOFT_LOCKED' || user.subscriptionStatus === 'SUSPENDED') {
+        setSubscriptionLocked(true)
+        setLoading(false)
+        if (!location.pathname.startsWith('/admin/settings')) {
+          navigate('/admin/settings?tab=billing', { replace: true })
+        }
+        return
+      }
+      void fetchDashboardStats()
+    }
+  }, [authLoading, user, location.pathname, navigate, fetchDashboardStats])
 
   const handleLogout = () => {
     logout()
@@ -264,7 +284,21 @@ const AdminDashboard: React.FC = () => {
 
         <main className="min-h-[calc(100vh-3rem)]">
           <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-10 py-8">
-            <OnboardingChecklist status={onboarding} />
+            {subscriptionLocked ? (
+              <div className="mb-6 p-4 rounded-panel bg-admin-danger-bg border border-admin-danger/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-admin-danger">
+                  <span className="font-semibold">Subscription Soft-Locked:</span> Renew your ₦8,000 / 30-day pass to restore dashboard access and captive-portal purchases.
+                </div>
+                <Link
+                  to="/admin/settings?tab=billing"
+                  className="self-start sm:self-auto px-3 py-1.5 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 shrink-0"
+                >
+                  Go to Billing
+                </Link>
+              </div>
+            ) : (
+              <OnboardingChecklist status={onboarding} />
+            )}
             <Routes>
               <Route
                 path="/"
