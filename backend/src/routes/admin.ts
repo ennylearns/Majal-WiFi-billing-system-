@@ -84,6 +84,69 @@ router.get('/health', async (req: AuthRequest, res: Response) => {
   }
 });
 
+router.get('/onboarding', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.json({
+        success: true,
+        data: {
+          gatewayConfigured: true,
+          routerProvisioned: true,
+          planCreated: true,
+          completed: true,
+        },
+      });
+    }
+
+    const [operator, provisionedRouterCount, activePlanCount] = await Promise.all([
+      prisma.operator.findUnique({
+        where: { id: operatorId },
+        select: {
+          slug: true,
+          activePaymentProvider: true,
+          encryptedPaymentConfig: true,
+        },
+      }),
+      prisma.router.count({
+        where: {
+          operatorId,
+          isActive: true,
+          configuredAt: { not: null },
+        },
+      }),
+      prisma.plan.count({
+        where: {
+          operatorId,
+          isActive: true,
+        },
+      }),
+    ]);
+
+    const gatewayConfigured = Boolean(
+      operator?.activePaymentProvider && operator?.encryptedPaymentConfig
+    );
+    const routerProvisioned = provisionedRouterCount > 0;
+    const planCreated = activePlanCount > 0;
+
+    res.json({
+      success: true,
+      data: {
+        gatewayConfigured,
+        routerProvisioned,
+        planCreated,
+        completed: gatewayConfigured && routerProvisioned && planCreated,
+        ...(operator?.slug ? { operatorSlug: operator.slug } : {}),
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({
+      success: false,
+      error: error?.message || 'Failed to load onboarding status',
+    });
+  }
+});
+
 router.get('/dashboard', async (req: AuthRequest, res: Response) => {
   try {
     const operatorId = resolveScopedOperatorId(req);

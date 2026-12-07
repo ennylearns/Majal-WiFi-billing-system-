@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { Navigate, Link, useNavigate } from 'react-router-dom'
 import { AlertCircle, ArrowLeft, Eye, EyeOff, Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAuth } from '../hooks/useAuth'
@@ -92,12 +92,20 @@ const AdminLogin: React.FC = () => {
             </div>
 
             <div>
-              <label
-                htmlFor="password"
-                className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-1.5"
-              >
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="password"
+                  className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary"
+                >
+                  Password
+                </label>
+                <Link
+                  to="/forgot-password"
+                  className="text-[11px] text-admin-text-muted hover:text-admin-text transition-colors"
+                >
+                  Forgot password?
+                </Link>
+              </div>
               <div className="relative">
                 <input
                   id="password"
@@ -137,6 +145,13 @@ const AdminLogin: React.FC = () => {
               <span>{loading ? 'Signing in…' : 'Sign in'}</span>
             </button>
           </form>
+
+          <p className="text-xs text-admin-text-muted text-center">
+            New operator?{' '}
+            <Link to="/signup" className="text-admin-text hover:underline">
+              Start 7-day free trial
+            </Link>
+          </p>
         </div>
 
         <div>

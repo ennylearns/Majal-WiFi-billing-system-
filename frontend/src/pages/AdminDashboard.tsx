@@ -18,9 +18,10 @@ import { useAuth } from '../hooks/useAuth'
 import { getErrorMessage } from '../modules/http'
 import { adminEndpoints } from '../runtime'
 import toast from 'react-hot-toast'
-import type { DashboardStats } from '../types'
+import type { DashboardStats, OnboardingStatus } from '../types'
 
 import DashboardOverview from '../components/DashboardOverview'
+import OnboardingChecklist from '../components/OnboardingChecklist'
 import UsersManagement from '../components/UsersManagement'
 import PlansManagement from '../components/PlansManagement'
 import SessionsManagement from '../components/SessionsManagement'
@@ -60,6 +61,7 @@ const AdminDashboard: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [stats, setStats] = useState<DashboardStats | null>(null)
+  const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null)
   const [statsError, setStatsError] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -84,8 +86,12 @@ const AdminDashboard: React.FC = () => {
     try {
       if (showRefreshing) setRefreshing(true)
       setStatsError(false)
-      const data = await adminEndpoints.getDashboardStats()
+      const [data, onboardingData] = await Promise.all([
+        adminEndpoints.getDashboardStats(),
+        adminEndpoints.getOnboardingStatus?.().catch(() => null) ?? Promise.resolve(null),
+      ])
       setStats(data)
+      setOnboarding(onboardingData)
     } catch (error: unknown) {
       setStatsError(true)
       toast.error(getErrorMessage(error, 'Failed to load dashboard stats'))
@@ -258,6 +264,7 @@ const AdminDashboard: React.FC = () => {
 
         <main className="min-h-[calc(100vh-3rem)]">
           <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-10 py-8">
+            <OnboardingChecklist status={onboarding} />
             <Routes>
               <Route
                 path="/"

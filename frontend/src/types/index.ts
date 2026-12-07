@@ -86,6 +86,14 @@ export interface HealthCheckResponse {
   wireguard: HealthServiceStatus
 }
 
+export interface OnboardingStatus {
+  gatewayConfigured: boolean
+  routerProvisioned: boolean
+  planCreated: boolean
+  completed: boolean
+  operatorSlug?: string
+}
+
 export interface ApiResponse<T> {
   success: boolean
   data?: T

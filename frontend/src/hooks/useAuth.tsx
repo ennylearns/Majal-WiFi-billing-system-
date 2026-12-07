@@ -6,7 +6,12 @@ import React, {
   useMemo,
   useSyncExternalStore,
 } from 'react'
-import type { AdminAuthModule, AdminLoginOutcome } from '../modules/admin-auth'
+import type {
+  AdminAuthActionOutcome,
+  AdminAuthModule,
+  AdminLoginOutcome,
+  OperatorSignupInput,
+} from '../modules/admin-auth'
 import { adminAuth } from '../runtime'
 import type { User } from '../types'
 
@@ -14,6 +19,9 @@ interface AuthContextType {
   user: User | null
   loading: boolean
   login: (email: string, password: string) => Promise<AdminLoginOutcome>
+  signup: (input: OperatorSignupInput) => Promise<AdminLoginOutcome>
+  forgotPassword: (email: string) => Promise<AdminAuthActionOutcome>
+  resetPassword: (token: string, password: string) => Promise<AdminAuthActionOutcome>
   logout: () => void
   isAuthenticated: boolean
   isAdmin: boolean
@@ -45,6 +53,21 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({
     [authModule]
   )
 
+  const signup = useCallback(
+    (input: OperatorSignupInput) => authModule.signup(input),
+    [authModule]
+  )
+
+  const forgotPassword = useCallback(
+    (email: string) => authModule.forgotPassword(email),
+    [authModule]
+  )
+
+  const resetPassword = useCallback(
+    (token: string, password: string) => authModule.resetPassword(token, password),
+    [authModule]
+  )
+
   const logout = useCallback(() => {
     authModule.logout()
   }, [authModule])
@@ -54,11 +77,14 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({
       user: snapshot.user,
       loading: snapshot.loading,
       login,
+      signup,
+      forgotPassword,
+      resetPassword,
       logout,
       isAuthenticated: snapshot.isAuthenticated,
       isAdmin: snapshot.isAdmin,
     }),
-    [snapshot, login, logout]
+    [snapshot, login, signup, forgotPassword, resetPassword, logout]
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

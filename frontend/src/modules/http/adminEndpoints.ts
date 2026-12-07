@@ -2,6 +2,7 @@ import type {
   DashboardStats,
   HealthCheckResponse,
   MacBinding,
+  OnboardingStatus,
   Payment,
   Plan,
   Router,
@@ -52,6 +53,7 @@ export interface AdminEndpoints {
   }): Promise<PaginatedList<Payment>>
   getRouters(): Promise<Router[]>
   getHealth(): Promise<HealthCheckResponse>
+  getOnboardingStatus(): Promise<OnboardingStatus>
 }
 
 interface ActionEnvelope {
@@ -225,6 +227,15 @@ export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
         url: '/admin/health',
         authenticated: true,
         fallbackMessage: 'Failed to fetch system health',
+      })
+    },
+
+    getOnboardingStatus() {
+      return client.requestObject<OnboardingStatus>({
+        method: 'GET',
+        url: '/admin/onboarding',
+        authenticated: true,
+        fallbackMessage: 'Failed to load onboarding status',
       })
     },
   }
