@@ -659,13 +659,6 @@ router.post('/routers/:id/readiness', async (req: AuthRequest, res: Response) =>
   }
 });
 
-    return res.status(400).json({
-      success: false,
-      error: error?.message || 'Gateway connection test failed',
-    });
-  }
-});
-
 const OPERATOR_SETTINGS_SELECT = {
   id: true,
   name: true,
