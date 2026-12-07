@@ -54,7 +54,7 @@ describe('operatorSettingsModule', () => {
     })
 
     expect(mod.getSnapshot().settings).toEqual(updated)
-    expect(notices.at(-1)).toEqual({ level: 'success', message: 'Settings saved' })
+    expect(notices[notices.length - 1]).toEqual({ level: 'success', message: 'Settings saved' })
   })
 
   it('validates logo MIME type and 1MB limit before calling transport', async () => {
