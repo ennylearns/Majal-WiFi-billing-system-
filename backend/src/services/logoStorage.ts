@@ -42,6 +42,7 @@ export interface LogoStorage {
 
 export interface SupabaseLogoStorageOptions {
   supabaseUrl?: string;
+  secretKey?: string;
   serviceRoleKey?: string;
   bucket?: string;
   fetchFn?: typeof fetch;
@@ -49,20 +50,24 @@ export interface SupabaseLogoStorageOptions {
 
 export class SupabaseLogoStorage implements LogoStorage {
   private readonly supabaseUrl: string;
-  private readonly serviceRoleKey: string;
+  private readonly secretKey: string;
   private readonly bucket: string;
   private readonly fetchFn: typeof fetch;
 
   constructor(options: SupabaseLogoStorageOptions = {}) {
     this.supabaseUrl = (options.supabaseUrl ?? process.env.SUPABASE_URL ?? '').replace(/\/+$/, '');
-    this.serviceRoleKey =
-      options.serviceRoleKey ?? process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
+    this.secretKey =
+      options.secretKey ??
+      options.serviceRoleKey ??
+      process.env.SUPABASE_SECRET_KEY ??
+      process.env.SUPABASE_SERVICE_ROLE_KEY ??
+      '';
     this.bucket = options.bucket ?? 'operator-logos';
     this.fetchFn = options.fetchFn ?? fetch;
   }
 
   async uploadLogo(input: LogoUploadInput): Promise<string> {
-    if (!this.supabaseUrl || !this.serviceRoleKey) {
+    if (!this.supabaseUrl || !this.secretKey) {
       throw new Error('Supabase Storage is not configured');
     }
 
@@ -75,14 +80,18 @@ export class SupabaseLogoStorage implements LogoStorage {
     const objectPath = `${input.operatorId}/${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
     const uploadUrl = `${this.supabaseUrl}/storage/v1/object/${this.bucket}/${objectPath}`;
 
+    const headers: Record<string, string> = {
+      apikey: this.secretKey,
+      'Content-Type': normalizedMime,
+      'x-upsert': 'true',
+    };
+    if (!this.secretKey.startsWith('sb_secret_')) {
+      headers.Authorization = `Bearer ${this.secretKey}`;
+    }
+
     const response = await this.fetchFn(uploadUrl, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.serviceRoleKey}`,
-        apikey: this.serviceRoleKey,
-        'Content-Type': normalizedMime,
-        'x-upsert': 'true',
-      },
+      headers,
       body: new Uint8Array(input.buffer),
     });
 

@@ -44,6 +44,33 @@ describe('LogoStorage', () => {
     );
   });
 
+  test('SupabaseLogoStorage uses apikey without Bearer header for sb_secret_ keys', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const mockFetch = async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), init });
+      return new Response(JSON.stringify({ Key: 'operator-logos/op-1/logo.png' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const storage = new SupabaseLogoStorage({
+      supabaseUrl: 'https://demo.supabase.co',
+      secretKey: 'sb_secret_example_123',
+      fetchFn: mockFetch as typeof fetch,
+    });
+
+    await storage.uploadLogo({
+      operatorId: 'op-1',
+      mimeType: 'image/png',
+      buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    });
+
+    const headers = calls[0].init?.headers as Record<string, string>;
+    assert.equal(headers.apikey, 'sb_secret_example_123');
+    assert.equal(headers.Authorization, undefined);
+  });
+
   test('SupabaseLogoStorage throws when configuration is missing', async () => {
     const storage = new SupabaseLogoStorage({
       supabaseUrl: '',
