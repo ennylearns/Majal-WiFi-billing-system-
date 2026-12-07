@@ -388,7 +388,9 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
       [
         ['=dst-host=wifi.majal.test', '=action=allow', '=comment=majal-hotspot'],
         ['=dst-host=api.majal.test', '=action=allow', '=comment=majal-hotspot'],
-        ['=dst-host=*bachs.io*', '=action=allow', '=comment=majal-hotspot'],
+        ['=dst-host=*.paystack.com', '=action=allow', '=comment=majal-hotspot'],
+        ['=dst-host=*.paystack.co', '=action=allow', '=comment=majal-hotspot'],
+        ['=dst-host=*.bachs.io', '=action=allow', '=comment=majal-hotspot'],
       ]
     );
     const fileAdd = findCmds('/file/add')[0];
@@ -447,7 +449,9 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     ]);
     transport.responses.set('/ip/hotspot/walled-garden/print', [
       { '.id': '*WG1', 'dst-host': 'wifi.majal.test', action: 'allow' },
-      { '.id': '*WG2', 'dst-host': '*bachs.io*', action: 'allow' },
+      { '.id': '*WG2', 'dst-host': '*.paystack.com', action: 'allow' },
+      { '.id': '*WG3', 'dst-host': '*.paystack.co', action: 'allow' },
+      { '.id': '*WG4', 'dst-host': '*.bachs.io', action: 'allow' },
     ]);
     transport.responses.set('/file/print', [
       { '.id': '*F1', name: 'hotspot/login.html', contents: 'old' },
@@ -531,7 +535,9 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     ]);
     transport.responses.set('/ip/hotspot/walled-garden/print', [
       { '.id': '*WG1', 'dst-host': 'wifi.majal.test', action: 'allow', disabled: 'true' },
-      { '.id': '*WG2', 'dst-host': '*bachs.io*', action: 'allow', disabled: 'false' },
+      { '.id': '*WG2', 'dst-host': '*.paystack.com', action: 'allow', disabled: 'false' },
+      { '.id': '*WG3', 'dst-host': '*.paystack.co', action: 'allow', disabled: 'false' },
+      { '.id': '*WG4', 'dst-host': '*.bachs.io', action: 'allow', disabled: 'false' },
     ]);
     transport.responses.set('/file/print', [
       { '.id': '*F1', name: 'hotspot/login.html', contents: 'old' },
@@ -595,7 +601,9 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     transport.responses.set('/ip/hotspot/walled-garden/print', [
       { '.id': '*WG1', 'dst-host': 'wifi.majal.test', action: 'allow' },
       { '.id': '*WG2', 'dst-host': 'api.majal.test', action: 'allow' },
-      { '.id': '*WG3', 'dst-host': '*bachs.io*', action: 'allow' },
+      { '.id': '*WG3', 'dst-host': '*.paystack.com', action: 'allow' },
+      { '.id': '*WG4', 'dst-host': '*.paystack.co', action: 'allow' },
+      { '.id': '*WG5', 'dst-host': '*.bachs.io', action: 'allow' },
     ]);
     transport.responses.set('/file/print', [
       {

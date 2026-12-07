@@ -285,4 +285,18 @@ describe('CustomerPortal UI wiring', () => {
     expect(completedState.dismissPayment).toHaveBeenCalledTimes(1)
     expect(completedState.selectPlan).toHaveBeenCalledWith(null)
   })
+
+  it('handles unconfigured payment gateway gracefully while keeping Free Trial available', () => {
+    const state = renderPortal({
+      checkout: { phase: 'failed', message: 'Online payments not yet configured' },
+      trialStatus: { status: 'ELIGIBLE', isEligible: true, inCooldown: false },
+    })
+
+    expect(screen.getByText(/Payments Unavailable/i)).toBeInTheDocument()
+    expect(screen.getByText('Online payments not yet configured')).toBeInTheDocument()
+    const tryFreeBtn = screen.getByRole('button', { name: /Try free/i })
+    expect(tryFreeBtn).not.toBeDisabled()
+    fireEvent.click(tryFreeBtn)
+    expect(state.startTrial).toHaveBeenCalledTimes(1)
+  })
 })

@@ -15,6 +15,10 @@ import defaultUserAuthService, {
   UserAuthService,
   UserNotFoundError,
 } from '../services/userAuthService';
+import defaultGatewayResolver, {
+  GatewayNotConfiguredError,
+  GatewayResolver,
+} from '../services/gatewayResolver';
 
 export interface AdminRouterDeps {
   prisma?: PrismaClient;
@@ -23,6 +27,7 @@ export interface AdminRouterDeps {
   paymentService?: PaymentService;
   healthService?: HealthService;
   userAuthService?: UserAuthService;
+  gatewayResolver?: GatewayResolver;
   authenticateToken?: RequestHandler;
 }
 
@@ -38,6 +43,9 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
     (deps.prisma || deps.sessionService
       ? new UserAuthService(prisma, sessionService)
       : defaultUserAuthService);
+  const gatewayResolver =
+    deps.gatewayResolver ??
+    (deps.prisma ? new GatewayResolver(prisma) : defaultGatewayResolver);
   const authenticate = deps.authenticateToken ?? createAuthenticateToken(userAuthService);
 
   const router = express.Router();
@@ -640,6 +648,73 @@ router.post('/routers/:id/readiness', async (req: AuthRequest, res: Response) =>
     return res.status(500).json({
       success: false,
       error: 'Failed to check router readiness',
+    });
+  }
+});
+
+router.get('/settings/payment-gateway', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator ID is required' });
+    }
+    const settings = await gatewayResolver.getMaskedSettings(operatorId);
+    return res.json({ success: true, data: settings });
+  } catch (error: any) {
+    return res.status(500).json({
+      success: false,
+      error: error?.message || 'Failed to load payment gateway settings',
+    });
+  }
+});
+
+router.put('/settings/payment-gateway', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator ID is required' });
+    }
+    const { provider, paystack, bachs } = req.body ?? {};
+    if (!provider || typeof provider !== 'string') {
+      return res.status(400).json({ success: false, error: 'Payment provider is required' });
+    }
+    const settings = await gatewayResolver.saveSettings(operatorId, {
+      provider: provider as any,
+      paystack,
+      bachs,
+    });
+    return res.json({ success: true, data: settings });
+  } catch (error: any) {
+    return res.status(400).json({
+      success: false,
+      error: error?.message || 'Failed to save payment gateway settings',
+    });
+  }
+});
+
+router.post('/settings/payment-gateway/test', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator ID is required' });
+    }
+    const { provider, paystack, bachs } = req.body ?? {};
+    const override = provider ? { provider, paystack, bachs } : undefined;
+    const result = await gatewayResolver.testConnection(operatorId, override);
+    if (!result.ok) {
+      return res.status(400).json({
+        success: false,
+        error: result.message || 'Gateway connection failed',
+      });
+    }
+    return res.json({ success: true, data: result });
+  } catch (error: any) {
+    if (error instanceof GatewayNotConfiguredError) {
+      return res.status(400).json({ success: false, error: error.message });
+    }
+    return res.status(400).json({
+      success: false,
+      error: error?.message || 'Gateway connection test failed',
     });
   }
 });

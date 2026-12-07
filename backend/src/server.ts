@@ -8,6 +8,7 @@ import cron from 'node-cron';
 import authRoutes from './routes/auth';
 import adminRoutes from './routes/admin';
 import publicRoutes from './routes/public';
+import paymentRoutes from './routes/payments';
 
 import { errorHandler } from './middleware/errorHandler';
 import sessionService from './services/sessionService';
@@ -43,6 +44,7 @@ app.use(express.urlencoded({ extended: true }));
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/public', publicRoutes);
+app.use('/api/payments', paymentRoutes);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'OK', timestamp: new Date().toISOString() });

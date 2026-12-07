@@ -1,7 +1,14 @@
 import express, { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { body, validationResult } from 'express-validator';
-import defaultPaymentService, { PaymentService } from '../services/paymentService';
+import defaultPaymentService, {
+  CrossTenantWebhookError,
+  PaymentService,
+} from '../services/paymentService';
+import {
+  GatewayNotConfiguredError,
+  GatewayProviderMismatchError,
+} from '../services/gatewayResolver';
 import { isValidMac } from '../services/sessionService';
 
 export interface PaymentsRouterDeps {
@@ -54,6 +61,13 @@ router.post(
         access_code: result.access_code,
       });
     } catch (error: any) {
+      if (error instanceof GatewayNotConfiguredError) {
+        return res.status(400).json({
+          success: false,
+          code: 'GATEWAY_NOT_CONFIGURED',
+          error: error.message,
+        });
+      }
       if (error.message === 'Plan not found or inactive') {
         return res.status(404).json({ success: false, error: error.message });
       }
@@ -81,6 +95,46 @@ router.get('/status/:checkoutRequestId', async (req: Request, res: Response) => 
     }
     console.error('Payment status check error:', error);
     res.status(500).json({ success: false, error: 'Failed to check payment status' });
+  }
+});
+
+router.post('/webhook/:operatorId/:provider', async (req: Request, res: Response) => {
+  try {
+    const { operatorId, provider } = req.params;
+    const normalizedProvider = provider.trim().toLowerCase();
+    const signature =
+      normalizedProvider === 'paystack'
+        ? (req.headers['x-paystack-signature'] as string) || ''
+        : (req.headers['x-bachs-signature-v2'] as string) ||
+          (req.headers['x-bachs-signature'] as string) ||
+          '';
+    const timestamp = (req.headers['x-bachs-timestamp'] as string) || undefined;
+    const rawBody = (req as any).rawBody ?? req.body;
+
+    await paymentService.handleOperatorWebhook(
+      operatorId,
+      provider,
+      rawBody,
+      signature,
+      timestamp
+    );
+    return res.status(200).send('OK');
+  } catch (error: any) {
+    if (error?.message === 'Invalid webhook signature') {
+      return res.status(401).json({ success: false, error: 'Invalid webhook signature' });
+    }
+    if (error instanceof CrossTenantWebhookError) {
+      return res.status(403).json({ success: false, error: error.message });
+    }
+    if (
+      error instanceof GatewayNotConfiguredError ||
+      error instanceof GatewayProviderMismatchError ||
+      error?.message === 'Unsupported payment provider'
+    ) {
+      return res.status(400).json({ success: false, error: error.message });
+    }
+    console.error('Operator payment webhook error:', error);
+    return res.status(500).json({ success: false, error: 'Webhook processing failed' });
   }
 });
 
