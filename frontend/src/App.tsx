@@ -12,6 +12,7 @@ function AppRoutes() {
     <Routes>
       <Route path="/" element={<CustomerPortal />} />
       <Route path="/portal" element={<CustomerPortal />} />
+      <Route path="/p/:slug" element={<CustomerPortal />} />
 
       <Route path="/admin/login" element={<AdminLogin />} />
       <Route

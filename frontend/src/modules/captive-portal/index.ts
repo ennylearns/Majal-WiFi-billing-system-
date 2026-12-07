@@ -17,6 +17,7 @@ export type {
   GuestContactState,
   NormalizedPaymentStatus,
   PaymentInitiateOutcome,
+  PortalBootstrapResult,
   PortalNotice,
   TrialCountdownState,
   TrialStartOutcome,

@@ -15,6 +15,7 @@ import type {
   ConnectResult,
   NormalizedPaymentStatus,
   PaymentInitiateOutcome,
+  PortalBootstrapResult,
   TrialStartOutcome,
 } from './types'
 
@@ -58,6 +59,24 @@ export function createHttpCaptivePortalTransport(
   client: HttpClient
 ): CaptivePortalTransport {
   return {
+    getPortalBootstrap(params: { slug?: string; routerId?: string }) {
+      if (params.slug) {
+        return client.requestObject<PortalBootstrapResult>({
+          method: 'GET',
+          url: `/public/portal/${encodeURIComponent(params.slug)}`,
+          authenticated: false,
+          fallbackMessage: 'Failed to load portal',
+        })
+      }
+      return client.requestObject<PortalBootstrapResult>({
+        method: 'GET',
+        url: '/public/portal',
+        params: params.routerId ? { routerId: params.routerId } : undefined,
+        authenticated: false,
+        fallbackMessage: 'Failed to load portal',
+      })
+    },
+
     getRouters() {
       return client.requestList<PublicRouter>({
         method: 'GET',
@@ -76,11 +95,11 @@ export function createHttpCaptivePortalTransport(
       })
     },
 
-    getTrialStatus(macAddress: string): Promise<TrialStatus> {
+    getTrialStatus(macAddress: string, routerId?: string): Promise<TrialStatus> {
       return client.requestObject<TrialStatus>({
         method: 'GET',
         url: '/public/trial/status',
-        params: { macAddress },
+        params: routerId ? { macAddress, routerId } : { macAddress },
         authenticated: false,
         fallbackMessage: 'Failed to check trial status',
       })

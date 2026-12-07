@@ -55,6 +55,8 @@ function createPortalHookState(
   overrides?: Partial<ReturnType<typeof useCaptivePortal>>
 ): ReturnType<typeof useCaptivePortal> {
   return {
+    branding: null,
+    portalNotFound: false,
     routers: mockRouters,
     plans: mockPlans,
     displayedPlans: mockPlans,
@@ -284,5 +286,45 @@ describe('CustomerPortal UI wiring', () => {
     fireEvent.click(screen.getByRole('button', { name: /Start Browsing/i }))
     expect(completedState.dismissPayment).toHaveBeenCalledTimes(1)
     expect(completedState.selectPlan).toHaveBeenCalledWith(null)
+  })
+
+  it('renders operator branding, custom trial duration, and support contact, and hides trial when disabled', () => {
+    renderPortal({
+      branding: {
+        id: 'op-1',
+        name: 'Alpha WiFi',
+        slug: 'alpha-wifi',
+        logoUrl: 'https://cdn.example.com/alpha.png',
+        supportPhone: '+2348011111111',
+        freeTrialEnabled: true,
+        freeTrialDurationMinutes: 25,
+      },
+    })
+
+    expect(screen.getByText('Alpha WiFi')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Alpha WiFi' })).toHaveAttribute(
+      'src',
+      'https://cdn.example.com/alpha.png'
+    )
+    expect(screen.getByText('25-minute free trial')).toBeInTheDocument()
+    expect(screen.getByText('Support: +2348011111111')).toBeInTheDocument()
+
+    cleanup()
+    renderPortal({
+      branding: {
+        id: 'op-1',
+        name: 'Alpha WiFi',
+        slug: 'alpha-wifi',
+        logoUrl: null,
+        supportPhone: null,
+        freeTrialEnabled: false,
+        freeTrialDurationMinutes: 10,
+      },
+    })
+    expect(screen.queryByText(/free trial/i)).not.toBeInTheDocument()
+
+    cleanup()
+    renderPortal({ portalNotFound: true })
+    expect(screen.getByText('Portal not found')).toBeInTheDocument()
   })
 })
