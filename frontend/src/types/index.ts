@@ -267,3 +267,46 @@ export interface MacBinding {
   ipAddress?: string | null
   routerId?: string | null
 }
+
+export type PaymentProvider = 'PAYSTACK' | 'BACHS'
+
+export interface MaskedSecret {
+  isConfigured: boolean
+  last4: string | null
+  masked: string | null
+}
+
+export interface PaymentGatewaySettings {
+  operatorId: string
+  provider: PaymentProvider | null
+  isConfigured: boolean
+  paystack: {
+    publicKey: string | null
+    secretKey: MaskedSecret
+  }
+  bachs: {
+    apiKey: MaskedSecret
+    webhookSecret: MaskedSecret
+  }
+  webhookUrls: {
+    paystack: string
+    bachs: string
+  }
+}
+
+export interface UpdatePaymentGatewayPayload {
+  provider: PaymentProvider
+  paystack?: {
+    publicKey?: string
+    secretKey?: string
+  }
+  bachs?: {
+    apiKey?: string
+    webhookSecret?: string
+  }
+}
+
+export interface TestPaymentGatewayResult {
+  ok: boolean
+  message?: string
+}

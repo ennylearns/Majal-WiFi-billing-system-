@@ -8,6 +8,7 @@ import { createPublicRouter } from '../public';
 import { SessionService } from '../../services/sessionService';
 import { PaymentService } from '../../services/paymentService';
 import { FakeHotspot } from '../../services/hotspotClient';
+import { FakePaymentGateway } from '../../test-utils/fakePaymentGateway';
 
 describe('Public Trial Routes - /api/public/trial', () => {
   let prisma: MockPrismaClient;
@@ -23,7 +24,7 @@ describe('Public Trial Routes - /api/public/trial', () => {
 
     prisma = createMockPrisma();
     const sessionService = new SessionService(prisma, () => fakeHotspot);
-    paymentService = new PaymentService(prisma, undefined, sessionService);
+    paymentService = new PaymentService(prisma, new FakePaymentGateway(), sessionService);
 
     const app = express();
     app.use(express.json());

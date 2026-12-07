@@ -563,7 +563,9 @@ const CustomerPortal: React.FC = () => {
                 <AlertCircle className="w-6 h-6 text-admin-danger mx-auto" />
                 <div>
                   <h4 className="font-display text-sm font-semibold text-admin-text">
-                    Payment Failed
+                    {checkout.message === 'Online payments not yet configured'
+                      ? 'Payments Unavailable'
+                      : 'Payment Failed'}
                   </h4>
                   <p className="text-xs text-admin-text-muted mt-1">
                     {checkout.message || 'Your payment could not be completed.'}
@@ -574,7 +576,7 @@ const CustomerPortal: React.FC = () => {
                   onClick={dismissPayment}
                   className="w-full h-9 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
                 >
-                  Try Again
+                  {checkout.message === 'Online payments not yet configured' ? 'Close' : 'Try Again'}
                 </button>
               </div>
             )}

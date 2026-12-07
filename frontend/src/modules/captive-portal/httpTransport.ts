@@ -20,6 +20,7 @@ import type {
 } from './types'
 
 const MOCK_BACHS_URL_PREFIX = 'https://checkout.bachs.io/mock/'
+const MOCK_PAYSTACK_URL_PREFIX = 'https://checkout.paystack.com/mock/'
 
 const PAYMENT_STATUS_MAP: Record<string, Payment['status']> = {
   PENDING: 'PENDING',
@@ -145,7 +146,11 @@ export function createHttpCaptivePortalTransport(
       const authorizationUrl =
         readNonEmptyString(raw?.data?.authorization_url) ??
         readNonEmptyString(raw?.authorization_url)
-      if (!authorizationUrl || authorizationUrl.startsWith(MOCK_BACHS_URL_PREFIX)) {
+      if (
+        !authorizationUrl ||
+        authorizationUrl.startsWith(MOCK_BACHS_URL_PREFIX) ||
+        authorizationUrl.startsWith(MOCK_PAYSTACK_URL_PREFIX)
+      ) {
         return { kind: 'poll', reference }
       }
       return {

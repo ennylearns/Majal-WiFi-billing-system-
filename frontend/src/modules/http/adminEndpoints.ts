@@ -4,9 +4,12 @@ import type {
   MacBinding,
   OnboardingStatus,
   Payment,
+  PaymentGatewaySettings,
   Plan,
   Router,
   Session,
+  TestPaymentGatewayResult,
+  UpdatePaymentGatewayPayload,
   User,
 } from '../../types'
 import { readNonEmptyString } from './httpError'
@@ -54,6 +57,13 @@ export interface AdminEndpoints {
   getRouters(): Promise<Router[]>
   getHealth(): Promise<HealthCheckResponse>
   getOnboardingStatus(): Promise<OnboardingStatus>
+  getPaymentGatewaySettings(): Promise<PaymentGatewaySettings>
+  updatePaymentGatewaySettings(
+    payload: UpdatePaymentGatewayPayload
+  ): Promise<PaymentGatewaySettings>
+  testPaymentGatewayConnection(
+    payload?: Partial<UpdatePaymentGatewayPayload>
+  ): Promise<TestPaymentGatewayResult>
 }
 
 interface ActionEnvelope {
@@ -236,6 +246,35 @@ export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
         url: '/admin/onboarding',
         authenticated: true,
         fallbackMessage: 'Failed to load onboarding status',
+      })
+    },
+
+    getPaymentGatewaySettings() {
+      return client.requestObject<PaymentGatewaySettings>({
+        method: 'GET',
+        url: '/admin/settings/payment-gateway',
+        authenticated: true,
+        fallbackMessage: 'Failed to load payment gateway settings',
+      })
+    },
+
+    updatePaymentGatewaySettings(payload) {
+      return client.requestObject<PaymentGatewaySettings>({
+        method: 'PUT',
+        url: '/admin/settings/payment-gateway',
+        data: payload,
+        authenticated: true,
+        fallbackMessage: 'Failed to save payment gateway settings',
+      })
+    },
+
+    testPaymentGatewayConnection(payload) {
+      return client.requestObject<TestPaymentGatewayResult>({
+        method: 'POST',
+        url: '/admin/settings/payment-gateway/test',
+        data: payload ?? {},
+        authenticated: true,
+        fallbackMessage: 'Gateway connection test failed',
       })
     },
   }
