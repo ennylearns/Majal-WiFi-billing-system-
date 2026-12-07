@@ -118,14 +118,15 @@ const AdminDashboard: React.FC = () => {
       if (user.subscriptionStatus === 'SOFT_LOCKED' || user.subscriptionStatus === 'SUSPENDED') {
         setSubscriptionLocked(true)
         setLoading(false)
-        if (!location.pathname.startsWith('/admin/settings')) {
+        const tab = new URLSearchParams(location.search).get('tab')
+        if (!location.pathname.startsWith('/admin/settings') || tab !== 'billing') {
           navigate('/admin/settings?tab=billing', { replace: true })
         }
         return
       }
       void fetchDashboardStats()
     }
-  }, [authLoading, user, location.pathname, navigate, fetchDashboardStats])
+  }, [authLoading, user, location.pathname, location.search, navigate, fetchDashboardStats])
 
   const handleLogout = () => {
     logout()

@@ -403,7 +403,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
       }
     });
 
-    const res = await fetch(`${baseUrl}/routers`);
+    const res = await fetch(`${baseUrl}/routers?operatorId=${testOperatorId}`);
     assert.equal(res.status, 200);
     const body = await res.json() as any;
     assert.equal(body.success, true);
@@ -480,14 +480,14 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     assert.ok(bodyId.data.some((p: any) => p.id === planA.id));
     assert.ok(!bodyId.data.some((p: any) => p.id === planB.id));
 
-    const resName = await fetch(`${baseUrl}/plans?router=${encodeURIComponent('Router Alpha')}`);
+    const resName = await fetch(`${baseUrl}/plans?operatorId=${testOperatorId}&router=${encodeURIComponent('Router Alpha')}`);
     assert.equal(resName.status, 200);
     const bodyName = await resName.json() as any;
     assert.equal(bodyName.success, true);
     assert.ok(bodyName.data.some((p: any) => p.id === planA.id));
     assert.ok(!bodyName.data.some((p: any) => p.id === planB.id));
 
-    const resLoc = await fetch(`${baseUrl}/plans?router=${encodeURIComponent('South Zone')}`);
+    const resLoc = await fetch(`${baseUrl}/plans?operatorId=${testOperatorId}&router=${encodeURIComponent('South Zone')}`);
     assert.equal(resLoc.status, 200);
     const bodyLoc = await resLoc.json() as any;
     assert.equal(bodyLoc.success, true);

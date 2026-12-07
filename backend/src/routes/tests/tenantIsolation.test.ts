@@ -521,8 +521,36 @@ describe('Multi-Tenant Operator Isolation - Integration Tests', () => {
     assert.equal(startB.status, 201);
   });
 
-  test('public router and plan lookups filter by operator slug', async () => {
+  test('public router and plan lookups filter by operator slug and default safely when unscoped', async () => {
     const { opA, routerA, routerB, planA, planB } = await seedTwoTenants();
+
+    const unscopedNoMajalRes = await fetch(`${publicBaseUrl}/routers`);
+    assert.equal(unscopedNoMajalRes.status, 200);
+    const unscopedNoMajalBody = (await unscopedNoMajalRes.json()) as any;
+    assert.equal(unscopedNoMajalBody.data.length, 0);
+
+    const majalOp = await prisma.operator.create({
+      data: { name: 'Majal ISP', slug: 'majal' },
+    });
+    const majalRouter = await prisma.router.create({
+      data: {
+        operatorId: majalOp.id,
+        name: 'Majal Router',
+        location: 'Kano',
+        host: '10.200.0.10',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        isActive: true,
+      },
+    });
+
+    const unscopedWithMajalRes = await fetch(`${publicBaseUrl}/routers`);
+    assert.equal(unscopedWithMajalRes.status, 200);
+    const unscopedWithMajalBody = (await unscopedWithMajalRes.json()) as any;
+    assert.equal(unscopedWithMajalBody.data.length, 1);
+    assert.equal(unscopedWithMajalBody.data[0].id, majalRouter.id);
+    assert.ok(!unscopedWithMajalBody.data.some((r: any) => r.id === routerB.id));
 
     const routersRes = await fetch(`${publicBaseUrl}/routers?slug=${opA.slug}`);
     assert.equal(routersRes.status, 200);
@@ -537,5 +565,14 @@ describe('Multi-Tenant Operator Isolation - Integration Tests', () => {
     assert.equal(plansBody.data.length, 1);
     assert.equal(plansBody.data[0].id, planA.id);
     assert.ok(!plansBody.data.some((p: any) => p.id === planB.id));
+
+    const plansByRouterRes = await fetch(
+      `${publicBaseUrl}/plans?routerId=${encodeURIComponent(routerB.id)}`
+    );
+    assert.equal(plansByRouterRes.status, 200);
+    const plansByRouterBody = (await plansByRouterRes.json()) as any;
+    assert.equal(plansByRouterBody.data.length, 1);
+    assert.equal(plansByRouterBody.data[0].id, planB.id);
+    assert.ok(!plansByRouterBody.data.some((p: any) => p.id === planA.id));
   });
 });

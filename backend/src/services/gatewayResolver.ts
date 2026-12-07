@@ -13,7 +13,7 @@ import {
   PaystackGateway,
 } from './paymentGateway';
 
-export type PaymentProvider = 'PAYSTACK' | 'BACHS';
+export type PaymentGatewayType = 'PAYSTACK' | 'BACHS';
 
 export class GatewayNotConfiguredError extends Error {
   constructor(message = 'Online payments not yet configured') {
@@ -23,14 +23,14 @@ export class GatewayNotConfiguredError extends Error {
 }
 
 export class GatewayProviderMismatchError extends Error {
-  constructor(message = 'Payment provider is not active for this operator') {
+  constructor(message = 'Payment gateway is not active for this operator') {
     super(message);
     this.name = 'GatewayProviderMismatchError';
   }
 }
 
 export interface StoredGatewayConfig {
-  provider: PaymentProvider;
+  provider: PaymentGatewayType;
   paystack?: {
     publicKey?: string;
     secretKey?: string;
@@ -42,7 +42,7 @@ export interface StoredGatewayConfig {
 }
 
 export interface SaveGatewaySettingsInput {
-  provider: PaymentProvider;
+  provider: PaymentGatewayType;
   paystack?: {
     publicKey?: string;
     secretKey?: string;
@@ -55,7 +55,7 @@ export interface SaveGatewaySettingsInput {
 
 export interface MaskedGatewaySettings {
   operatorId: string;
-  provider: PaymentProvider | null;
+  provider: PaymentGatewayType | null;
   isConfigured: boolean;
   paystack: {
     publicKey: string | null;
@@ -71,11 +71,11 @@ export interface MaskedGatewaySettings {
   };
 }
 
-export function normalizePaymentProvider(raw: string): PaymentProvider {
+export function normalizePaymentGateway(raw: string): PaymentGatewayType {
   const upper = raw.trim().toUpperCase();
   if (upper === 'PAYSTACK') return 'PAYSTACK';
   if (upper === 'BACHS' || upper === 'BACHS.IO') return 'BACHS';
-  throw new Error('Unsupported payment provider');
+  throw new Error('Unsupported payment gateway');
 }
 
 export class GatewayResolver {
@@ -86,7 +86,7 @@ export class GatewayResolver {
   }
 
   private buildGatewayFromConfig(
-    provider: PaymentProvider,
+    provider: PaymentGatewayType,
     config: StoredGatewayConfig
   ): PaymentGateway {
     if (provider === 'PAYSTACK') {
@@ -114,7 +114,7 @@ export class GatewayResolver {
 
   async resolveForOperator(
     operatorId: string
-  ): Promise<{ provider: PaymentProvider; gateway: PaymentGateway }> {
+  ): Promise<{ provider: PaymentGatewayType; gateway: PaymentGateway }> {
     if (!this.prisma?.operator) {
       throw new GatewayNotConfiguredError('Online payments not yet configured');
     }
@@ -135,7 +135,7 @@ export class GatewayResolver {
       throw new GatewayNotConfiguredError('Online payments not yet configured');
     }
 
-    const provider = normalizePaymentProvider(operator.activePaymentProvider);
+    const provider = normalizePaymentGateway(operator.activePaymentProvider);
     const config = this.readStoredConfig(operator.encryptedPaymentConfig);
     if (!config) {
       throw new GatewayNotConfiguredError('Online payments not yet configured');
@@ -148,8 +148,8 @@ export class GatewayResolver {
   async resolveForWebhook(
     operatorId: string,
     providerParam: string
-  ): Promise<{ provider: PaymentProvider; gateway: PaymentGateway }> {
-    const requestedProvider = normalizePaymentProvider(providerParam);
+  ): Promise<{ provider: PaymentGatewayType; gateway: PaymentGateway }> {
+    const requestedProvider = normalizePaymentGateway(providerParam);
     if (!this.prisma?.operator) {
       throw new GatewayNotConfiguredError('Online payments not yet configured');
     }
@@ -170,9 +170,9 @@ export class GatewayResolver {
       throw new GatewayNotConfiguredError('Online payments not yet configured');
     }
 
-    const activeProvider = normalizePaymentProvider(operator.activePaymentProvider);
+    const activeProvider = normalizePaymentGateway(operator.activePaymentProvider);
     if (activeProvider !== requestedProvider) {
-      throw new GatewayProviderMismatchError('Payment provider is not active for this operator');
+      throw new GatewayProviderMismatchError('Payment gateway is not active for this operator');
     }
 
     const config = this.readStoredConfig(operator.encryptedPaymentConfig);
@@ -200,7 +200,7 @@ export class GatewayResolver {
 
     const config = this.readStoredConfig(operator.encryptedPaymentConfig);
     const provider = operator.activePaymentProvider
-      ? normalizePaymentProvider(operator.activePaymentProvider)
+      ? normalizePaymentGateway(operator.activePaymentProvider)
       : null;
 
     const isConfigured = Boolean(
@@ -245,7 +245,7 @@ export class GatewayResolver {
       throw new Error('Operator not found');
     }
 
-    const provider = normalizePaymentProvider(input.provider);
+    const provider = normalizePaymentGateway(input.provider);
     const existing = this.readStoredConfig(operator.encryptedPaymentConfig);
 
     const nextConfig: StoredGatewayConfig = {
@@ -301,7 +301,7 @@ export class GatewayResolver {
     overrideInput?: Partial<SaveGatewaySettingsInput>
   ): Promise<GatewayConnectionResult> {
     if (overrideInput?.provider) {
-      const provider = normalizePaymentProvider(overrideInput.provider);
+      const provider = normalizePaymentGateway(overrideInput.provider);
       const operator = await this.prisma.operator.findUnique({
         where: { id: operatorId },
         select: { encryptedPaymentConfig: true },

@@ -64,9 +64,10 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
 
 router.use('/payment', paymentsRouter);
 
-  const resolvePublicOperatorId = async (req: Request): Promise<string | null | undefined> => {
+  const resolvePublicOperatorId = async (req: Request): Promise<string | null> => {
     const slug = typeof req.query.slug === 'string' ? req.query.slug.trim() : '';
     const operatorId = typeof req.query.operatorId === 'string' ? req.query.operatorId.trim() : '';
+    const routerId = typeof req.query.routerId === 'string' ? req.query.routerId.trim() : '';
 
     if (operatorId) {
       return operatorId;
@@ -80,7 +81,19 @@ router.use('/payment', paymentsRouter);
       return operator ? operator.id : null;
     }
 
-    return undefined;
+    if (routerId) {
+      const targetRouter = await prisma.router.findUnique({
+        where: { id: routerId },
+        select: { operatorId: true },
+      });
+      return targetRouter ? targetRouter.operatorId : null;
+    }
+
+    const defaultOperator = await prisma.operator.findUnique({
+      where: { slug: 'majal' },
+      select: { id: true },
+    });
+    return defaultOperator ? defaultOperator.id : null;
   };
 
 router.get('/routers', async (req: Request, res: Response) => {
@@ -350,10 +363,8 @@ router.get('/trial/status', async (req: Request, res: Response) => {
       });
     }
 
-    let operatorId = await resolvePublicOperatorId(req);
-    if (operatorId === null) {
-      operatorId = undefined;
-    }
+    const resolvedOperatorId = await resolvePublicOperatorId(req);
+    let operatorId: string | undefined = resolvedOperatorId ?? undefined;
 
     const routerId = typeof req.query.routerId === 'string' ? req.query.routerId.trim() : '';
     if (!operatorId && routerId) {

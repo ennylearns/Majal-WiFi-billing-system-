@@ -5,33 +5,13 @@ import { getErrorMessage } from '../modules/http'
 import { adminEndpoints } from '../runtime'
 import type { PlatformOperator, SubscriptionStatus } from '../types'
 import { formatCurrency } from '../utils/formatters'
-
-function formatExpiryDate(operator: PlatformOperator): string {
-  if (operator.billingExempt && operator.subscriptionStatus === 'EXEMPT') {
-    return 'Exempt'
-  }
-  const iso = operator.expiryDate ?? operator.subscriptionExpiresAt ?? operator.trialEndsAt
-  if (!iso) {
-    return '—'
-  }
-  try {
-    return new Date(iso).toLocaleDateString('en-NG', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    })
-  } catch {
-    return iso
-  }
-}
+import {
+  formatOperatorExpiryDate,
+  getSubscriptionStatusBadgeClass,
+} from '../utils/subscriptionDisplay'
 
 function StatusBadge({ status }: { status: SubscriptionStatus }) {
-  const styles =
-    status === 'ACTIVE' || status === 'EXEMPT'
-      ? 'bg-admin-accent-bg text-admin-text border-admin-accent/35'
-      : status === 'TRIAL' || status === 'GRACE'
-      ? 'bg-admin-warning-bg text-admin-warning border-admin-warning/30'
-      : 'bg-admin-danger-bg text-admin-danger border-admin-danger/30'
+  const styles = getSubscriptionStatusBadgeClass(status)
 
   return (
     <span
@@ -244,7 +224,7 @@ const PlatformOperatorsManagement: React.FC = () => {
                         <StatusBadge status={op.subscriptionStatus} />
                       </td>
                       <td className="py-3.5 px-4 text-admin-text-secondary tabular-nums">
-                        {formatExpiryDate(op)}
+                        {formatOperatorExpiryDate(op)}
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-2">

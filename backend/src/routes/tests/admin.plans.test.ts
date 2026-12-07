@@ -256,7 +256,7 @@ describe('Plan API with routerId - Integration Tests', () => {
       }
     });
 
-    const res = await fetch(`${publicBaseUrl}/plans`);
+    const res = await fetch(`${publicBaseUrl}/plans?operatorId=${testOperatorId}`);
     assert.equal(res.status, 200);
     const body = await res.json() as any;
     assert.equal(body.success, true);

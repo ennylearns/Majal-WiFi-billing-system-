@@ -91,7 +91,7 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
   router.use(requireRole(['OPERATOR', 'PLATFORM_ADMIN']));
   router.use((req: AuthRequest, res: Response, next) => {
     if (req.user?.role === 'OPERATOR' && !req.user.operatorId) {
-      return res.status(403).json({ success: false, error: 'Operator tenant assignment required' });
+      return res.status(403).json({ success: false, error: 'Operator assignment required' });
     }
     next();
   });
@@ -975,7 +975,7 @@ router.put('/settings/payment-gateway', async (req: AuthRequest, res: Response) 
     }
     const { provider, paystack, bachs } = req.body ?? {};
     if (!provider || typeof provider !== 'string') {
-      return res.status(400).json({ success: false, error: 'Payment provider is required' });
+      return res.status(400).json({ success: false, error: 'Payment gateway is required' });
     }
     const settings = await gatewayResolver.saveSettings(operatorId, {
       provider: provider as any,

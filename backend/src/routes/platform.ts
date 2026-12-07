@@ -8,6 +8,20 @@ import defaultSubscriptionService, {
   SubscriptionService,
 } from '../services/subscriptionService';
 
+const OPERATOR_SUMMARY_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  billingExempt: true,
+  maxRouters: true,
+  subscriptionStatus: true,
+  trialEndsAt: true,
+  subscriptionExpiresAt: true,
+  graceEndsAt: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
 export interface PlatformRouterDeps {
   prisma?: PrismaClient;
   userAuthService?: UserAuthService;
@@ -77,19 +91,7 @@ export function createPlatformRouter(deps: PlatformRouterDeps = {}) {
     try {
       const operators = await prisma.operator.findMany({
         orderBy: { createdAt: 'asc' },
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          billingExempt: true,
-          maxRouters: true,
-          subscriptionStatus: true,
-          trialEndsAt: true,
-          subscriptionExpiresAt: true,
-          graceEndsAt: true,
-          createdAt: true,
-          updatedAt: true,
-        },
+        select: OPERATOR_SUMMARY_SELECT,
       });
 
       const summaries = await Promise.all(operators.map(buildOperatorSummary));
@@ -118,19 +120,7 @@ export function createPlatformRouter(deps: PlatformRouterDeps = {}) {
       const updated = await prisma.operator.update({
         where: { id: existing.id },
         data: { billingExempt: nextBillingExempt },
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          billingExempt: true,
-          maxRouters: true,
-          subscriptionStatus: true,
-          trialEndsAt: true,
-          subscriptionExpiresAt: true,
-          graceEndsAt: true,
-          createdAt: true,
-          updatedAt: true,
-        },
+        select: OPERATOR_SUMMARY_SELECT,
       });
 
       const summary = await buildOperatorSummary(updated);
@@ -184,19 +174,7 @@ export function createPlatformRouter(deps: PlatformRouterDeps = {}) {
       const updated = await prisma.operator.update({
         where: { id: existing.id },
         data: { maxRouters },
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          billingExempt: true,
-          maxRouters: true,
-          subscriptionStatus: true,
-          trialEndsAt: true,
-          subscriptionExpiresAt: true,
-          graceEndsAt: true,
-          createdAt: true,
-          updatedAt: true,
-        },
+        select: OPERATOR_SUMMARY_SELECT,
       });
 
       const summary = await buildOperatorSummary(updated);

@@ -4,7 +4,7 @@ import { BachsGateway, PaymentGateway } from './paymentGateway';
 import {
   GatewayNotConfiguredError,
   GatewayResolver,
-  PaymentProvider,
+  PaymentGatewayType,
 } from './gatewayResolver';
 import sessionServiceInstance, {
   FulfillPaidSessionParams,
@@ -83,10 +83,10 @@ export interface SessionServiceLike {
   fulfillPaidSession(params: FulfillPaidSessionParams): Promise<FulfillPaidSessionResult>;
 }
 
-export class CrossTenantWebhookError extends Error {
-  constructor(message = 'Cross-tenant webhook rejected') {
+export class CrossOperatorWebhookError extends Error {
+  constructor(message = 'Cross-operator webhook rejected') {
     super(message);
-    this.name = 'CrossTenantWebhookError';
+    this.name = 'CrossOperatorWebhookError';
   }
 }
 
@@ -132,7 +132,7 @@ export class PaymentService {
 
   private async resolveGatewayForOperator(
     operatorId: string
-  ): Promise<{ provider: PaymentProvider; gateway: PaymentGateway }> {
+  ): Promise<{ provider: PaymentGatewayType; gateway: PaymentGateway }> {
     if (this.gatewayInstance) {
       return { provider: 'BACHS', gateway: this.gatewayInstance };
     }
@@ -344,7 +344,7 @@ export class PaymentService {
         (paymentId ? await this.findPayment(paymentId) : null);
 
       if (target && target.operatorId !== scopedOperatorId) {
-        throw new CrossTenantWebhookError('Cross-tenant webhook rejected');
+        throw new CrossOperatorWebhookError('Cross-operator webhook rejected');
       }
     }
 

@@ -2,7 +2,7 @@ import express, { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { body, validationResult } from 'express-validator';
 import defaultPaymentService, {
-  CrossTenantWebhookError,
+  CrossOperatorWebhookError,
   OperatorSubscriptionLockedError,
   PaymentService,
 } from '../services/paymentService';
@@ -131,13 +131,19 @@ router.post('/webhook/:operatorId/:provider', async (req: Request, res: Response
     if (error?.message === 'Invalid webhook signature') {
       return res.status(401).json({ success: false, error: 'Invalid webhook signature' });
     }
-    if (error instanceof CrossTenantWebhookError) {
+    if (error?.message === 'Payment not found') {
+      return res.status(404).json({ success: false, error: 'Payment not found' });
+    }
+    if (error instanceof CrossOperatorWebhookError) {
       return res.status(403).json({ success: false, error: error.message });
+    }
+    if (error?.message === 'Payment not found') {
+      return res.status(404).json({ success: false, error: 'Payment not found' });
     }
     if (
       error instanceof GatewayNotConfiguredError ||
       error instanceof GatewayProviderMismatchError ||
-      error?.message === 'Unsupported payment provider'
+      error?.message === 'Unsupported payment gateway'
     ) {
       return res.status(400).json({ success: false, error: error.message });
     }
@@ -159,6 +165,9 @@ router.post('/webhook', async (req: Request, res: Response) => {
   } catch (error: any) {
     if (error?.message === 'Invalid webhook signature') {
       return res.status(401).json({ success: false, error: 'Invalid webhook signature' });
+    }
+    if (error?.message === 'Payment not found') {
+      return res.status(404).json({ success: false, error: 'Payment not found' });
     }
     console.error('Payment webhook error:', error);
     return res.status(500).json({ success: false, error: 'Webhook processing failed' });

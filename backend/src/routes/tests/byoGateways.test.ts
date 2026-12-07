@@ -347,5 +347,25 @@ describe('BYO Payment Gateways & Multi-Tenant Webhooks - Integration Tests', () 
 
     const fulfilledB = await prisma.payment.findUnique({ where: { id: paymentB.id } });
     assert.equal(fulfilledB?.status, 'COMPLETED');
+
+    const unknownPayload = JSON.stringify({
+      event: 'charge.success',
+      data: { reference: 'ref_does_not_exist' },
+    });
+    const unknownSig = crypto.createHmac('sha512', secretA).update(unknownPayload).digest('hex');
+    const unknownRes = await originalFetch(
+      `${baseUrl}/api/payments/webhook/${tenantA.op.id}/paystack`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-paystack-signature': unknownSig,
+        },
+        body: unknownPayload,
+      }
+    );
+    assert.equal(unknownRes.status, 404);
+    const unknownBody = (await unknownRes.json()) as any;
+    assert.equal(unknownBody.error, 'Payment not found');
   });
 });

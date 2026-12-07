@@ -565,6 +565,67 @@ describe('Admin Auth App Integration', () => {
     })
   })
 
+  it('redirects SOFT_LOCKED operator on /admin/settings without ?tab=billing to /admin/settings?tab=billing', async () => {
+    const lockedUser = makeUser({
+      role: 'OPERATOR',
+      operatorId: 'op-1',
+      subscriptionStatus: 'SOFT_LOCKED',
+    })
+    const { authModule, defaultResponder } = createAppHarness({
+      initialStorage: {
+        token: 'locked-token',
+        userJson: JSON.stringify(lockedUser),
+        lastVerifiedRaw: String(NOW_MS),
+      },
+      responder: async (request) => {
+        if (request.method === 'GET' && request.url === '/admin/billing') {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                operatorId: 'op-1',
+                status: 'SOFT_LOCKED',
+                billingExempt: false,
+                subscriptionStatus: 'SOFT_LOCKED',
+                trialEndsAt: '2026-06-08T00:00:00.000Z',
+                subscriptionExpiresAt: null,
+                graceEndsAt: '2026-06-11T00:00:00.000Z',
+                routerCount: 1,
+                maxRouters: 5,
+                priceNgn: 8000,
+                periodDays: 30,
+                payments: [],
+              },
+            },
+          }
+        }
+        if (request.method === 'GET' && request.url === '/admin/settings') {
+          return {
+            status: 402,
+            data: {
+              success: false,
+              code: 'SUBSCRIPTION_LOCKED',
+              error: 'Subscription expired.',
+            },
+          }
+        }
+        return defaultResponder(request)
+      },
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/admin/settings']}>
+        <App authModule={authModule} />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('SOFT_LOCKED')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /renew ₦8,000 \/ 30 days/i })).toBeInTheDocument()
+    })
+  })
+
   it('hides /admin/operators tab from OPERATOR and shows it only to PLATFORM_ADMIN', async () => {
     const operatorUser = makeUser({ role: 'OPERATOR', operatorId: 'op-1' })
     const operatorHarness = createAppHarness({
