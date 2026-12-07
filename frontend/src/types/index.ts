@@ -207,10 +207,22 @@ export interface CreateRouterData {
   isActive?: boolean
 }
 
+export interface PortalBranding {
+  id: string
+  name: string
+  slug: string
+  logoUrl: string | null
+  supportPhone: string | null
+  freeTrialEnabled: boolean
+  freeTrialDurationMinutes: number
+}
+
 export interface TrialStatus {
-  status: 'ACTIVE' | 'COOLDOWN' | 'ELIGIBLE'
+  status: 'ACTIVE' | 'COOLDOWN' | 'ELIGIBLE' | 'DISABLED'
   isEligible: boolean
   inCooldown: boolean
+  freeTrialEnabled?: boolean
+  durationMinutes?: number
   remainingSeconds?: number
   remainingHours?: number
   remainingMinutes?: number

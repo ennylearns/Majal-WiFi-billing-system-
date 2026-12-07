@@ -9,6 +9,7 @@ import {
   Clock,
   Loader2,
   MapPin,
+  Phone,
   Wifi,
   WifiOff,
   X,
@@ -16,10 +17,12 @@ import {
 import { formatCurrency, formatDuration } from '../utils/formatters'
 import { useCaptivePortal } from '../hooks/useCaptivePortal'
 import { useAuth } from '../hooks/useAuth'
-import { MajalLogo } from '../components/MajalLogo'
+import { MajalLogo, MajalMark } from '../components/MajalLogo'
 
 const CustomerPortal: React.FC = () => {
   const {
+    branding,
+    portalNotFound,
     routers,
     selectedRouter,
     displayedPlans,
@@ -60,6 +63,10 @@ const CustomerPortal: React.FC = () => {
     checkout.phase === 'verifying'
 
   const activePlan = selectedPlan ?? displayedPlans[0] ?? null
+  const freeTrialEnabled =
+    (branding?.freeTrialEnabled ?? true) && trialStatus?.freeTrialEnabled !== false
+  const trialDurationMinutes =
+    branding?.freeTrialDurationMinutes ?? trialStatus?.durationMinutes ?? 10
 
   const formatExpiry = (dateStr?: string) => {
     if (!dateStr) return 'Active'
@@ -78,20 +85,39 @@ const CustomerPortal: React.FC = () => {
     <div className="admin-shell min-h-screen bg-admin-canvas text-admin-text antialiased flex flex-col justify-between px-4 py-8 sm:py-12">
       <div className="w-full max-w-[440px] mx-auto space-y-6">
         <div className="flex items-center justify-between gap-3">
-          <MajalLogo />
+          {branding ? (
+            <div className="flex items-center gap-2.5 min-w-0">
+              {branding.logoUrl ? (
+                <img
+                  src={branding.logoUrl}
+                  alt={branding.name}
+                  className="w-7 h-7 rounded object-contain bg-admin-surface border border-admin-border shrink-0"
+                />
+              ) : (
+                <MajalMark className="w-6 h-6" />
+              )}
+              <span className="font-display font-semibold text-sm text-admin-text tracking-tight truncate">
+                {branding.name}
+              </span>
+            </div>
+          ) : (
+            <MajalLogo />
+          )}
 
-          <button
-            type="button"
-            onClick={() => setChangingLocation(!isChangingLocation)}
-            aria-label="Change location"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-surface border border-admin-border text-xs text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
-          >
-            <MapPin className="w-3.5 h-3.5 text-admin-accent shrink-0" />
-            <span className="truncate max-w-[160px]">
-              {selectedRouter ? selectedRouter.location || selectedRouter.name : 'Select location'}
-            </span>
-            <ChevronDown className="w-3 h-3 text-admin-text-muted shrink-0" />
-          </button>
+          {!portalNotFound && (
+            <button
+              type="button"
+              onClick={() => setChangingLocation(!isChangingLocation)}
+              aria-label="Change location"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-surface border border-admin-border text-xs text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong transition-colors"
+            >
+              <MapPin className="w-3.5 h-3.5 text-admin-accent shrink-0" />
+              <span className="truncate max-w-[160px]">
+                {selectedRouter ? selectedRouter.location || selectedRouter.name : 'Select location'}
+              </span>
+              <ChevronDown className="w-3 h-3 text-admin-text-muted shrink-0" />
+            </button>
+          )}
         </div>
 
         {isChangingLocation && (
@@ -198,10 +224,12 @@ const CustomerPortal: React.FC = () => {
           </p>
         </div>
 
-        {selectedRouter && session?.kind !== 'paid' && (
+        {selectedRouter && session?.kind !== 'paid' && freeTrialEnabled && !portalNotFound && (
           <div className="flex items-center justify-between gap-3 py-3 border-y border-admin-border">
             <div className="min-w-0">
-              <div className="text-xs font-medium text-admin-text">10-minute free trial</div>
+              <div className="text-xs font-medium text-admin-text">
+                {trialDurationMinutes}-minute free trial
+              </div>
               <div className="text-[11px] text-admin-text-muted">
                 {trialStatus?.inCooldown
                   ? `Next free trial in ${trialStatus.remainingHours ?? 0}h ${trialStatus.remainingMinutes ?? 0}m`
@@ -221,7 +249,14 @@ const CustomerPortal: React.FC = () => {
           </div>
         )}
 
-        {loadingData ? (
+        {portalNotFound ? (
+          <div className="py-10 px-5 rounded-[10px] bg-admin-surface border border-admin-border text-center space-y-2">
+            <p className="text-sm font-medium text-admin-text">Portal not found</p>
+            <p className="text-xs text-admin-text-muted">
+              This WiFi portal link is invalid or no longer active.
+            </p>
+          </div>
+        ) : loadingData ? (
           <div className="py-12 flex flex-col items-center gap-2.5 text-admin-text-muted">
             <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
             <span className="text-xs font-mono uppercase tracking-[0.05em]">Loading plans…</span>
@@ -314,11 +349,24 @@ const CustomerPortal: React.FC = () => {
         )}
       </div>
 
-      {isAdmin && (
-        <footer className="w-full max-w-[440px] mx-auto pt-10 flex items-center justify-end text-xs text-admin-text-muted">
-          <Link to="/admin" className="hover:text-admin-text transition-colors">
-            Admin
-          </Link>
+      {(branding?.supportPhone || isAdmin) && (
+        <footer className="w-full max-w-[440px] mx-auto pt-10 flex items-center justify-between gap-4 text-xs text-admin-text-muted">
+          {branding?.supportPhone ? (
+            <a
+              href={`tel:${branding.supportPhone}`}
+              className="inline-flex items-center gap-1.5 hover:text-admin-text transition-colors"
+            >
+              <Phone className="w-3.5 h-3.5 text-admin-text-muted" />
+              <span>Support: {branding.supportPhone}</span>
+            </a>
+          ) : (
+            <span />
+          )}
+          {isAdmin && (
+            <Link to="/admin" className="hover:text-admin-text transition-colors">
+              Admin
+            </Link>
+          )}
         </footer>
       )}
 

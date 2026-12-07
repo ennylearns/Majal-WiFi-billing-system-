@@ -19,6 +19,11 @@ import defaultGatewayResolver, {
   GatewayNotConfiguredError,
   GatewayResolver,
 } from '../services/gatewayResolver';
+import defaultLogoStorage, {
+  LogoStorage,
+  MAX_LOGO_SIZE_BYTES,
+  normalizeLogoMimeType,
+} from '../services/logoStorage';
 
 export interface AdminRouterDeps {
   prisma?: PrismaClient;
@@ -28,6 +33,7 @@ export interface AdminRouterDeps {
   healthService?: HealthService;
   userAuthService?: UserAuthService;
   gatewayResolver?: GatewayResolver;
+  logoStorage?: LogoStorage;
   authenticateToken?: RequestHandler;
 }
 
@@ -46,6 +52,7 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
   const gatewayResolver =
     deps.gatewayResolver ??
     (deps.prisma ? new GatewayResolver(prisma) : defaultGatewayResolver);
+  const logoStorage = deps.logoStorage ?? defaultLogoStorage;
   const authenticate = deps.authenticateToken ?? createAuthenticateToken(userAuthService);
 
   const router = express.Router();
@@ -649,6 +656,199 @@ router.post('/routers/:id/readiness', async (req: AuthRequest, res: Response) =>
       success: false,
       error: 'Failed to check router readiness',
     });
+  }
+});
+
+    return res.status(400).json({
+      success: false,
+      error: error?.message || 'Gateway connection test failed',
+    });
+  }
+});
+
+const OPERATOR_SETTINGS_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  supportPhone: true,
+  logoUrl: true,
+  freeTrialEnabled: true,
+  freeTrialDurationMinutes: true,
+};
+
+function extractLogoUpload(req: AuthRequest): {
+  mimeType: string;
+  buffer: Buffer;
+  filename?: string;
+} | null {
+  if (typeof req.body?.dataUrl === 'string') {
+    const match = req.body.dataUrl.match(/^data:([^;]+);base64,([A-Za-z0-9+/=\s]+)$/);
+    if (!match) {
+      return null;
+    }
+    return {
+      mimeType: match[1],
+      buffer: Buffer.from(match[2].replace(/\s+/g, ''), 'base64'),
+      filename: typeof req.body.filename === 'string' ? req.body.filename : undefined,
+    };
+  }
+
+  if (typeof req.body?.data === 'string' && typeof req.body?.mimeType === 'string') {
+    return {
+      mimeType: req.body.mimeType,
+      buffer: Buffer.from(req.body.data.replace(/\s+/g, ''), 'base64'),
+      filename: typeof req.body.filename === 'string' ? req.body.filename : undefined,
+    };
+  }
+
+  if (Buffer.isBuffer(req.body) && typeof req.headers['content-type'] === 'string') {
+    return {
+      mimeType: req.headers['content-type'],
+      buffer: req.body,
+    };
+  }
+
+  return null;
+}
+
+router.get('/settings', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator context required' });
+    }
+
+    const operator = await prisma.operator.findUnique({
+      where: { id: operatorId },
+      select: OPERATOR_SETTINGS_SELECT,
+    });
+
+    if (!operator) {
+      return res.status(404).json({ success: false, error: 'Operator not found' });
+    }
+
+    return res.json({ success: true, data: operator });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: 'Failed to load operator settings' });
+  }
+});
+
+router.put(
+  '/settings',
+  [
+    body('name')
+      .optional()
+      .isString()
+      .trim()
+      .notEmpty()
+      .withMessage('Business name cannot be empty')
+      .isLength({ max: 120 })
+      .withMessage('Business name must be 120 characters or fewer'),
+    body('supportPhone')
+      .optional({ nullable: true })
+      .isString()
+      .trim()
+      .isLength({ max: 40 })
+      .withMessage('Support phone must be 40 characters or fewer'),
+    body('freeTrialEnabled')
+      .optional()
+      .isBoolean()
+      .withMessage('freeTrialEnabled must be a boolean'),
+    body('freeTrialDurationMinutes')
+      .optional()
+      .isInt({ min: 1, max: 1440 })
+      .withMessage('freeTrialDurationMinutes must be between 1 and 1440'),
+  ],
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ success: false, errors: errors.array() });
+      }
+
+      const operatorId = resolveScopedOperatorId(req);
+      if (!operatorId) {
+        return res.status(400).json({ success: false, error: 'Operator context required' });
+      }
+
+      const updateData: Record<string, unknown> = {};
+      if (req.body.name !== undefined) {
+        updateData.name = String(req.body.name).trim();
+      }
+      if (req.body.supportPhone !== undefined) {
+        const trimmed =
+          req.body.supportPhone === null ? '' : String(req.body.supportPhone).trim();
+        updateData.supportPhone = trimmed === '' ? null : trimmed;
+      }
+      if (req.body.freeTrialEnabled !== undefined) {
+        updateData.freeTrialEnabled = Boolean(req.body.freeTrialEnabled);
+      }
+      if (req.body.freeTrialDurationMinutes !== undefined) {
+        updateData.freeTrialDurationMinutes = Number(req.body.freeTrialDurationMinutes);
+      }
+
+      const updated = await prisma.operator.update({
+        where: { id: operatorId },
+        data: updateData,
+        select: OPERATOR_SETTINGS_SELECT,
+      });
+
+      return res.json({ success: true, data: updated });
+    } catch (error) {
+      return res.status(500).json({ success: false, error: 'Failed to update operator settings' });
+    }
+  }
+);
+
+router.post('/settings/logo', async (req: AuthRequest, res: Response) => {
+  try {
+    const operatorId = resolveScopedOperatorId(req);
+    if (!operatorId) {
+      return res.status(400).json({ success: false, error: 'Operator context required' });
+    }
+
+    const extracted = extractLogoUpload(req);
+    if (!extracted || extracted.buffer.length === 0) {
+      return res.status(400).json({ success: false, error: 'Logo file is required' });
+    }
+
+    const normalizedMime = normalizeLogoMimeType(extracted.mimeType);
+    if (!normalizedMime) {
+      return res.status(400).json({
+        success: false,
+        error: 'Unsupported logo format. Allowed: PNG, JPG, WebP, SVG',
+      });
+    }
+
+    if (extracted.buffer.length > MAX_LOGO_SIZE_BYTES) {
+      return res.status(400).json({
+        success: false,
+        error: 'Logo file exceeds 500KB limit',
+      });
+    }
+
+    const logoUrl = await logoStorage.uploadLogo({
+      operatorId,
+      mimeType: normalizedMime,
+      buffer: extracted.buffer,
+      filename: extracted.filename,
+    });
+
+    const updated = await prisma.operator.update({
+      where: { id: operatorId },
+      data: { logoUrl },
+      select: OPERATOR_SETTINGS_SELECT,
+    });
+
+    return res.json({
+      success: true,
+      data: {
+        logoUrl: updated.logoUrl,
+        operator: updated,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: 'Failed to upload operator logo' });
   }
 });
 

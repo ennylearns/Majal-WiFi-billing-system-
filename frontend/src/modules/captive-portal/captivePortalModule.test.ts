@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { HttpError } from '../http'
 import { createCaptivePortalModule } from './captivePortalModule'
 import type {
   CaptivePortalClock,
@@ -1358,5 +1359,69 @@ describe('captivePortalModule', () => {
         ipAddress: '10.0.0.42',
       },
     ])
+  })
+
+  it('loads operator branding via getPortalBootstrap for slug and handles 404 portalNotFound', async () => {
+    const portal = createCaptivePortalModule({
+      transport: {
+        getPortalBootstrap: async ({ slug }) => {
+          if (slug === 'missing') {
+            throw new HttpError({ status: 404, message: 'Portal not found' })
+          }
+          return {
+            operator: {
+              id: 'op-1',
+              name: 'Alpha WiFi',
+              slug: 'alpha-wifi',
+              logoUrl: 'https://cdn.example.com/alpha.png',
+              supportPhone: '+2348011111111',
+              freeTrialEnabled: true,
+              freeTrialDurationMinutes: 25,
+            },
+            routers: [routerA],
+            plans: [planA],
+          }
+        },
+        getRouters: async () => [],
+        getPlans: async () => [],
+        getTrialStatus: async () => ({
+          status: 'ELIGIBLE',
+          isEligible: true,
+          inCooldown: false,
+          freeTrialEnabled: true,
+          durationMinutes: 25,
+        }),
+        startTrial: async () => ({
+          kind: 'started',
+          session: {
+            id: 's-1',
+            sessionToken: 'tok-1',
+            startTime: '2026-01-01T00:00:00.000Z',
+            endTime: '2026-01-01T00:25:00.000Z',
+            durationMinutes: 25,
+          },
+        }),
+        initiatePayment: async () => ({ kind: 'poll', reference: 'ref-1' }),
+        getPaymentStatus: async () => ({ status: 'PENDING' }),
+        connect: async () => ({ planName: '25-Minute Free Trial', endTime: '2026-01-01T00:25:00.000Z' }),
+      },
+      navigation: {
+        setRouterId: () => {},
+        redirectTo: () => {},
+      },
+      clock: createFakeClock().clock,
+      notifier: () => {},
+    })
+
+    await portal.syncQuery({ slug: 'alpha-wifi' })
+    expect(portal.getSnapshot().branding?.name).toBe('Alpha WiFi')
+    expect(portal.getSnapshot().branding?.freeTrialDurationMinutes).toBe(25)
+    expect(portal.getSnapshot().selectedRouter).toEqual(routerA)
+    expect(portal.getSnapshot().displayedPlans).toEqual([planA])
+    expect(portal.getSnapshot().portalNotFound).toBe(false)
+
+    await portal.syncQuery({ slug: 'missing' })
+    expect(portal.getSnapshot().portalNotFound).toBe(true)
+    expect(portal.getSnapshot().branding).toBeNull()
   })
 })
