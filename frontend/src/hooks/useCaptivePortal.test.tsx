@@ -35,6 +35,8 @@ describe('useCaptivePortal', () => {
     const readLatest = () => latest
     const disposeSpy = vi.fn()
     const baseSnapshot = {
+      branding: null,
+      portalNotFound: false,
       routers: [],
       plans: [],
       displayedPlans: [],

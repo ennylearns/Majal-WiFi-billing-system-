@@ -2,6 +2,7 @@ import type {
   Payment,
   PaymentRequest,
   Plan,
+  PortalBranding,
   PublicRouter,
   StartTrialRequest,
   StartTrialResponse,
@@ -44,6 +45,7 @@ export type GuestContactState = {
 }
 
 export type CaptivePortalQuery = {
+  slug?: string | null
   routerId?: string | null
   router?: string | null
   mac?: string | null
@@ -98,10 +100,20 @@ export type ConnectResult = {
   endTime?: string
 }
 
+export type PortalBootstrapResult = {
+  operator: PortalBranding
+  routers: PublicRouter[]
+  plans: Plan[]
+}
+
 export interface CaptivePortalTransport {
+  getPortalBootstrap?(params: {
+    slug?: string
+    routerId?: string
+  }): Promise<PortalBootstrapResult>
   getRouters(): Promise<PublicRouter[]>
   getPlans(): Promise<Plan[]>
-  getTrialStatus(macAddress: string): Promise<TrialStatus>
+  getTrialStatus(macAddress: string, routerId?: string): Promise<TrialStatus>
   startTrial(request: StartTrialRequest): Promise<TrialStartOutcome>
   initiatePayment(request: PaymentRequest): Promise<PaymentInitiateOutcome>
   getPaymentStatus(
@@ -125,6 +137,8 @@ export interface CaptivePortalClock {
 export type CaptivePortalNotifier = (notice: PortalNotice) => void
 
 export type CaptivePortalSnapshot = {
+  branding: PortalBranding | null
+  portalNotFound: boolean
   routers: PublicRouter[]
   plans: Plan[]
   displayedPlans: Plan[]

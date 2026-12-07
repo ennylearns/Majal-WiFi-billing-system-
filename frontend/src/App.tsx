@@ -26,6 +26,7 @@ function AppRoutes() {
     <Routes>
       <Route path="/" element={<RootEntry />} />
       <Route path="/portal" element={<CustomerPortal />} />
+      <Route path="/p/:slug" element={<CustomerPortal />} />
       <Route path="/signup" element={<OperatorSignup />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />

@@ -2,7 +2,12 @@ import express, { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { prisma as defaultPrisma } from '../database/db';
 import { body, validationResult } from 'express-validator';
-import defaultSessionService, { SessionService, isValidMac, TrialCooldownError } from '../services/sessionService';
+import defaultSessionService, {
+  FreeTrialDisabledError,
+  SessionService,
+  TrialCooldownError,
+  isValidMac,
+} from '../services/sessionService';
 import defaultPaymentsRouter, { createPaymentsRouter } from './payments';
 import { PaymentService } from '../services/paymentService';
 import defaultRouterService, {
@@ -152,6 +157,121 @@ router.get('/plans', async (req: Request, res: Response) => {
   }
 });
 
+const PUBLIC_OPERATOR_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  logoUrl: true,
+  supportPhone: true,
+  freeTrialEnabled: true,
+  freeTrialDurationMinutes: true,
+};
+
+async function handlePortalBootstrap(req: Request, res: Response, prisma: PrismaClient) {
+  try {
+    const rawSlug =
+      typeof req.params.slug === 'string'
+        ? req.params.slug.trim().toLowerCase()
+        : typeof req.query.slug === 'string'
+          ? req.query.slug.trim().toLowerCase()
+          : '';
+    const rawRouterId =
+      typeof req.query.routerId === 'string'
+        ? req.query.routerId.trim()
+        : typeof req.query.router === 'string'
+          ? req.query.router.trim()
+          : '';
+
+    if (!rawSlug && !rawRouterId) {
+      return res.status(400).json({
+        success: false,
+        error: 'slug or routerId is required',
+      });
+    }
+
+    let operator = null;
+
+    if (rawSlug) {
+      operator = await prisma.operator.findUnique({
+        where: { slug: rawSlug },
+        select: PUBLIC_OPERATOR_SELECT,
+      });
+      if (!operator) {
+        return res.status(404).json({ success: false, error: 'Portal not found' });
+      }
+    } else if (rawRouterId) {
+      let targetRouter = await prisma.router.findUnique({
+        where: { id: rawRouterId },
+        select: { id: true, operatorId: true, isActive: true },
+      });
+
+      if (!targetRouter) {
+        const activeRouters = await prisma.router.findMany({
+          where: { isActive: true },
+          select: { id: true, name: true, location: true, operatorId: true, isActive: true },
+        });
+        const q = rawRouterId.toLowerCase();
+        targetRouter =
+          activeRouters.find(
+            (r) =>
+              r.id.toLowerCase() === q ||
+              r.name.toLowerCase() === q ||
+              r.location.toLowerCase() === q
+          ) ?? null;
+      }
+
+      if (!targetRouter || !targetRouter.isActive) {
+        return res.status(404).json({ success: false, error: 'Router not found' });
+      }
+
+      operator = await prisma.operator.findUnique({
+        where: { id: targetRouter.operatorId },
+        select: PUBLIC_OPERATOR_SELECT,
+      });
+
+      if (!operator) {
+        return res.status(404).json({ success: false, error: 'Portal not found' });
+      }
+    }
+
+    const [routers, plans] = await Promise.all([
+      prisma.router.findMany({
+        where: { isActive: true, operatorId: operator!.id },
+        select: { id: true, name: true, location: true },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.plan.findMany({
+        where: { isActive: true, operatorId: operator!.id },
+        orderBy: { price: 'asc' },
+        include: {
+          router: {
+            select: { id: true, name: true, location: true },
+          },
+        },
+      }),
+    ]);
+
+    return res.json({
+      success: true,
+      data: {
+        operator,
+        routers,
+        plans,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: 'Failed to load portal' });
+  }
+}
+
+router.get('/portal', async (req: Request, res: Response) => {
+  return handlePortalBootstrap(req, res, prisma);
+});
+
+router.get('/portal/:slug', async (req: Request, res: Response) => {
+  return handlePortalBootstrap(req, res, prisma);
+});
+
 router.post('/connect', [
   body('sessionToken').notEmpty().withMessage('Session token required')
 ], async (req: Request, res: Response) => {
@@ -164,13 +284,18 @@ router.post('/connect', [
       return res.status(401).json({ success: false, error: 'Invalid or expired session' });
     }
 
+    const trialDurationLabel =
+      session.isTrial && session.startTime && session.endTime
+        ? `${Math.max(1, Math.round((new Date(session.endTime).getTime() - new Date(session.startTime).getTime()) / 60000))}-Minute Free Trial`
+        : 'Free Trial';
+
     res.json({
       success: true,
       data: {
         message: 'Connected successfully',
         session: {
           id: session.id,
-          plan: session.plan?.name || (session.isTrial ? '10-Minute Free Trial' : 'Active Plan'),
+          plan: session.plan?.name || (session.isTrial ? trialDurationLabel : 'Active Plan'),
           endTime: session.endTime
         }
       }
@@ -248,11 +373,17 @@ router.post('/trial/start', [
           sessionToken: result.session.sessionToken,
           startTime: result.session.startTime,
           endTime: result.session.endTime,
-          durationMinutes: 10,
+          durationMinutes: result.durationMinutes,
         },
       },
     });
   } catch (error: any) {
+    if (error instanceof FreeTrialDisabledError) {
+      return res.status(403).json({
+        success: false,
+        error: error.message,
+      });
+    }
     if (error instanceof TrialCooldownError) {
       return res.status(429).json({
         success: false,

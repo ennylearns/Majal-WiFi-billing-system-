@@ -50,6 +50,13 @@ export class SessionNotFoundError extends Error {
   }
 }
 
+export class FreeTrialDisabledError extends Error {
+  constructor(message = 'Free trial is disabled for this operator') {
+    super(message);
+    this.name = 'FreeTrialDisabledError';
+  }
+}
+
 export class TrialCooldownError extends Error {
   public readonly inCooldown = true;
   public readonly remainingMs: number;
@@ -84,9 +91,11 @@ export interface StartTrialParams {
 }
 
 export interface TrialStatusResult {
-  status: 'ACTIVE' | 'COOLDOWN' | 'ELIGIBLE';
+  status: 'ACTIVE' | 'COOLDOWN' | 'ELIGIBLE' | 'DISABLED';
   isEligible: boolean;
   inCooldown: boolean;
+  freeTrialEnabled?: boolean;
+  durationMinutes?: number;
   remainingSeconds?: number;
   remainingHours?: number;
   remainingMinutes?: number;
@@ -423,6 +432,25 @@ export class SessionService {
 
   async getTrialStatus(macAddress: string, operatorId?: string): Promise<TrialStatusResult> {
     const normalizedMac = normalizeMac(macAddress);
+    const operatorConfig =
+      operatorId && this.prisma.operator?.findUnique
+        ? await this.prisma.operator.findUnique({
+            where: { id: operatorId },
+            select: { freeTrialEnabled: true, freeTrialDurationMinutes: true },
+          })
+        : null;
+
+    if (operatorConfig && !operatorConfig.freeTrialEnabled) {
+      return {
+        status: 'DISABLED',
+        isEligible: false,
+        inCooldown: false,
+        freeTrialEnabled: false,
+        durationMinutes: operatorConfig.freeTrialDurationMinutes,
+      };
+    }
+
+    const durationMinutes = operatorConfig?.freeTrialDurationMinutes ?? 10;
     const now = new Date();
     const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 
@@ -445,6 +473,8 @@ export class SessionService {
         status: 'ELIGIBLE',
         isEligible: true,
         inCooldown: false,
+        freeTrialEnabled: true,
+        durationMinutes,
       };
     }
 
@@ -488,10 +518,14 @@ export class SessionService {
       status: 'ELIGIBLE',
       isEligible: true,
       inCooldown: false,
+      freeTrialEnabled: true,
+      durationMinutes,
     };
   }
 
-  async startTrialSession(params: StartTrialParams): Promise<{ session: any; message: string }> {
+  async startTrialSession(
+    params: StartTrialParams
+  ): Promise<{ session: any; message: string; durationMinutes: number }> {
     const { routerId, macAddress, ipAddress, phone, email } = params;
     const normalizedMac = normalizeMac(macAddress);
 
@@ -501,6 +535,18 @@ export class SessionService {
 
     if (!router || !router.isActive) {
       throw new Error('Router not found or inactive');
+    }
+
+    const operatorConfig =
+      router.operatorId && this.prisma.operator?.findUnique
+        ? await this.prisma.operator.findUnique({
+            where: { id: router.operatorId },
+            select: { freeTrialEnabled: true, freeTrialDurationMinutes: true },
+          })
+        : null;
+
+    if (operatorConfig && !operatorConfig.freeTrialEnabled) {
+      throw new FreeTrialDisabledError();
     }
 
     const trialStatus = await this.getTrialStatus(normalizedMac, router.operatorId);
@@ -515,15 +561,15 @@ export class SessionService {
     }
 
     const startTime = new Date();
-    const durationMinutes = 10;
+    const durationMinutes = operatorConfig?.freeTrialDurationMinutes ?? 10;
     const endTime = new Date(startTime.getTime() + durationMinutes * 60 * 1000);
     const sessionToken = `trial_${crypto.randomBytes(4).toString('hex')}`;
 
     const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
-    const profileName = 'trial_10m';
+    const profileName = `trial_${durationMinutes}m`;
 
     try {
-      await hotspot.createUserProfile(profileName, '2M/1M', '10m');
+      await hotspot.createUserProfile(profileName, '2M/1M', `${durationMinutes}m`);
     } catch (profileError) {
       console.log('Trial profile might already exist, continuing...');
     }
@@ -549,7 +595,8 @@ export class SessionService {
 
     return {
       session,
-      message: '10-minute trial activated successfully',
+      message: `${durationMinutes}-minute trial activated successfully`,
+      durationMinutes,
     };
   }
 

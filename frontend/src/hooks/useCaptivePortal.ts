@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { httpClient } from '../runtime'
 import {
@@ -33,8 +33,12 @@ const defaultNotifier: CaptivePortalNotifier = (notice) => {
   toast.error(notice.message)
 }
 
-function readQueryFromSearchParams(searchParams: URLSearchParams): CaptivePortalQuery {
+function readQueryFromSearchParams(
+  searchParams: URLSearchParams,
+  routeSlug?: string
+): CaptivePortalQuery {
   return {
+    slug: routeSlug ?? searchParams.get('slug'),
     routerId: searchParams.get('routerId'),
     router: searchParams.get('router'),
     mac: searchParams.get('mac'),
@@ -50,6 +54,7 @@ function readQueryFromSearchParams(searchParams: URLSearchParams): CaptivePortal
 }
 
 export function useCaptivePortal(overrides?: UseCaptivePortalOptions) {
+  const { slug } = useParams<{ slug?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const setSearchParamsRef = useRef(setSearchParams)
   setSearchParamsRef.current = setSearchParams
@@ -83,11 +88,11 @@ export function useCaptivePortal(overrides?: UseCaptivePortalOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [module, overrides?.module])
 
-  const queryKey = searchParams.toString()
+  const queryKey = `${slug ?? ''}|${searchParams.toString()}`
 
   useEffect(() => {
-    void module.syncQuery(readQueryFromSearchParams(new URLSearchParams(queryKey)))
-  }, [module, queryKey])
+    void module.syncQuery(readQueryFromSearchParams(new URLSearchParams(searchParams.toString()), slug))
+  }, [module, queryKey, slug, searchParams])
 
   const snapshot = useSyncExternalStore(module.subscribe, module.getSnapshot, module.getSnapshot)
 
