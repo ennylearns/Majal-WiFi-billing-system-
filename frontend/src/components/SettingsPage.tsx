@@ -257,11 +257,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
           Settings
         </h1>
         <p className="text-[13px] text-admin-text-muted mt-1">
-<<<<<<< HEAD
-          Configure your payment gateway, tenant webhooks, and deployment settings.
-=======
-          Operator branding, captive portal, and deployment settings.
->>>>>>> feat/multi-tenant-saas
+          Operator branding, captive portal, and payment gateway settings.
         </p>
       </div>
 
