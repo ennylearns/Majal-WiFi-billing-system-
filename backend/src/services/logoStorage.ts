@@ -9,7 +9,7 @@ export const ALLOWED_LOGO_MIME_TYPES = [
 
 export type AllowedLogoMimeType = (typeof ALLOWED_LOGO_MIME_TYPES)[number];
 
-export const MAX_LOGO_SIZE_BYTES = 500 * 1024;
+export const MAX_LOGO_SIZE_BYTES = 1024 * 1024;
 
 const MIME_TO_EXT: Record<AllowedLogoMimeType, string> = {
   'image/png': 'png',

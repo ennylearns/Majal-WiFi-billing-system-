@@ -144,7 +144,7 @@ const SettingsGeneralTab: React.FC<SettingsGeneralTabProps> = ({
                   />
                 </label>
                 <p className="text-[11px] text-admin-text-muted">
-                  PNG, JPG, WebP, or SVG up to 500KB.
+                  PNG, JPG, WebP, or SVG up to 1MB.
                 </p>
               </div>
             </div>

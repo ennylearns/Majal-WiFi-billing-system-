@@ -198,7 +198,7 @@ describe('Admin Settings Routes - /api/admin/settings', () => {
     assert.equal(getBody.data.logoUrl, body.data.logoUrl);
   });
 
-  test('POST /api/admin/settings/logo rejects unsupported MIME type and files over 500KB', async () => {
+  test('POST /api/admin/settings/logo rejects unsupported MIME type and files over 1MB', async () => {
     const gifRes = await fetch(`${baseUrl}/settings/logo`, {
       method: 'POST',
       headers: {
@@ -213,7 +213,7 @@ describe('Admin Settings Routes - /api/admin/settings', () => {
     assert.equal(gifRes.status, 400);
     assert.equal(fakeLogoStorage.uploads.length, 0);
 
-    const oversizedBuffer = Buffer.alloc(500 * 1024 + 1, 0x41);
+    const oversizedBuffer = Buffer.alloc(1024 * 1024 + 1, 0x41);
     const bigRes = await fetch(`${baseUrl}/settings/logo`, {
       method: 'POST',
       headers: {

@@ -922,7 +922,7 @@ router.post('/settings/logo', async (req: AuthRequest, res: Response) => {
     if (extracted.buffer.length > MAX_LOGO_SIZE_BYTES) {
       return res.status(400).json({
         success: false,
-        error: 'Logo file exceeds 500KB limit',
+        error: 'Logo file exceeds 1MB limit',
       });
     }
 

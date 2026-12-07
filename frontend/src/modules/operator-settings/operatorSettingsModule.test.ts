@@ -57,7 +57,7 @@ describe('operatorSettingsModule', () => {
     expect(notices.at(-1)).toEqual({ level: 'success', message: 'Settings saved' })
   })
 
-  it('validates logo MIME type and 500KB limit before calling transport', async () => {
+  it('validates logo MIME type and 1MB limit before calling transport', async () => {
     const transport: OperatorSettingsTransport = {
       getSettings: vi.fn().mockResolvedValue(makeSettings()),
       updateSettings: vi.fn(),
@@ -76,12 +76,12 @@ describe('operatorSettingsModule', () => {
     expect(mod.getSnapshot().logoError).toMatch(/unsupported logo format/i)
     expect(transport.uploadLogo).not.toHaveBeenCalled()
 
-    const oversized = new File([new Uint8Array(500 * 1024 + 1)], 'big.png', {
+    const oversized = new File([new Uint8Array(1024 * 1024 + 1)], 'big.png', {
       type: 'image/png',
     })
     const res2 = await mod.uploadLogoFile(oversized)
     expect(res2).toBeNull()
-    expect(mod.getSnapshot().logoError).toMatch(/500kb/i)
+    expect(mod.getSnapshot().logoError).toMatch(/1mb/i)
     expect(transport.uploadLogo).not.toHaveBeenCalled()
   })
 

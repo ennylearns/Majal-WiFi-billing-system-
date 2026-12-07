@@ -7,7 +7,7 @@ import type {
   UpdateOperatorSettingsInput,
 } from './types'
 
-export const MAX_LOGO_FILE_BYTES = 500 * 1024
+export const MAX_LOGO_FILE_BYTES = 1024 * 1024
 
 export const ALLOWED_LOGO_TYPES = [
   'image/png',
@@ -117,7 +117,7 @@ export function createOperatorSettingsModule(
       }
 
       if (file.size > MAX_LOGO_FILE_BYTES) {
-        const message = 'Logo file exceeds 500KB limit'
+        const message = 'Logo file exceeds 1MB limit'
         commit({ logoError: message })
         deps.notifier({ level: 'error', message })
         return null
