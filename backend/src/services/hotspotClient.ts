@@ -274,16 +274,22 @@ export function evaluateRedirectCheck(
   );
   const missingHosts = requiredHosts.filter((host) => !allowedHosts.has(host));
 
+  const requiredIpHosts = buildWalledGardenIpHosts(portalDomain, apiDomain);
   const missingIpHosts = walledGardenIpEntries
-    ? requiredHosts.filter((host) => {
+    ? (() => {
         const acceptedIpHosts = new Set(
           walledGardenIpEntries
-            .filter((entry: any) => entry.action === 'accept' && !isRouterOsTrue(entry.disabled))
+            .filter(
+              (entry: any) =>
+                entry.action === 'accept' &&
+                !isRouterOsTrue(entry.disabled) &&
+                !isRouterOsTrue(entry.invalid)
+            )
             .map((entry: any) => entry['dst-host'])
             .filter((entryHost: unknown): entryHost is string => typeof entryHost === 'string')
         );
-        return !acceptedIpHosts.has(host);
-      })
+        return requiredIpHosts.filter((host) => !acceptedIpHosts.has(host));
+      })()
     : [];
 
   const issues: string[] = [];
@@ -376,6 +382,26 @@ export function buildWalledGardenHosts(portalDomain: string, apiDomain?: string)
     hosts.push(apiHost);
   }
   hosts.push('*.paystack.com', '*.paystack.co', '*.bachs.io');
+  return hosts;
+}
+
+export function buildWalledGardenIpHosts(portalDomain: string, apiDomain?: string): string[] {
+  const portalHost = normalizeDomainHost(portalDomain);
+  const apiHost = apiDomain ? normalizeDomainHost(apiDomain) : '';
+  const hosts = [portalHost];
+  if (apiHost && apiHost !== portalHost) {
+    hosts.push(apiHost);
+  }
+  hosts.push(
+    'checkout.paystack.com',
+    'js.paystack.co',
+    'standard.paystack.co',
+    'api.paystack.co',
+    'checkout.bachs.io',
+    'api.bachs.io',
+    'sandbox-checkout.bachs.io',
+    'bachs.io'
+  );
   return hosts;
 }
 
@@ -840,8 +866,20 @@ export class MikrotikHotspot implements HotspotClient {
 
   private async ensureWalledGarden(portalDomain: string, apiDomain?: string): Promise<void> {
     const requiredHosts = buildWalledGardenHosts(portalDomain, apiDomain);
+    const requiredIpHosts = buildWalledGardenIpHosts(portalDomain, apiDomain);
     await this.ensureWalledGardenList('/ip/hotspot/walled-garden', 'allow', requiredHosts);
-    await this.ensureWalledGardenList('/ip/hotspot/walled-garden/ip', 'accept', requiredHosts);
+    const existingIpEntries = await this.api.write('/ip/hotspot/walled-garden/ip/print');
+    for (const entry of existingIpEntries) {
+      if (
+        entry.comment === HOTSPOT_SERVER_NAME &&
+        typeof entry['dst-host'] === 'string' &&
+        entry['dst-host'].includes('*') &&
+        entry['.id']
+      ) {
+        await this.api.write('/ip/hotspot/walled-garden/ip/remove', [`=.id=${entry['.id']}`]);
+      }
+    }
+    await this.ensureWalledGardenList('/ip/hotspot/walled-garden/ip', 'accept', requiredIpHosts);
   }
 
   private async ensureLoginHtml(

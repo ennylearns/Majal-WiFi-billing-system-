@@ -399,9 +399,14 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
       [
         ['=dst-host=wifi.majal.test', '=action=accept', '=comment=majal-hotspot'],
         ['=dst-host=api.majal.test', '=action=accept', '=comment=majal-hotspot'],
-        ['=dst-host=*.paystack.com', '=action=accept', '=comment=majal-hotspot'],
-        ['=dst-host=*.paystack.co', '=action=accept', '=comment=majal-hotspot'],
-        ['=dst-host=*.bachs.io', '=action=accept', '=comment=majal-hotspot'],
+        ['=dst-host=checkout.paystack.com', '=action=accept', '=comment=majal-hotspot'],
+        ['=dst-host=js.paystack.co', '=action=accept', '=comment=majal-hotspot'],
+        ['=dst-host=standard.paystack.co', '=action=accept', '=comment=majal-hotspot'],
+        ['=dst-host=api.paystack.co', '=action=accept', '=comment=majal-hotspot'],
+        ['=dst-host=checkout.bachs.io', '=action=accept', '=comment=majal-hotspot'],
+        ['=dst-host=api.bachs.io', '=action=accept', '=comment=majal-hotspot'],
+        ['=dst-host=sandbox-checkout.bachs.io', '=action=accept', '=comment=majal-hotspot'],
+        ['=dst-host=bachs.io', '=action=accept', '=comment=majal-hotspot'],
       ]
     );
     const fileAdd = findCmds('/file/add')[0];
@@ -466,9 +471,14 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     ]);
     transport.responses.set('/ip/hotspot/walled-garden/ip/print', [
       { '.id': '*WGI1', 'dst-host': 'wifi.majal.test', action: 'accept' },
-      { '.id': '*WGI2', 'dst-host': '*.paystack.com', action: 'accept' },
-      { '.id': '*WGI3', 'dst-host': '*.paystack.co', action: 'accept' },
-      { '.id': '*WGI4', 'dst-host': '*.bachs.io', action: 'accept' },
+      { '.id': '*WGI2', 'dst-host': 'checkout.paystack.com', action: 'accept' },
+      { '.id': '*WGI3', 'dst-host': 'js.paystack.co', action: 'accept' },
+      { '.id': '*WGI4', 'dst-host': 'standard.paystack.co', action: 'accept' },
+      { '.id': '*WGI5', 'dst-host': 'api.paystack.co', action: 'accept' },
+      { '.id': '*WGI6', 'dst-host': 'checkout.bachs.io', action: 'accept' },
+      { '.id': '*WGI7', 'dst-host': 'api.bachs.io', action: 'accept' },
+      { '.id': '*WGI8', 'dst-host': 'sandbox-checkout.bachs.io', action: 'accept' },
+      { '.id': '*WGI9', 'dst-host': 'bachs.io', action: 'accept' },
     ]);
     transport.responses.set('/file/print', [
       { '.id': '*F1', name: 'hotspot/login.html', contents: 'old' },
@@ -559,9 +569,14 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     ]);
     transport.responses.set('/ip/hotspot/walled-garden/ip/print', [
       { '.id': '*WGI1', 'dst-host': 'wifi.majal.test', action: 'accept', disabled: 'true' },
-      { '.id': '*WGI2', 'dst-host': '*.paystack.com', action: 'accept', disabled: 'false' },
-      { '.id': '*WGI3', 'dst-host': '*.paystack.co', action: 'accept', disabled: 'false' },
-      { '.id': '*WGI4', 'dst-host': '*.bachs.io', action: 'accept', disabled: 'false' },
+      { '.id': '*WGI2', 'dst-host': 'checkout.paystack.com', action: 'accept', disabled: 'false' },
+      { '.id': '*WGI3', 'dst-host': 'js.paystack.co', action: 'accept', disabled: 'false' },
+      { '.id': '*WGI4', 'dst-host': 'standard.paystack.co', action: 'accept', disabled: 'false' },
+      { '.id': '*WGI5', 'dst-host': 'api.paystack.co', action: 'accept', disabled: 'false' },
+      { '.id': '*WGI6', 'dst-host': 'checkout.bachs.io', action: 'accept', disabled: 'false' },
+      { '.id': '*WGI7', 'dst-host': 'api.bachs.io', action: 'accept', disabled: 'false' },
+      { '.id': '*WGI8', 'dst-host': 'sandbox-checkout.bachs.io', action: 'accept', disabled: 'false' },
+      { '.id': '*WGI9', 'dst-host': 'bachs.io', action: 'accept', disabled: 'false' },
     ]);
     transport.responses.set('/file/print', [
       { '.id': '*F1', name: 'hotspot/login.html', contents: 'old' },
@@ -640,9 +655,14 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     transport.responses.set('/ip/hotspot/walled-garden/ip/print', [
       { '.id': '*WGI1', 'dst-host': 'wifi.majal.test', action: 'accept' },
       { '.id': '*WGI2', 'dst-host': 'api.majal.test', action: 'accept' },
-      { '.id': '*WGI3', 'dst-host': '*.paystack.com', action: 'accept' },
-      { '.id': '*WGI4', 'dst-host': '*.paystack.co', action: 'accept' },
-      { '.id': '*WGI5', 'dst-host': '*.bachs.io', action: 'accept' },
+      { '.id': '*WGI3', 'dst-host': 'checkout.paystack.com', action: 'accept' },
+      { '.id': '*WGI4', 'dst-host': 'js.paystack.co', action: 'accept' },
+      { '.id': '*WGI5', 'dst-host': 'standard.paystack.co', action: 'accept' },
+      { '.id': '*WGI6', 'dst-host': 'api.paystack.co', action: 'accept' },
+      { '.id': '*WGI7', 'dst-host': 'checkout.bachs.io', action: 'accept' },
+      { '.id': '*WGI8', 'dst-host': 'api.bachs.io', action: 'accept' },
+      { '.id': '*WGI9', 'dst-host': 'sandbox-checkout.bachs.io', action: 'accept' },
+      { '.id': '*WGI10', 'dst-host': 'bachs.io', action: 'accept' },
     ]);
     transport.responses.set('/file/print', [
       {
