@@ -394,6 +394,16 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
         ['=dst-host=*.bachs.io', '=action=allow', '=comment=majal-hotspot'],
       ]
     );
+    assert.deepEqual(
+      findCmds('/ip/hotspot/walled-garden/ip/add').map((c) => c.params),
+      [
+        ['=dst-host=wifi.majal.test', '=action=accept', '=comment=majal-hotspot'],
+        ['=dst-host=api.majal.test', '=action=accept', '=comment=majal-hotspot'],
+        ['=dst-host=*.paystack.com', '=action=accept', '=comment=majal-hotspot'],
+        ['=dst-host=*.paystack.co', '=action=accept', '=comment=majal-hotspot'],
+        ['=dst-host=*.bachs.io', '=action=accept', '=comment=majal-hotspot'],
+      ]
+    );
     const fileAdd = findCmds('/file/add')[0];
     assert.ok(fileAdd);
     assert.equal(fileAdd.params?.[0], '=name=flash/hotspot/login.html');
@@ -454,6 +464,12 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
       { '.id': '*WG3', 'dst-host': '*.paystack.co', action: 'allow' },
       { '.id': '*WG4', 'dst-host': '*.bachs.io', action: 'allow' },
     ]);
+    transport.responses.set('/ip/hotspot/walled-garden/ip/print', [
+      { '.id': '*WGI1', 'dst-host': 'wifi.majal.test', action: 'accept' },
+      { '.id': '*WGI2', 'dst-host': '*.paystack.com', action: 'accept' },
+      { '.id': '*WGI3', 'dst-host': '*.paystack.co', action: 'accept' },
+      { '.id': '*WGI4', 'dst-host': '*.bachs.io', action: 'accept' },
+    ]);
     transport.responses.set('/file/print', [
       { '.id': '*F1', name: 'hotspot/login.html', contents: 'old' },
     ]);
@@ -484,6 +500,7 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     assert.ok(!cmds.includes('/ip/hotspot/profile/add'));
     assert.ok(!cmds.includes('/ip/hotspot/add'));
     assert.ok(!cmds.includes('/ip/hotspot/walled-garden/add'));
+    assert.ok(!cmds.includes('/ip/hotspot/walled-garden/ip/add'));
     assert.ok(!cmds.includes('/ip/firewall/mangle/add'));
     assert.ok(!cmds.includes('/file/add'));
 
@@ -540,6 +557,12 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
       { '.id': '*WG3', 'dst-host': '*.paystack.co', action: 'allow', disabled: 'false' },
       { '.id': '*WG4', 'dst-host': '*.bachs.io', action: 'allow', disabled: 'false' },
     ]);
+    transport.responses.set('/ip/hotspot/walled-garden/ip/print', [
+      { '.id': '*WGI1', 'dst-host': 'wifi.majal.test', action: 'accept', disabled: 'true' },
+      { '.id': '*WGI2', 'dst-host': '*.paystack.com', action: 'accept', disabled: 'false' },
+      { '.id': '*WGI3', 'dst-host': '*.paystack.co', action: 'accept', disabled: 'false' },
+      { '.id': '*WGI4', 'dst-host': '*.bachs.io', action: 'accept', disabled: 'false' },
+    ]);
     transport.responses.set('/file/print', [
       { '.id': '*F1', name: 'hotspot/login.html', contents: 'old' },
     ]);
@@ -567,6 +590,14 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     );
     assert.deepEqual(
       transport.commands.filter((c) => c.command === '/ip/hotspot/walled-garden/add'),
+      []
+    );
+    assert.deepEqual(
+      transport.commands.filter((c) => c.command === '/ip/hotspot/walled-garden/ip/set').map((c) => c.params),
+      [['=.id=*WGI1', '=disabled=no']]
+    );
+    assert.deepEqual(
+      transport.commands.filter((c) => c.command === '/ip/hotspot/walled-garden/ip/add'),
       []
     );
   });
@@ -605,6 +636,13 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
       { '.id': '*WG3', 'dst-host': '*.paystack.com', action: 'allow' },
       { '.id': '*WG4', 'dst-host': '*.paystack.co', action: 'allow' },
       { '.id': '*WG5', 'dst-host': '*.bachs.io', action: 'allow' },
+    ]);
+    transport.responses.set('/ip/hotspot/walled-garden/ip/print', [
+      { '.id': '*WGI1', 'dst-host': 'wifi.majal.test', action: 'accept' },
+      { '.id': '*WGI2', 'dst-host': 'api.majal.test', action: 'accept' },
+      { '.id': '*WGI3', 'dst-host': '*.paystack.com', action: 'accept' },
+      { '.id': '*WGI4', 'dst-host': '*.paystack.co', action: 'accept' },
+      { '.id': '*WGI5', 'dst-host': '*.bachs.io', action: 'accept' },
     ]);
     transport.responses.set('/file/print', [
       {

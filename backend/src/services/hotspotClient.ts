@@ -256,7 +256,8 @@ export function evaluateRedirectCheck(
   hotspotProfiles: any[],
   walledGardenEntries: any[],
   portalDomain: string,
-  apiDomain?: string
+  apiDomain?: string,
+  walledGardenIpEntries?: any[]
 ): { result: HotspotReadinessCheckResult; htmlDirectory: string | null } {
   const profile = hotspotProfiles.find((p: any) => p.name === HOTSPOT_SERVER_NAME);
   const htmlDirectory =
@@ -273,6 +274,18 @@ export function evaluateRedirectCheck(
   );
   const missingHosts = requiredHosts.filter((host) => !allowedHosts.has(host));
 
+  const missingIpHosts = walledGardenIpEntries
+    ? requiredHosts.filter((host) => {
+        const acceptedIpHosts = new Set(
+          walledGardenIpEntries
+            .filter((entry: any) => entry.action === 'accept' && !isRouterOsTrue(entry.disabled))
+            .map((entry: any) => entry['dst-host'])
+            .filter((entryHost: unknown): entryHost is string => typeof entryHost === 'string')
+        );
+        return !acceptedIpHosts.has(host);
+      })
+    : [];
+
   const issues: string[] = [];
   if (!profile) {
     issues.push(`Hotspot profile ${HOTSPOT_SERVER_NAME} not found`);
@@ -281,6 +294,9 @@ export function evaluateRedirectCheck(
   }
   if (missingHosts.length > 0) {
     issues.push(`Walled garden missing: ${missingHosts.join(', ')}`);
+  }
+  if (missingIpHosts.length > 0) {
+    issues.push(`HTTPS IP walled garden missing: ${missingIpHosts.join(', ')}`);
   }
 
   if (issues.length > 0) {
@@ -537,6 +553,7 @@ export class MikrotikHotspot implements HotspotClient {
         hotspotServers,
         hotspotProfiles,
         walledGardenEntries,
+        walledGardenIpEntries,
         files,
       ] = await Promise.all([
         this.api.write('/system/resource/print'),
@@ -545,6 +562,7 @@ export class MikrotikHotspot implements HotspotClient {
         this.api.write('/ip/hotspot/print'),
         this.api.write('/ip/hotspot/profile/print'),
         this.api.write('/ip/hotspot/walled-garden/print'),
+        this.api.write('/ip/hotspot/walled-garden/ip/print'),
         this.api.write('/file/print'),
       ]);
 
@@ -571,7 +589,8 @@ export class MikrotikHotspot implements HotspotClient {
         hotspotProfiles,
         walledGardenEntries,
         expected.portalDomain,
-        expected.apiDomain
+        expected.apiDomain,
+        walledGardenIpEntries
       );
 
       const loginPage = evaluateLoginPageCheck(
@@ -791,29 +810,38 @@ export class MikrotikHotspot implements HotspotClient {
     }
   }
 
-  private async ensureWalledGarden(portalDomain: string, apiDomain?: string): Promise<void> {
-    const entries = await this.api.write('/ip/hotspot/walled-garden/print');
-    const requiredHosts = buildWalledGardenHosts(portalDomain, apiDomain);
+  private async ensureWalledGardenList(
+    basePath: '/ip/hotspot/walled-garden' | '/ip/hotspot/walled-garden/ip',
+    action: 'allow' | 'accept',
+    requiredHosts: string[]
+  ): Promise<void> {
+    const entries = await this.api.write(`${basePath}/print`);
     for (const host of requiredHosts) {
       const matchingEntries = entries.filter(
-        (entry: any) => entry['dst-host'] === host && entry.action === 'allow'
+        (entry: any) => entry['dst-host'] === host && entry.action === action
       );
       if (matchingEntries.some((entry: any) => !isRouterOsTrue(entry.disabled))) {
         continue;
       }
       if (matchingEntries.length > 0) {
-        await this.api.write('/ip/hotspot/walled-garden/set', [
+        await this.api.write(`${basePath}/set`, [
           `=.id=${matchingEntries[0]['.id']}`,
           '=disabled=no',
         ]);
         continue;
       }
-      await this.api.write('/ip/hotspot/walled-garden/add', [
+      await this.api.write(`${basePath}/add`, [
         `=dst-host=${host}`,
-        '=action=allow',
+        `=action=${action}`,
         `=comment=${HOTSPOT_SERVER_NAME}`,
       ]);
     }
+  }
+
+  private async ensureWalledGarden(portalDomain: string, apiDomain?: string): Promise<void> {
+    const requiredHosts = buildWalledGardenHosts(portalDomain, apiDomain);
+    await this.ensureWalledGardenList('/ip/hotspot/walled-garden', 'allow', requiredHosts);
+    await this.ensureWalledGardenList('/ip/hotspot/walled-garden/ip', 'accept', requiredHosts);
   }
 
   private async ensureLoginHtml(
