@@ -1,7 +1,7 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import dotenv from 'dotenv';
 import rateLimit from 'express-rate-limit';
 import cron from 'node-cron';
 
@@ -16,9 +16,8 @@ import { errorHandler } from './middleware/errorHandler';
 import sessionService from './services/sessionService';
 import subscriptionService from './services/subscriptionService';
 
-dotenv.config();
-
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 
 app.use(helmet());

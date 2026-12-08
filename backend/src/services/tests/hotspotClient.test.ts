@@ -1,5 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Channel } from 'node-routeros';
 import {
   MikrotikHotspot,
   FakeHotspot,
@@ -848,5 +849,53 @@ describe('createDefaultHotspotClientFactory - Startup Selection', () => {
 
     const client = factory(creds);
     assert.ok(client instanceof MikrotikHotspot);
+  });
+});
+
+describe('node-routeros Channel - RouterOS v7 !empty reply support', () => {
+  test('resolves to an empty array when RouterOS v7 replies !empty before !done', async () => {
+    let reader: ((packet: string[]) => void) | null = null;
+    const fakeConnector = {
+      read(_id: string, cb: (packet: string[]) => void) {
+        reader = cb;
+      },
+      write() {
+        queueMicrotask(() => {
+          reader?.(['!empty']);
+          reader?.(['!done']);
+        });
+      },
+      stopRead() {
+        reader = null;
+      },
+    };
+
+    const channel = new Channel(fakeConnector as any);
+    const result = await channel.write(['/ip/hotspot/print']);
+
+    assert.deepEqual(result, []);
+  });
+
+  test('still resolves normal !re rows followed by !done', async () => {
+    let reader: ((packet: string[]) => void) | null = null;
+    const fakeConnector = {
+      read(_id: string, cb: (packet: string[]) => void) {
+        reader = cb;
+      },
+      write() {
+        queueMicrotask(() => {
+          reader?.(['!re', '=name=ether1']);
+          reader?.(['!done']);
+        });
+      },
+      stopRead() {
+        reader = null;
+      },
+    };
+
+    const channel = new Channel(fakeConnector as any);
+    const result = await channel.write(['/interface/print']);
+
+    assert.deepEqual(result, [{ name: 'ether1' }]);
   });
 });

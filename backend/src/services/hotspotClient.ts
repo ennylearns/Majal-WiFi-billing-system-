@@ -1,4 +1,33 @@
-import { RouterOSAPI } from 'node-routeros';
+import { Channel, RouterOSAPI } from 'node-routeros';
+
+const ROUTEROS_EMPTY_REPLY_PATCHED = Symbol('routerOsEmptyReplyPatched');
+
+interface PatchableChannelPrototype {
+  processPacket: (packet: string[]) => void;
+  [ROUTEROS_EMPTY_REPLY_PATCHED]?: boolean;
+}
+
+export function patchRouterOsEmptyReplySupport(
+  channelPrototype: PatchableChannelPrototype = Channel.prototype as unknown as PatchableChannelPrototype
+): void {
+  if (channelPrototype[ROUTEROS_EMPTY_REPLY_PATCHED]) {
+    return;
+  }
+
+  const originalProcessPacket = channelPrototype.processPacket;
+  channelPrototype.processPacket = function processPacketWithEmptyReply(
+    this: unknown,
+    packet: string[]
+  ): void {
+    if (Array.isArray(packet) && packet[0] === '!empty') {
+      return;
+    }
+    originalProcessPacket.call(this, packet);
+  };
+  channelPrototype[ROUTEROS_EMPTY_REPLY_PATCHED] = true;
+}
+
+patchRouterOsEmptyReplySupport();
 
 export interface HotspotCredentials {
   host: string;
