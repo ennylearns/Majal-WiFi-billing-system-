@@ -100,6 +100,11 @@ export type ConnectResult = {
   endTime?: string
 }
 
+export type ConnectContext = {
+  ipAddress?: string
+  macAddress?: string
+}
+
 export type PortalBootstrapResult = {
   operator: PortalBranding
   routers: PublicRouter[]
@@ -120,7 +125,7 @@ export interface CaptivePortalTransport {
     reference: string,
     contact?: { phone?: string; email?: string }
   ): Promise<NormalizedPaymentStatus>
-  connect(sessionToken: string): Promise<ConnectResult>
+  connect(sessionToken: string, context?: ConnectContext): Promise<ConnectResult>
 }
 
 export interface CaptivePortalNavigation {

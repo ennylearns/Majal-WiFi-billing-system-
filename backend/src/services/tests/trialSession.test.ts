@@ -5,6 +5,8 @@ import {
   normalizeMac,
   isValidMac,
   TrialCooldownError,
+  TrialStartInProgressError,
+  OperatorSubscriptionLockedError,
 } from '../sessionService';
 import { FakeHotspot, HotspotClientFactory } from '../hotspotClient';
 
@@ -202,6 +204,128 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
       profile: 'trial_10m',
       disabled: false,
     });
+    const activeUsers = await fakeHotspot.getActiveUsers();
+    assert.equal(activeUsers.length, 1);
+    assert.equal(activeUsers[0].username, result.session.sessionToken);
+    assert.equal(activeUsers[0].ipAddress, '192.168.88.50');
+    assert.equal(activeUsers[0].macAddress, 'aa:bb:cc:dd:ee:ff');
+  });
+
+  test('startTrialSession rejects with OperatorSubscriptionLockedError when operator is SOFT_LOCKED or SUSPENDED', async () => {
+    for (const lockedStatus of ['SOFT_LOCKED', 'SUSPENDED'] as const) {
+      fakeHotspot.reset();
+      const mockPrisma: any = {
+        router: {
+          findUnique: async () => ({
+            id: 'r-1',
+            operatorId: 'op-locked',
+            host: '10.250.0.10',
+            port: 8728,
+            username: 'admin',
+            password: 'pwd',
+            isActive: true,
+          }),
+        },
+        operator: {
+          findUnique: async () => ({
+            freeTrialEnabled: true,
+            freeTrialDurationMinutes: 10,
+            billingExempt: false,
+            subscriptionStatus: lockedStatus,
+            trialEndsAt: null,
+            subscriptionExpiresAt: null,
+            graceEndsAt: null,
+          }),
+        },
+        session: {
+          findFirst: async () => null,
+        },
+      };
+
+      const service = new SessionService(mockPrisma, hotspotFactory);
+      await assert.rejects(
+        () =>
+          service.startTrialSession({
+            routerId: 'r-1',
+            macAddress: 'aa:bb:cc:dd:ee:11',
+            ipAddress: '10.5.50.11',
+          }),
+        (err: unknown) => err instanceof OperatorSubscriptionLockedError
+      );
+      assert.equal(fakeHotspot.users.size, 0);
+      assert.equal(fakeHotspot.activeSessions.size, 0);
+    }
+  });
+
+  test('startTrialSession blocks concurrent double-click race for the same MAC', async () => {
+    let createCount = 0;
+    let releaseHotspot!: () => void;
+    const hotspotGate = new Promise<void>((resolve) => {
+      releaseHotspot = resolve;
+    });
+
+    const slowHotspot = new FakeHotspot();
+    const originalProvision = slowHotspot.provisionHotspotSession.bind(slowHotspot);
+    slowHotspot.provisionHotspotSession = async (input) => {
+      await hotspotGate;
+      return originalProvision(input);
+    };
+
+    const mockPrisma: any = {
+      router: {
+        findUnique: async () => ({
+          id: 'r-1',
+          operatorId: 'op-1',
+          host: '10.250.0.10',
+          port: 8728,
+          username: 'admin',
+          password: 'pwd',
+          isActive: true,
+        }),
+      },
+      operator: {
+        findUnique: async () => ({
+          freeTrialEnabled: true,
+          freeTrialDurationMinutes: 10,
+          billingExempt: false,
+          subscriptionStatus: 'ACTIVE',
+          trialEndsAt: null,
+          subscriptionExpiresAt: new Date(Date.now() + 86_400_000),
+          graceEndsAt: null,
+        }),
+      },
+      session: {
+        findFirst: async () => null,
+        create: async ({ data }: any) => {
+          createCount++;
+          return { id: `sess-${createCount}`, ...data };
+        },
+      },
+    };
+
+    const service = new SessionService(mockPrisma, () => slowHotspot);
+    const first = service.startTrialSession({
+      routerId: 'r-1',
+      macAddress: 'AA:BB:CC:DD:EE:99',
+      ipAddress: '10.5.50.99',
+    });
+
+    const second = service.startTrialSession({
+      routerId: 'r-1',
+      macAddress: 'aa-bb-cc-dd-ee-99',
+      ipAddress: '10.5.50.99',
+    });
+
+    await assert.rejects(
+      () => second,
+      (err: unknown) => err instanceof TrialStartInProgressError
+    );
+
+    releaseHotspot();
+    const firstResult = await first;
+    assert.equal(firstResult.session.id, 'sess-1');
+    assert.equal(createCount, 1);
+    assert.equal(slowHotspot.users.size, 1);
   });
 
   test('startTrialSession rejects with TrialCooldownError when MAC used trial within 24 hours', async () => {
@@ -342,6 +466,77 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
     assert.equal(fakeHotspot.users.get('trial_abc123')?.profile, 'plan_plan-3hours');
     assert.equal(fakeHotspot.rateLimits.get('trial_abc123'), '5M/5M');
     assert.equal(fakeHotspot.activeSessions.has('*active-1'), true);
+  });
+
+  test('upgradeTrialSession disconnects and re-logins active MikroTik session when session has ipAddress', async () => {
+    await fakeHotspot.createHotspotUser('trial_relogin', 'trial_relogin', 'trial_10m');
+    fakeHotspot.seedActiveSession({
+      sessionId: '*old-trial-active',
+      username: 'trial_relogin',
+      ipAddress: '10.5.50.80',
+      macAddress: 'aa:bb:cc:dd:ee:80',
+      bytesIn: 100,
+      bytesOut: 200,
+      uptime: '4m',
+    });
+
+    const mockRouter = {
+      id: 'r-1',
+      host: '10.250.0.10',
+      port: 8728,
+      username: 'admin',
+      password: 'pwd',
+      isActive: true,
+    };
+
+    const mockPlan = {
+      id: 'plan-3hours',
+      name: '3 Hours Standard',
+      duration: 3,
+      speedLimit: '5Mbps',
+      price: 50,
+      isActive: true,
+      routerId: 'r-1',
+      router: mockRouter,
+    };
+
+    const mockTrialSession = {
+      id: 'trial-sess-relogin',
+      userId: null,
+      planId: null,
+      routerId: 'r-1',
+      macAddress: 'aa:bb:cc:dd:ee:80',
+      ipAddress: '10.5.50.80',
+      sessionToken: 'trial_relogin',
+      startTime: new Date(Date.now() - 4 * 60 * 1000),
+      endTime: new Date(Date.now() + 6 * 60 * 1000),
+      status: 'ACTIVE',
+      isTrial: true,
+      router: mockRouter,
+    };
+
+    const mockPrisma: any = {
+      session: {
+        findUnique: async () => mockTrialSession,
+        update: async ({ data }: any) => ({ ...mockTrialSession, ...data }),
+      },
+      plan: {
+        findUnique: async () => mockPlan,
+      },
+      router: {
+        findUnique: async () => mockRouter,
+      },
+    };
+
+    const service = new SessionService(mockPrisma, hotspotFactory);
+    await service.upgradeTrialSession('trial-sess-relogin', 'plan-3hours', 'user-1');
+
+    assert.equal(fakeHotspot.activeSessions.has('*old-trial-active'), false);
+    const active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].username, 'trial_relogin');
+    assert.equal(active[0].ipAddress, '10.5.50.80');
+    assert.equal(active[0].macAddress, 'aa:bb:cc:dd:ee:80');
   });
 
   test('upgradeTrialSession throws if session is not an active trial', async () => {

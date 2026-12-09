@@ -502,7 +502,12 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
 
           if (statusResult.sessionToken) {
             try {
-              const connectResult = await deps.transport.connect(statusResult.sessionToken)
+              const connectIp = readIpParam(latestQuery) ?? undefined
+              const connectMac = readMacParam(latestQuery) ?? undefined
+              const connectResult = await deps.transport.connect(
+                statusResult.sessionToken,
+                connectIp || connectMac ? { ipAddress: connectIp, macAddress: connectMac } : undefined
+              )
               if (disposed || opGeneration !== pollGeneration) {
                 return
               }
@@ -906,7 +911,10 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
 
         let connectResult: ConnectResult | null = null
         try {
-          connectResult = await deps.transport.connect(outcome.session.sessionToken)
+          connectResult = await deps.transport.connect(
+            outcome.session.sessionToken,
+            ipAddress || macAddress ? { ipAddress, macAddress } : undefined
+          )
         } catch {
           connectResult = null
         }

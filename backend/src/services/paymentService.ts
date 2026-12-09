@@ -13,7 +13,10 @@ import sessionServiceInstance, {
   normalizeMac,
 } from './sessionService';
 import { prisma as defaultPrisma } from '../database/db';
-import defaultSubscriptionService, { SubscriptionService } from './subscriptionService';
+import defaultSubscriptionService, {
+  OperatorSubscriptionLockedError,
+  SubscriptionService,
+} from './subscriptionService';
 
 interface ResolvedUser {
   id: string;
@@ -90,12 +93,7 @@ export class CrossOperatorWebhookError extends Error {
   }
 }
 
-export class OperatorSubscriptionLockedError extends Error {
-  constructor(message = 'Service temporarily unavailable') {
-    super(message);
-    this.name = 'OperatorSubscriptionLockedError';
-  }
-}
+export { OperatorSubscriptionLockedError };
 
 export class PaymentService {
   private prisma: PrismaClient;

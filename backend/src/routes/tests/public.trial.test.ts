@@ -118,6 +118,10 @@ describe('Public Trial Routes - /api/public/trial', () => {
       profile: 'trial_10m',
       disabled: false,
     });
+    const activeAfterTrial = await fakeHotspot.getActiveUsers();
+    assert.equal(activeAfterTrial.length, 1);
+    assert.equal(activeAfterTrial[0].username, body.data.session.sessionToken);
+    assert.equal(activeAfterTrial[0].ipAddress, '192.168.88.75');
 
     const saved = await prisma.session.findUnique({
       where: { id: body.data.session.id },
@@ -281,6 +285,92 @@ describe('Public Trial Routes - /api/public/trial', () => {
     const secondFulfill = await paymentService.fulfillPayment(paymentReference);
     assert.equal(secondFulfill.sessionToken, initialSessionToken);
     assert.equal(secondFulfill.alreadyFulfilled, true);
+  });
+
+  test('POST /api/public/trial/start returns 503 when operator is SOFT_LOCKED', async () => {
+    const lockedOperator = await prisma.operator.create({
+      data: {
+        name: 'Locked Trial Op',
+        slug: `locked-trial-op-${Date.now()}`,
+        subscriptionStatus: 'SOFT_LOCKED',
+      },
+    });
+    const lockedRouter = await prisma.router.create({
+      data: {
+        operatorId: lockedOperator.id,
+        name: 'Locked Router',
+        location: 'Locked Zone',
+        host: '10.250.0.99',
+        port: 8728,
+        username: 'admin',
+        password: 'password',
+        isActive: true,
+      },
+    });
+
+    const res = await fetch(`${baseUrl}/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        routerId: lockedRouter.id,
+        macAddress: 'aa:bb:cc:dd:ee:77',
+        ipAddress: '10.5.50.77',
+      }),
+    });
+
+    assert.equal(res.status, 503);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.code, 'SERVICE_UNAVAILABLE');
+    assert.equal(fakeHotspot.users.size, 0);
+  });
+
+  test('POST /api/public/connect ensures MikroTik active login when ipAddress is provided', async () => {
+    const paidPlan = await prisma.plan.create({
+      data: {
+        operatorId: testOperatorId,
+        name: '2 Hour Paid Pass',
+        price: 500,
+        duration: 2,
+        dataLimit: 'Unlimited',
+        speedLimit: '10Mbps',
+        isActive: true,
+        routerId: testRouterId,
+      },
+    });
+    const session = await prisma.session.create({
+      data: {
+        operatorId: testOperatorId,
+        planId: paidPlan.id,
+        routerId: testRouterId,
+        sessionToken: 'paid_connect_tok_1',
+        macAddress: 'aa:bb:cc:dd:ee:66',
+        ipAddress: null,
+        endTime: new Date(Date.now() + 7200_000),
+        status: 'ACTIVE',
+      },
+    });
+
+    const connectUrl = baseUrl.replace('/trial', '/connect');
+    const res = await fetch(connectUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionToken: session.sessionToken,
+        ipAddress: '10.5.50.66',
+        macAddress: 'AA:BB:CC:DD:EE:66',
+      }),
+    });
+
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, true);
+
+    const activeUsers = await fakeHotspot.getActiveUsers();
+    assert.equal(activeUsers.length, 1);
+    assert.equal(activeUsers[0].username, 'paid_connect_tok_1');
+    assert.equal(activeUsers[0].ipAddress, '10.5.50.66');
+    assert.equal(activeUsers[0].macAddress, 'aa:bb:cc:dd:ee:66');
   });
 });
 

@@ -101,30 +101,146 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     ]);
   });
 
-  test('removeHotspotUser looks up user id and removes when present', async () => {
+  test('removeHotspotUser removes active sessions and hotspot user when present', async () => {
     const transport = new FakeRouterOSTransport();
+    transport.responses.set('/ip/hotspot/active/print', [
+      { '.id': '*ACT1', user: 'alice' },
+      { '.id': '*ACT2', user: 'alice' },
+    ]);
     transport.responses.set('/ip/hotspot/user/print', [{ '.id': '*A1', name: 'alice' }]);
     const client = new MikrotikHotspot(credentials, transport);
 
     await client.removeHotspotUser('alice');
 
     assert.deepEqual(transport.commands, [
+      { command: '/ip/hotspot/active/print', params: ['?user=alice'] },
+      { command: '/ip/hotspot/active/remove', params: ['=.id=*ACT1'] },
+      { command: '/ip/hotspot/active/remove', params: ['=.id=*ACT2'] },
       { command: '/ip/hotspot/user/print', params: ['?name=alice'] },
       { command: '/ip/hotspot/user/remove', params: ['=.id=*A1'] },
     ]);
+    assert.equal(transport.connectCalls, 1);
     assert.equal(transport.closeCalls, 1);
   });
 
-  test('removeHotspotUser skips remove command when user does not exist', async () => {
+  test('removeHotspotUser skips remove commands when user and active session do not exist', async () => {
     const transport = new FakeRouterOSTransport();
     const client = new MikrotikHotspot(credentials, transport);
 
     await client.removeHotspotUser('ghost');
 
     assert.deepEqual(transport.commands, [
+      { command: '/ip/hotspot/active/print', params: ['?user=ghost'] },
       { command: '/ip/hotspot/user/print', params: ['?name=ghost'] },
     ]);
+    assert.equal(transport.connectCalls, 1);
     assert.equal(transport.closeCalls, 1);
+  });
+
+  test('loginHotspotUser writes /ip/hotspot/active/login with optional mac-address and disconnects', async () => {
+    const transport = new FakeRouterOSTransport();
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.loginHotspotUser('trial_1', 'trial_1', '10.5.50.42', 'aa:bb:cc:dd:ee:ff');
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.deepEqual(transport.commands, [
+      {
+        command: '/ip/hotspot/active/login',
+        params: [
+          '=user=trial_1',
+          '=password=trial_1',
+          '=ip=10.5.50.42',
+          '=mac-address=aa:bb:cc:dd:ee:ff',
+        ],
+      },
+    ]);
+  });
+
+  test('loginHotspotUser omits mac-address when not provided and ignores already logged in errors', async () => {
+    const transport = new FakeRouterOSTransport();
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.loginHotspotUser('trial_2', 'trial_2', '10.5.50.43');
+
+    assert.deepEqual(transport.commands, [
+      {
+        command: '/ip/hotspot/active/login',
+        params: ['=user=trial_2', '=password=trial_2', '=ip=10.5.50.43'],
+      },
+    ]);
+
+    transport.writeError = new Error('user trial_2 already logged in');
+    await client.loginHotspotUser('trial_2', 'trial_2', '10.5.50.43');
+    assert.equal(transport.closeCalls, 2);
+  });
+
+  test('disconnectHotspotUser queries active sessions by user and removes each entry', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set('/ip/hotspot/active/print', [
+      { '.id': '*S1', user: 'trial_1' },
+      { '.id': '*S2', user: 'trial_1' },
+    ]);
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.disconnectHotspotUser('trial_1');
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.deepEqual(transport.commands, [
+      { command: '/ip/hotspot/active/print', params: ['?user=trial_1'] },
+      { command: '/ip/hotspot/active/remove', params: ['=.id=*S1'] },
+      { command: '/ip/hotspot/active/remove', params: ['=.id=*S2'] },
+    ]);
+  });
+
+  test('provisionHotspotSession reuses a single RouterOS connection for profile, user, and active login', async () => {
+    const transport = new FakeRouterOSTransport();
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.provisionHotspotSession({
+      profileName: 'trial_10m',
+      rateLimit: '2M/1M',
+      sessionTimeout: '10m',
+      username: 'trial_fast',
+      password: 'trial_fast',
+      ipAddress: '10.5.50.55',
+      macAddress: 'aa:bb:cc:dd:ee:01',
+    });
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.deepEqual(transport.commands, [
+      {
+        command: '/ip/hotspot/user/profile/add',
+        params: [
+          '=name=trial_10m',
+          '=rate-limit=2M/1M',
+          '=session-timeout=10m',
+          '=shared-users=1',
+          '=status-autorefresh=1m',
+        ],
+      },
+      {
+        command: '/ip/hotspot/user/add',
+        params: [
+          '=name=trial_fast',
+          '=password=trial_fast',
+          '=profile=trial_10m',
+          '=disabled=no',
+        ],
+      },
+      {
+        command: '/ip/hotspot/active/login',
+        params: [
+          '=user=trial_fast',
+          '=password=trial_fast',
+          '=ip=10.5.50.55',
+          '=mac-address=aa:bb:cc:dd:ee:01',
+        ],
+      },
+    ]);
   });
 
   test('getActiveUsers maps RouterOS active records and returns empty array on error', async () => {
@@ -782,21 +898,33 @@ describe('FakeHotspot - In-Memory Hotspot Behavior', () => {
     assert.equal(hotspot.rateLimits.has('trial_abc'), false);
   });
 
-  test('tracks active sessions', async () => {
+  test('tracks active sessions, login, disconnect, and active kick on removeHotspotUser', async () => {
     const hotspot = new FakeHotspot();
-    hotspot.seedActiveSession({
-      sessionId: '*S1',
+    await hotspot.provisionHotspotSession({
+      profileName: 'trial_10m',
+      rateLimit: '2M/1M',
+      sessionTimeout: '10m',
       username: 'alice',
+      password: 'secret',
       ipAddress: '192.168.88.10',
       macAddress: 'aa:bb:cc:dd:ee:01',
-      bytesIn: 1000,
-      bytesOut: 2500,
-      uptime: '15m',
     });
 
-    const active = await hotspot.getActiveUsers();
-    assert.equal(active.length, 1);
-    assert.equal(active[0].username, 'alice');
+    const activeAfterLogin = await hotspot.getActiveUsers();
+    assert.equal(activeAfterLogin.length, 1);
+    assert.equal(activeAfterLogin[0].username, 'alice');
+    assert.equal(activeAfterLogin[0].ipAddress, '192.168.88.10');
+    assert.equal(activeAfterLogin[0].macAddress, 'aa:bb:cc:dd:ee:01');
+
+    await hotspot.disconnectHotspotUser('alice');
+    assert.equal((await hotspot.getActiveUsers()).length, 0);
+
+    await hotspot.loginHotspotUser('alice', 'secret', '192.168.88.10', 'aa:bb:cc:dd:ee:01');
+    assert.equal((await hotspot.getActiveUsers()).length, 1);
+
+    await hotspot.removeHotspotUser('alice');
+    assert.equal(hotspot.users.has('alice'), false);
+    assert.equal((await hotspot.getActiveUsers()).length, 0);
   });
 
   test('tracks connection lifecycle and supports failure injection', async () => {

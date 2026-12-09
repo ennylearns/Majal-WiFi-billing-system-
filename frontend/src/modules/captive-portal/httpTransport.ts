@@ -12,6 +12,7 @@ import type {
 } from '../../types'
 import type {
   CaptivePortalTransport,
+  ConnectContext,
   ConnectResult,
   NormalizedPaymentStatus,
   PaymentInitiateOutcome,
@@ -183,11 +184,15 @@ export function createHttpCaptivePortalTransport(
       }
     },
 
-    async connect(sessionToken: string): Promise<ConnectResult> {
+    async connect(sessionToken: string, context?: ConnectContext): Promise<ConnectResult> {
       const data = await client.requestObject<{ session?: { plan?: unknown; endTime?: unknown } }>({
         method: 'POST',
         url: '/public/connect',
-        data: { sessionToken },
+        data: {
+          sessionToken,
+          ...(context?.ipAddress ? { ipAddress: context.ipAddress } : {}),
+          ...(context?.macAddress ? { macAddress: context.macAddress } : {}),
+        },
         authenticated: false,
         fallbackMessage: 'Connection failed',
       })

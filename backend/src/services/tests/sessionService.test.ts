@@ -71,16 +71,20 @@ describe('Per-router MikrotikService credential wiring', () => {
   });
 
   test('removeHotspotUser issued to the correct per-router host', async () => {
+    mockWriteResponses['/ip/hotspot/active/print'] = [{ '.id': '*ACT9', user: 'tok-2' }];
     mockWriteResponses['/ip/hotspot/user/print'] = [{ '.id': '*Z9', name: 'tok-2' }];
 
     const svc = new MikrotikHotspot({ host: 'router-B', port: 8728, username: 'b', password: 'c' });
     await svc.removeHotspotUser('tok-2');
 
     assert.equal(svc.host, 'router-B');
-    assert.equal(writtenCommands.length, 2);
-    assert.equal(writtenCommands[0].command, '/ip/hotspot/user/print');
-    assert.equal(writtenCommands[1].command, '/ip/hotspot/user/remove');
-    assert.deepEqual(writtenCommands[1].args, ['=.id=*Z9']);
+    assert.equal(writtenCommands.length, 4);
+    assert.equal(writtenCommands[0].command, '/ip/hotspot/active/print');
+    assert.equal(writtenCommands[1].command, '/ip/hotspot/active/remove');
+    assert.deepEqual(writtenCommands[1].args, ['=.id=*ACT9']);
+    assert.equal(writtenCommands[2].command, '/ip/hotspot/user/print');
+    assert.equal(writtenCommands[3].command, '/ip/hotspot/user/remove');
+    assert.deepEqual(writtenCommands[3].args, ['=.id=*Z9']);
   });
 
   test('createUserProfile writes correct rate-limit arg', async () => {
@@ -247,6 +251,111 @@ describe('SessionService.terminateSession - MikroTik timeout & resilience', () =
       profile: 'plan_plan-2h',
       disabled: false,
     });
+  });
+
+  test('createSession logs device into MikroTik active sessions when ipAddress is provided', async () => {
+    const mockRouter = {
+      id: 'router-1',
+      host: '10.250.0.15',
+      port: 8728,
+      username: 'admin',
+      password: 'secret',
+    };
+    const mockPrisma = {
+      plan: {
+        findUnique: async () => ({
+          id: 'plan-2h',
+          operatorId: 'op-1',
+          duration: 2,
+          speedLimit: '10Mbps',
+          router: mockRouter,
+        }),
+      },
+      user: {
+        findUnique: async () => ({ phone: '08012345678', email: 'user@example.com' }),
+      },
+      session: {
+        create: async ({ data }: any) => ({ id: 'sess-created-ip', ...data }),
+      },
+    } as any;
+
+    const fakeHotspot = new FakeHotspot();
+    const svc = new SessionService(mockPrisma, () => fakeHotspot);
+
+    const session = await svc.createSession(
+      'user-1',
+      'plan-2h',
+      'tok_paid_ip',
+      undefined,
+      undefined,
+      'aa:bb:cc:dd:ee:44',
+      '10.5.50.44'
+    );
+
+    assert.equal(session.ipAddress, '10.5.50.44');
+    const active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].username, 'tok_paid_ip');
+    assert.equal(active[0].ipAddress, '10.5.50.44');
+    assert.equal(active[0].macAddress, 'aa:bb:cc:dd:ee:44');
+  });
+
+  test('connectSession logs active session into MikroTik when ipAddress is provided and persists it', async () => {
+    const mockPrisma = createMockPrisma();
+    const operator = await mockPrisma.operator.create({
+      data: { name: 'Connect Op', slug: 'connect-op' },
+    });
+    const router = await mockPrisma.router.create({
+      data: {
+        operatorId: operator.id,
+        name: 'Connect Router',
+        location: 'Zone C',
+        host: '10.250.0.22',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        isActive: true,
+      },
+    });
+    const plan = await mockPrisma.plan.create({
+      data: {
+        operatorId: operator.id,
+        name: '1 Hour',
+        price: 500,
+        duration: 1,
+        dataLimit: 'Unlimited',
+        speedLimit: '10Mbps',
+        routerId: router.id,
+        isActive: true,
+      },
+    });
+    const created = await mockPrisma.session.create({
+      data: {
+        operatorId: operator.id,
+        planId: plan.id,
+        routerId: router.id,
+        sessionToken: 'tok_connect_paid',
+        macAddress: 'aa:bb:cc:dd:ee:55',
+        ipAddress: null,
+        endTime: new Date(Date.now() + 3600_000),
+        status: 'ACTIVE',
+      },
+    });
+
+    const fakeHotspot = new FakeHotspot();
+    const svc = new SessionService(mockPrisma, () => fakeHotspot);
+
+    const connected = await svc.connectSession('tok_connect_paid', '10.5.50.55', 'aa:bb:cc:dd:ee:55');
+    assert.ok(connected);
+    assert.equal(connected.id, created.id);
+
+    const active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].username, 'tok_connect_paid');
+    assert.equal(active[0].ipAddress, '10.5.50.55');
+
+    const persisted = await mockPrisma.session.findUnique({ where: { id: created.id } });
+    assert.equal(persisted?.ipAddress, '10.5.50.55');
   });
 
   test('terminates DB session when router record is missing', async () => {

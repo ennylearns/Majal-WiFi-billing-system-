@@ -4,8 +4,10 @@ import { prisma as defaultPrisma } from '../database/db';
 import { body, validationResult } from 'express-validator';
 import defaultSessionService, {
   FreeTrialDisabledError,
+  OperatorSubscriptionLockedError,
   SessionService,
   TrialCooldownError,
+  TrialStartInProgressError,
   isValidMac,
 } from '../services/sessionService';
 import defaultPaymentsRouter, { createPaymentsRouter } from './payments';
@@ -322,9 +324,9 @@ router.post('/connect', [
   body('sessionToken').notEmpty().withMessage('Session token required')
 ], async (req: Request, res: Response) => {
   try {
-    const { sessionToken } = req.body;
+    const { sessionToken, ipAddress, macAddress } = req.body;
 
-    const session = await sessionService.getActiveSession(sessionToken);
+    const session = await sessionService.connectSession(sessionToken, ipAddress, macAddress);
 
     if (!session) {
       return res.status(401).json({ success: false, error: 'Invalid or expired session' });
@@ -422,8 +424,21 @@ router.post('/trial/start', [
       },
     });
   } catch (error: any) {
+    if (error instanceof OperatorSubscriptionLockedError) {
+      return res.status(503).json({
+        success: false,
+        code: 'SERVICE_UNAVAILABLE',
+        error: error.message,
+      });
+    }
     if (error instanceof FreeTrialDisabledError) {
       return res.status(403).json({
+        success: false,
+        error: error.message,
+      });
+    }
+    if (error instanceof TrialStartInProgressError) {
+      return res.status(409).json({
         success: false,
         error: error.message,
       });

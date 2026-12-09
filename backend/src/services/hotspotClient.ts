@@ -105,6 +105,16 @@ export interface HotspotReadinessInspection {
   loginPage: HotspotReadinessCheckResult;
 }
 
+export interface ProvisionHotspotSessionInput {
+  profileName: string;
+  rateLimit: string;
+  sessionTimeout: string;
+  username: string;
+  password: string;
+  ipAddress?: string | null;
+  macAddress?: string | null;
+}
+
 export interface HotspotClient {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
@@ -113,6 +123,14 @@ export interface HotspotClient {
   inspectReadiness(expected: InspectReadinessExpected): Promise<HotspotReadinessInspection>;
   createHotspotUser(username: string, password: string, profile?: string): Promise<void>;
   removeHotspotUser(username: string): Promise<void>;
+  loginHotspotUser(
+    username: string,
+    password: string,
+    ipAddress: string,
+    macAddress?: string
+  ): Promise<void>;
+  disconnectHotspotUser(username: string): Promise<void>;
+  provisionHotspotSession(input: ProvisionHotspotSessionInput): Promise<void>;
   getActiveUsers(): Promise<UserSession[]>;
   createUserProfile(profileName: string, rateLimit: string, sessionTimeout: string): Promise<void>;
   updateUserProfile(username: string, profile: string): Promise<void>;
@@ -958,17 +976,71 @@ export class MikrotikHotspot implements HotspotClient {
     }
   }
 
+  private isAlreadyLoggedInError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    return /already logged in/i.test(message);
+  }
+
+  private async writeCreateUserProfile(
+    profileName: string,
+    rateLimit: string,
+    sessionTimeout: string
+  ): Promise<void> {
+    await this.api.write('/ip/hotspot/user/profile/add', [
+      `=name=${profileName}`,
+      `=rate-limit=${rateLimit}`,
+      `=session-timeout=${sessionTimeout}`,
+      '=shared-users=1',
+      '=status-autorefresh=1m',
+    ]);
+  }
+
+  private async writeCreateHotspotUser(
+    username: string,
+    password: string,
+    profile: string
+  ): Promise<void> {
+    await this.api.write('/ip/hotspot/user/add', [
+      `=name=${username}`,
+      `=password=${password}`,
+      `=profile=${profile}`,
+      '=disabled=no',
+    ]);
+  }
+
+  private async writeLoginHotspotUser(
+    username: string,
+    password: string,
+    ipAddress: string,
+    macAddress?: string
+  ): Promise<void> {
+    const params = [`=user=${username}`, `=password=${password}`, `=ip=${ipAddress}`];
+    if (macAddress) {
+      params.push(`=mac-address=${macAddress}`);
+    }
+    try {
+      await this.api.write('/ip/hotspot/active/login', params);
+    } catch (error) {
+      if (this.isAlreadyLoggedInError(error)) {
+        return;
+      }
+      throw error;
+    }
+  }
+
+  private async writeDisconnectHotspotUser(username: string): Promise<void> {
+    const activeSessions = await this.api.write('/ip/hotspot/active/print', [`?user=${username}`]);
+    for (const active of activeSessions) {
+      if (active['.id']) {
+        await this.api.write('/ip/hotspot/active/remove', [`=.id=${active['.id']}`]);
+      }
+    }
+  }
+
   async createHotspotUser(username: string, password: string, profile: string = 'default'): Promise<void> {
     try {
       await this.connect();
-
-      await this.api.write('/ip/hotspot/user/add', [
-        `=name=${username}`,
-        `=password=${password}`,
-        `=profile=${profile}`,
-        '=disabled=no',
-      ]);
-
+      await this.writeCreateHotspotUser(username, password, profile);
       console.log(`✅ Created hotspot user: ${username}`);
     } catch (error) {
       console.error('❌ Failed to create hotspot user:', error);
@@ -978,9 +1050,68 @@ export class MikrotikHotspot implements HotspotClient {
     }
   }
 
+  async loginHotspotUser(
+    username: string,
+    password: string,
+    ipAddress: string,
+    macAddress?: string
+  ): Promise<void> {
+    try {
+      await this.connect();
+      await this.writeLoginHotspotUser(username, password, ipAddress, macAddress);
+      console.log(`✅ Logged in hotspot user: ${username} (${ipAddress})`);
+    } catch (error) {
+      console.error('❌ Failed to login hotspot user:', error);
+      throw error;
+    } finally {
+      await this.disconnect();
+    }
+  }
+
+  async disconnectHotspotUser(username: string): Promise<void> {
+    try {
+      await this.connect();
+      await this.writeDisconnectHotspotUser(username);
+      console.log(`✅ Disconnected active hotspot user: ${username}`);
+    } catch (error) {
+      console.error('❌ Failed to disconnect hotspot user:', error);
+      throw error;
+    } finally {
+      await this.disconnect();
+    }
+  }
+
+  async provisionHotspotSession(input: ProvisionHotspotSessionInput): Promise<void> {
+    try {
+      await this.connect();
+      try {
+        await this.writeCreateUserProfile(
+          input.profileName,
+          input.rateLimit,
+          input.sessionTimeout
+        );
+      } catch {
+        console.log('Profile might already exist, continuing...');
+      }
+      await this.writeCreateHotspotUser(input.username, input.password, input.profileName);
+      if (input.ipAddress) {
+        await this.writeLoginHotspotUser(
+          input.username,
+          input.password,
+          input.ipAddress,
+          input.macAddress ?? undefined
+        );
+      }
+    } finally {
+      await this.disconnect();
+    }
+  }
+
   async removeHotspotUser(username: string): Promise<void> {
     try {
       await this.connect();
+
+      await this.writeDisconnectHotspotUser(username);
 
       const users = await this.api.write('/ip/hotspot/user/print', [`?name=${username}`]);
 
@@ -1024,13 +1155,7 @@ export class MikrotikHotspot implements HotspotClient {
     try {
       await this.connect();
 
-      await this.api.write('/ip/hotspot/user/profile/add', [
-        `=name=${profileName}`,
-        `=rate-limit=${rateLimit}`,
-        `=session-timeout=${sessionTimeout}`,
-        '=shared-users=1',
-        '=status-autorefresh=1m',
-      ]);
+      await this.writeCreateUserProfile(profileName, rateLimit, sessionTimeout);
 
       console.log(`✅ Created user profile: ${profileName}`);
     } catch (error) {
@@ -1107,6 +1232,9 @@ export type FakeHotspotOperation =
   | 'inspectReadiness'
   | 'createHotspotUser'
   | 'removeHotspotUser'
+  | 'loginHotspotUser'
+  | 'disconnectHotspotUser'
+  | 'provisionHotspotSession'
   | 'getActiveUsers'
   | 'createUserProfile'
   | 'updateUserProfile'
@@ -1145,6 +1273,7 @@ export class FakeHotspot implements HotspotClient {
 
   private connectError: Error | null = null;
   private readonly operationErrors = new Map<FakeHotspotOperation, Error>();
+  private nextActiveSessionId = 1;
 
   private static defaultInterfaces(): RouterInterfaceInfo[] {
     return [
@@ -1200,6 +1329,7 @@ export class FakeHotspot implements HotspotClient {
     this.htmlDirectory = 'flash/hotspot';
     this.connectError = null;
     this.operationErrors.clear();
+    this.nextActiveSessionId = 1;
   }
 
   setSystemResource(boardModel: string | null, routerOsVersion: string | null): void {
@@ -1338,6 +1468,62 @@ export class FakeHotspot implements HotspotClient {
     this.throwIfOperationFailed('removeHotspotUser');
     this.users.delete(username);
     this.rateLimits.delete(username);
+    for (const [sessionId, session] of this.activeSessions.entries()) {
+      if (session.username === username) {
+        this.activeSessions.delete(sessionId);
+      }
+    }
+  }
+
+  async loginHotspotUser(
+    username: string,
+    _password: string,
+    ipAddress: string,
+    macAddress?: string
+  ): Promise<void> {
+    this.throwIfOperationFailed('loginHotspotUser');
+    for (const existing of this.activeSessions.values()) {
+      if (existing.username === username && existing.ipAddress === ipAddress) {
+        return;
+      }
+    }
+    const sessionId = `*active-${this.nextActiveSessionId++}`;
+    this.activeSessions.set(sessionId, {
+      sessionId,
+      username,
+      ipAddress,
+      macAddress: macAddress ?? '',
+      bytesIn: 0,
+      bytesOut: 0,
+      uptime: '0s',
+    });
+  }
+
+  async disconnectHotspotUser(username: string): Promise<void> {
+    this.throwIfOperationFailed('disconnectHotspotUser');
+    for (const [sessionId, session] of this.activeSessions.entries()) {
+      if (session.username === username) {
+        this.activeSessions.delete(sessionId);
+      }
+    }
+  }
+
+  async provisionHotspotSession(input: ProvisionHotspotSessionInput): Promise<void> {
+    this.throwIfOperationFailed('provisionHotspotSession');
+    try {
+      await this.createUserProfile(input.profileName, input.rateLimit, input.sessionTimeout);
+    } catch {
+      console.log('Profile might already exist, continuing...');
+    }
+    await this.createHotspotUser(input.username, input.password, input.profileName);
+    if (input.ipAddress) {
+      await this.loginHotspotUser(
+        input.username,
+        input.password,
+        input.ipAddress,
+        input.macAddress ?? undefined
+      );
+    }
   }
 
   async getActiveUsers(): Promise<UserSession[]> {

@@ -47,6 +47,13 @@ export class SubscriptionPaymentNotFoundError extends Error {
   }
 }
 
+export class OperatorSubscriptionLockedError extends Error {
+  constructor(message = 'Service temporarily unavailable') {
+    super(message);
+    this.name = 'OperatorSubscriptionLockedError';
+  }
+}
+
 export interface SubscriptionServiceDeps {
   clock?: Clock;
   platformGateway?: PaymentGateway;
