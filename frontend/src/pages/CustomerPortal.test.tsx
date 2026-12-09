@@ -151,13 +151,24 @@ describe('CustomerPortal UI wiring', () => {
     expect(state.pay).toHaveBeenCalledWith(mockPlans[0])
   })
 
-  it('renders free trial row, countdown warning banner, expired banner, and paid active banner', () => {
-    const trialState = renderPortal({
+  it('renders free trial row when eligible, hides it during active or just-expired trial, and shows cooldown and paid banners', () => {
+    const eligibleState = renderPortal()
+    fireEvent.click(screen.getByRole('button', { name: /try free/i }))
+    expect(eligibleState.startTrial).toHaveBeenCalledTimes(1)
+
+    vi.clearAllMocks()
+    cleanup()
+    renderPortal({
       session: {
         kind: 'trial',
         status: 'ACTIVE',
         planName: '10-Minute Free Trial',
         endTime: '2026-01-01T10:10:00.000Z',
+      },
+      trialStatus: {
+        status: 'ACTIVE',
+        isEligible: false,
+        inCooldown: false,
       },
       trialCountdown: {
         display: '01:30',
@@ -171,9 +182,24 @@ describe('CustomerPortal UI wiring', () => {
     const timer = screen.getByTestId('trial-countdown')
     expect(timer).toHaveTextContent('01:30')
     expect(timer).toHaveClass('animate-pulse')
+    expect(screen.queryByRole('button', { name: /try free/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Try the connection before you pay/i)).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /try free/i }))
-    expect(trialState.startTrial).toHaveBeenCalledTimes(1)
+    vi.clearAllMocks()
+    cleanup()
+    renderPortal({
+      session: null,
+      trialStatus: {
+        status: 'ACTIVE',
+        isEligible: false,
+        inCooldown: false,
+      },
+      trialExpiredBanner: true,
+    })
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText(/Free trial ended/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /try free/i })).not.toBeInTheDocument()
 
     vi.clearAllMocks()
     cleanup()
@@ -191,6 +217,7 @@ describe('CustomerPortal UI wiring', () => {
     expect(screen.getByRole('alert')).toBeInTheDocument()
     expect(screen.getByText(/Free trial ended/i)).toBeInTheDocument()
     expect(screen.getByText(/Next free trial in 18h 30m/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /try free/i })).not.toBeInTheDocument()
 
     vi.clearAllMocks()
     cleanup()
@@ -205,6 +232,7 @@ describe('CustomerPortal UI wiring', () => {
 
     expect(screen.getByTestId('paid-plan-active-banner')).toBeInTheDocument()
     expect(screen.getByText(/Connected · 1 Hour Pass/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /try free/i })).not.toBeInTheDocument()
   })
 
   it('renders Guest Contact modal with errors and wires change, submit, and dismiss actions', () => {

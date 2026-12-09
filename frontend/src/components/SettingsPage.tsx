@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useSyncExternalStore } from 'react'
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { Settings, Wifi, CreditCard, Receipt } from 'lucide-react'
@@ -75,26 +75,34 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
     })
   }
 
-  const [internalModule] = useState<OperatorSettingsModule | null>(() =>
-    settingsModule
-      ? null
-      : createOperatorSettingsModule({
-          transport: createHttpOperatorSettingsTransport(httpClient),
-          notifier: (notice) => {
-            if (notice.level === 'success') {
-              toast.success(notice.message)
-              return
-            }
-            toast.error(notice.message)
-          },
-        })
+  const createDefaultModule = () =>
+    createOperatorSettingsModule({
+      transport: createHttpOperatorSettingsTransport(httpClient),
+      notifier: (notice) => {
+        if (notice.level === 'success') {
+          toast.success(notice.message)
+          return
+        }
+        toast.error(notice.message)
+      },
+    })
+
+  const [internalModule, setInternalModule] = useState<OperatorSettingsModule | null>(() =>
+    settingsModule ? null : createDefaultModule()
   )
   const mod = settingsModule ?? internalModule!
+  const disposedOnUnmountRef = useRef(false)
 
   useEffect(() => {
+    if (!settingsModule && disposedOnUnmountRef.current) {
+      disposedOnUnmountRef.current = false
+      setInternalModule(createDefaultModule())
+      return
+    }
     void mod.load()
     return () => {
       if (!settingsModule) {
+        disposedOnUnmountRef.current = true
         mod.dispose()
       }
     }

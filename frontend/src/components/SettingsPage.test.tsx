@@ -1,7 +1,9 @@
+import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi } from 'vitest'
 import SettingsPage from './SettingsPage'
+import { resolveWebhookUrl } from '../utils/webhookUrl'
 import type { PaymentGatewaySettings } from '../types'
 import { createOperatorSettingsModule } from '../modules/operator-settings'
 import type { OperatorSettings, OperatorSettingsTransport } from '../modules/operator-settings'
@@ -20,8 +22,8 @@ function createFakeEndpoints(initial?: Partial<PaymentGatewaySettings>) {
       webhookSecret: { isConfigured: false, last4: null, masked: null },
     },
     webhookUrls: {
-      paystack: '/api/payments/webhook/op-123/paystack',
-      bachs: '/api/payments/webhook/op-123/bachs',
+      paystack: 'https://mvisp.tech/api/payments/webhook/op-123/paystack',
+      bachs: 'https://mvisp.tech/api/payments/webhook/op-123/bachs',
     },
     ...initial,
   }
@@ -168,7 +170,7 @@ describe('SettingsPage Component', () => {
     })
 
     expect(screen.getByText(/••••9876/)).toBeInTheDocument()
-    expect(screen.getByText('/api/payments/webhook/op-123/paystack')).toBeInTheDocument()
+    expect(screen.getByText('https://mvisp.tech/api/payments/webhook/op-123/paystack')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /test connection/i }))
     await waitFor(() => {
@@ -177,8 +179,20 @@ describe('SettingsPage Component', () => {
     })
 
     fireEvent.click(screen.getByRole('button', { name: /bachs\.io/i }))
-    expect(screen.getByText('/api/payments/webhook/op-123/bachs')).toBeInTheDocument()
+    expect(screen.getByText('https://mvisp.tech/api/payments/webhook/op-123/bachs')).toBeInTheDocument()
     expect(screen.getByLabelText(/bachs api key/i)).toBeInTheDocument()
+  })
+
+  it('resolves relative webhook paths against backend API origin when full URL is not returned', () => {
+    expect(
+      resolveWebhookUrl('/api/payments/webhook/op-123/paystack', 'https://mvisp.tech/api')
+    ).toBe('https://mvisp.tech/api/payments/webhook/op-123/paystack')
+    expect(
+      resolveWebhookUrl('https://mvisp.tech/api/payments/webhook/op-123/bachs', 'https://other.test/api')
+    ).toBe('https://mvisp.tech/api/payments/webhook/op-123/bachs')
+    expect(resolveWebhookUrl('/api/payments/webhook/op-123/paystack', '/api')).toBe(
+      '/api/payments/webhook/op-123/paystack'
+    )
   })
 
   it('saves updated gateway credentials via updatePaymentGatewaySettings', async () => {
@@ -305,5 +319,20 @@ describe('SettingsPage Component', () => {
     })
 
     openSpy.mockRestore()
+  })
+
+  it('loads Payment Gateway tab cleanly under React.StrictMode without getting stuck loading', async () => {
+    const { mod } = createFakeSettingsModule()
+    const endpoints = createFakeEndpoints()
+    render(
+      <React.StrictMode>
+        <MemoryRouter initialEntries={['/admin/settings?tab=payment-gateway']}>
+          <SettingsPage settingsModule={mod} endpoints={endpoints} />
+        </MemoryRouter>
+      </React.StrictMode>
+    )
+
+    expect(await screen.findByText('Configured')).toBeInTheDocument()
+    expect(screen.queryByText(/loading gateway settings/i)).not.toBeInTheDocument()
   })
 })

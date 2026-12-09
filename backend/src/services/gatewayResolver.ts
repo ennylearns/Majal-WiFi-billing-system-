@@ -78,11 +78,23 @@ export function normalizePaymentGateway(raw: string): PaymentGatewayType {
   throw new Error('Unsupported payment gateway');
 }
 
+export function resolveWebhookBaseUrl(fallbackBaseUrl?: string, apiDomain?: string): string {
+  const configuredDomain = apiDomain?.trim();
+  if (configuredDomain) {
+    const trimmed = configuredDomain.replace(/\/+$/, '');
+    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  }
+  const fallback = fallbackBaseUrl?.trim().replace(/\/+$/, '');
+  return fallback || '';
+}
+
 export class GatewayResolver {
   private readonly prisma: PrismaClient;
+  private readonly apiDomain?: string;
 
-  constructor(prismaClient: PrismaClient = defaultPrisma) {
+  constructor(prismaClient: PrismaClient = defaultPrisma, apiDomain?: string) {
     this.prisma = prismaClient;
+    this.apiDomain = apiDomain;
   }
 
   private buildGatewayFromConfig(
@@ -184,7 +196,10 @@ export class GatewayResolver {
     return { provider: activeProvider, gateway };
   }
 
-  async getMaskedSettings(operatorId: string): Promise<MaskedGatewaySettings> {
+  async getMaskedSettings(
+    operatorId: string,
+    fallbackBaseUrl?: string
+  ): Promise<MaskedGatewaySettings> {
     const operator = await this.prisma.operator.findUnique({
       where: { id: operatorId },
       select: {
@@ -210,6 +225,11 @@ export class GatewayResolver {
           (provider === 'BACHS' && Boolean(config.bachs?.apiKey?.trim())))
     );
 
+    const webhookBaseUrl = resolveWebhookBaseUrl(
+      fallbackBaseUrl,
+      this.apiDomain ?? process.env.API_DOMAIN
+    );
+
     return {
       operatorId,
       provider,
@@ -223,15 +243,16 @@ export class GatewayResolver {
         webhookSecret: maskSecret(config?.bachs?.webhookSecret),
       },
       webhookUrls: {
-        paystack: `/api/payments/webhook/${operatorId}/paystack`,
-        bachs: `/api/payments/webhook/${operatorId}/bachs`,
+        paystack: `${webhookBaseUrl}/api/payments/webhook/${operatorId}/paystack`,
+        bachs: `${webhookBaseUrl}/api/payments/webhook/${operatorId}/bachs`,
       },
     };
   }
 
   async saveSettings(
     operatorId: string,
-    input: SaveGatewaySettingsInput
+    input: SaveGatewaySettingsInput,
+    fallbackBaseUrl?: string
   ): Promise<MaskedGatewaySettings> {
     const operator = await this.prisma.operator.findUnique({
       where: { id: operatorId },
@@ -293,7 +314,7 @@ export class GatewayResolver {
       },
     });
 
-    return this.getMaskedSettings(operatorId);
+    return this.getMaskedSettings(operatorId, fallbackBaseUrl);
   }
 
   async testConnection(

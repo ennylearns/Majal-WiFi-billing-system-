@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react'
 import type { AdminEndpoints } from '../modules/http'
 import type { PaymentGatewaySettings, PaymentProvider } from '../types'
 import CopyInlineButton from './CopyInlineButton'
+import { resolveWebhookUrl } from '../utils/webhookUrl'
 
 export interface SettingsGatewayTabProps {
   endpoints: Pick<
@@ -28,13 +29,7 @@ const SettingsGatewayTab: React.FC<SettingsGatewayTabProps> = ({ endpoints }) =>
     message: string
   } | null>(null)
 
-  const hasLoadedGatewayRef = useRef(false)
-
   useEffect(() => {
-    if (hasLoadedGatewayRef.current) {
-      return
-    }
-    hasLoadedGatewayRef.current = true
     let cancelled = false
     setLoadingGateway(true)
     endpoints
@@ -62,10 +57,11 @@ const SettingsGatewayTab: React.FC<SettingsGatewayTabProps> = ({ endpoints }) =>
     }
   }, [endpoints])
 
-  const activeWebhookUrl =
+  const rawWebhookUrl =
     provider === 'PAYSTACK'
       ? gatewaySettings?.webhookUrls.paystack || '/api/payments/webhook/:operatorId/paystack'
       : gatewaySettings?.webhookUrls.bachs || '/api/payments/webhook/:operatorId/bachs'
+  const activeWebhookUrl = resolveWebhookUrl(rawWebhookUrl)
 
   const buildPayload = () =>
     provider === 'PAYSTACK'

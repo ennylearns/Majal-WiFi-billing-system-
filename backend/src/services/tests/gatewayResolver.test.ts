@@ -175,4 +175,32 @@ describe('GatewayResolver', () => {
     });
     assert.equal(inlineRes.ok, true);
   });
+
+  test('builds full webhookUrls using API_DOMAIN or fallbackBaseUrl', async () => {
+    const op = await prisma.operator.create({
+      data: { name: 'Webhook URL Op', slug: 'webhook-url-op' },
+    });
+
+    process.env.API_DOMAIN = 'mvisp.tech';
+    const withDomain = await resolver.getMaskedSettings(op.id, 'http://127.0.0.1:5000');
+    assert.equal(
+      withDomain.webhookUrls.paystack,
+      `https://mvisp.tech/api/payments/webhook/${op.id}/paystack`
+    );
+    assert.equal(
+      withDomain.webhookUrls.bachs,
+      `https://mvisp.tech/api/payments/webhook/${op.id}/bachs`
+    );
+
+    delete process.env.API_DOMAIN;
+    const withFallback = await resolver.getMaskedSettings(op.id, 'https://api.example.com/');
+    assert.equal(
+      withFallback.webhookUrls.paystack,
+      `https://api.example.com/api/payments/webhook/${op.id}/paystack`
+    );
+    assert.equal(
+      withFallback.webhookUrls.bachs,
+      `https://api.example.com/api/payments/webhook/${op.id}/bachs`
+    );
+  });
 });

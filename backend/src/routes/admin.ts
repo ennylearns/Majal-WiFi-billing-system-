@@ -957,7 +957,8 @@ router.get('/settings/payment-gateway', async (req: AuthRequest, res: Response) 
     if (!operatorId) {
       return res.status(400).json({ success: false, error: 'Operator ID is required' });
     }
-    const settings = await gatewayResolver.getMaskedSettings(operatorId);
+    const fallbackBaseUrl = req.get('host') ? `${req.protocol}://${req.get('host')}` : '';
+    const settings = await gatewayResolver.getMaskedSettings(operatorId, fallbackBaseUrl);
     return res.json({ success: true, data: settings });
   } catch (error: any) {
     return res.status(500).json({
@@ -977,11 +978,16 @@ router.put('/settings/payment-gateway', async (req: AuthRequest, res: Response) 
     if (!provider || typeof provider !== 'string') {
       return res.status(400).json({ success: false, error: 'Payment gateway is required' });
     }
-    const settings = await gatewayResolver.saveSettings(operatorId, {
-      provider: provider as any,
-      paystack,
-      bachs,
-    });
+    const fallbackBaseUrl = req.get('host') ? `${req.protocol}://${req.get('host')}` : '';
+    const settings = await gatewayResolver.saveSettings(
+      operatorId,
+      {
+        provider: provider as any,
+        paystack,
+        bachs,
+      },
+      fallbackBaseUrl
+    );
     return res.json({ success: true, data: settings });
   } catch (error: any) {
     return res.status(400).json({

@@ -228,7 +228,12 @@ const CustomerPortal: React.FC = () => {
           </p>
         </div>
 
-        {selectedRouter && session?.kind !== 'paid' && freeTrialEnabled && !portalNotFound && (
+        {selectedRouter &&
+          session?.kind !== 'paid' &&
+          session?.kind !== 'trial' &&
+          trialStatus?.status !== 'ACTIVE' &&
+          freeTrialEnabled &&
+          !portalNotFound && (
           <div className="flex items-center justify-between gap-3 py-3 border-y border-admin-border">
             <div className="min-w-0">
               <div className="text-xs font-medium text-admin-text">

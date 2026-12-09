@@ -161,7 +161,10 @@ describe('BYO Payment Gateways & Multi-Tenant Webhooks - Integration Tests', () 
     assert.equal(initialRes.status, 200);
     const initialBody = (await initialRes.json()) as any;
     assert.equal(initialBody.data.isConfigured, false);
-    assert.equal(initialBody.data.webhookUrls.paystack, `/api/payments/webhook/${op.id}/paystack`);
+    assert.equal(
+      initialBody.data.webhookUrls.paystack,
+      `${baseUrl}/api/payments/webhook/${op.id}/paystack`
+    );
 
     const saveRes = await originalFetch(`${baseUrl}/api/admin/settings/payment-gateway`, {
       method: 'PUT',
