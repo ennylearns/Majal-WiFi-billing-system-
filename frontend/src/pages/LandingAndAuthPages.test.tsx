@@ -83,12 +83,13 @@ describe('SaaS Landing Page & Self-Serve Auth Routes', () => {
     )
 
     expect(screen.queryByTestId('customer-portal-mock')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /run a wifi business without the headache/i })).toBeInTheDocument()
     expect(screen.getAllByText(/8,000/)[0]).toBeInTheDocument()
     expect(screen.getAllByRole('link', { name: /start 7-day free trial/i })[0]).toHaveAttribute(
       'href',
       '/signup'
     )
-    expect(screen.getAllByRole('link', { name: /login/i })[0]).toHaveAttribute('href', '/admin/login')
+    expect(screen.getAllByRole('link', { name: /sign in/i })[0]).toHaveAttribute('href', '/admin/login')
   })
 
   it('renders CustomerPortal at / when ?router= query parameter is present', () => {
