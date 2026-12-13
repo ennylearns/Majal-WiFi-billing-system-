@@ -1,0 +1,128 @@
+---
+name: verify-majal-wifi
+description: "Drive and verify the MAJAL WiFi Billing System web UI (Customer Captive Portal, SaaS Landing/Signup, and Admin Console) and Express/Prisma API end-to-end with Playwright CLI. Use when proving UI behavior, billing/trial flows, router provisioning, or admin CRUD changes."
+---
+
+# Verify MAJAL WiFi Billing System
+
+Scripted end-to-end verification for the MAJAL WiFi Billing System (`frontend/` React+Vite SPA + `backend/` Express+Prisma API).
+
+- **Primary surface:** Web UI (`http://127.0.0.1:5192`) — SaaS landing (`/`), operator signup (`/signup`), admin console (`/admin/*`), and customer captive portal (`/portal`, `/p/:slug`, `/?router=...`).
+- **Secondary surface:** HTTP JSON API (`http://127.0.0.1:5191/api/*`) used to verify persisted database side effects alongside UI state.
+- **Harness:** `playwright-cli` (named isolated session per run: `-s=verify-<runId>`). Never use an interactive browser subagent when driving verification recipes.
+
+## Isolation & Mock Boundaries
+
+- **Ports & browser sessions:** Each run launches on dedicated ports (`5191` API, `5192` UI by default; override with `--api-port` / `--ui-port`) and its own `playwright-cli` session (`-s=verify-<runId>`). `launch` refuses to start if either port is already bound.
+- **Shared database warning:** By default, `backend/.env` points `DATABASE_URL` at a shared Supabase PostgreSQL instance. **Never run `npm run db:reset` or drop tables.** Two runs sharing `backend/.env` share the same database — prefix any created test entities with `verify-<runId>-` (and test MACs like `AA:BB:CC:DD:EE:01`) and delete created test records before finishing. To fully isolate DB state, override `DATABASE_URL` in the shell to a dedicated PostgreSQL database before running `launch`.
+- **What `MOCK_SERVICES=true` actually skips (verified from source):**
+  - **Mocked (no external network):** MikroTik RouterOS API (`FakeHotspot` in `hotspotClient.ts`), WireGuard CLI (`FakeWireguard` in `wireguardClient.ts`), Bachs.io & Paystack HTTP calls (`paymentGateway.ts` + auto-fulfilled simulated webhook in `paymentService.ts`), and Resend email delivery (`emailSender.ts`).
+  - **NOT mocked (still hits real network):** PostgreSQL (`DATABASE_URL`) and Supabase Storage logo uploads (`logoStorage.ts` when `SUPABASE_URL` is configured). Avoid uploading real logos during mocked runs unless testing against a disposable bucket.
+
+## Launch
+
+Run from the repository root (`majal-wifi-billing-system/`) as a background/daemon process (keeping the supervisor alive prevents Windows job-object teardown from killing child servers):
+
+```bash
+node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs launch
+```
+
+Optional flags:
+- `--run-id <id>` — custom run identifier (default: `run-<timestamp>`)
+- `--api-port <port>` — backend port (default: `5191`)
+- `--ui-port <port>` — frontend Vite port (default: `5192`)
+- `--skip-db-setup` — skip `db:generate`, `db:migrate:deploy`, and `db:seed` if already run
+- `--rebuild` — force `npm --prefix backend run build` before starting
+- `--mock-services=false` — disable `MOCK_SERVICES` (requires live Bachs/WireGuard/MikroTik)
+- `--detach` — exit immediately after startup instead of supervising in foreground (POSIX shells only; avoid on Windows)
+
+Ready signal: stdout prints `VERIFY_ENV_READY` followed by the JSON state object (or `doctor` exits `0`).
+
+What `launch` guarantees before printing `VERIFY_ENV_READY`:
+1. Runs `db:generate`, `db:migrate:deploy`, and `db:seed` (ensuring operator `majal` and `ADMIN_EMAIL` platform admin exist).
+2. Builds `backend/dist/server.js` if absent and starts backend (`PORT=<apiPort>`, `FRONTEND_URL=http://127.0.0.1:<uiPort>`, `NODE_ENV=development`, `MOCK_SERVICES=true`) and frontend (`vite --host 127.0.0.1 --port <uiPort> --strictPort` with `VITE_API_URL=http://127.0.0.1:<apiPort>/api`).
+3. Waits until `/health` returns `200 OK`, `/api/public/routers` returns `200` (proving Prisma/DB is usable, not just process up), and the frontend root returns `200`.
+4. Records PIDs and metadata in `.scratch/verify-majal-wifi/runs/<runId>/state.json` and creates `.scratch/verify-majal-wifi/evidence/<runId>/`.
+
+## Doctor
+
+Run this read-only check before driving any feature or whenever anything looks off:
+
+```bash
+node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs doctor
+```
+
+(Pass `--run-id <id>` if multiple runs exist; defaults to the latest launched run.)
+
+`doctor` verifies without mutating state:
+- Both launched PIDs (`backendPid`, `frontendPid`) are alive.
+- `GET /health` is `OK` and `GET /api/public/routers` succeeds (DB usable).
+- `POST /api/auth/admin/login` succeeds with `ADMIN_EMAIL` / `ADMIN_PASSWORD` from `backend/.env`.
+- `GET /api/admin/health` reports `postgres.status === "ok"`.
+- Frontend serves `200` at `uiUrl`.
+- `git rev-parse --short HEAD` matches the revision recorded at launch (flags stale builds).
+
+Do not drive an instance if `doctor` exits non-zero.
+
+## Drive
+
+Read [`features/README.md`](./features/README.md) first, then follow the recipe for the feature you are proving.
+
+Core `playwright-cli` pattern (using `<session>` = `verify-<runId>`, `<uiUrl>` = `http://127.0.0.1:5192`, `<evidenceDir>` = `.scratch/verify-majal-wifi/evidence/<runId>`):
+
+```bash
+# Open isolated browser session on a route
+playwright-cli -s=<session> open <uiUrl>/admin/login
+
+# Inspect accessibility tree and refs
+playwright-cli -s=<session> snapshot
+
+# Prefer stable Playwright role/label locators over fragile CSS or coordinates
+playwright-cli -s=<session> fill "getByLabel('Email')" "<ADMIN_EMAIL>"
+playwright-cli -s=<session> fill "getByLabel('Password')" "<ADMIN_PASSWORD>"
+playwright-cli -s=<session> click "getByRole('button', { name: 'Sign in' })"
+
+# Capture proof artifacts (snapshot + screenshot) into evidenceDir
+playwright-cli -s=<session> snapshot --filename=<evidenceDir>/after-login.yaml
+playwright-cli -s=<session> screenshot --filename=<evidenceDir>/after-login.png
+```
+
+Windows PowerShell note for URLs containing `&` (e.g., captive portal query params `?router=<id>&mac=<mac>`): pass `--%` before `goto`/`open` so PowerShell does not split on `&`:
+
+```powershell
+playwright-cli --% -s=verify-<runId> goto "http://127.0.0.1:5192/p/majal?router=<id>&mac=AA:BB:CC:DD:EE:01"
+```
+
+## Evidence
+
+Store all proof artifacts in `.scratch/verify-majal-wifi/evidence/<runId>/` (gitignored, preserved across cleanup).
+
+Proof standards:
+1. **Exercise the real user path** through the browser UI — never use test-only shortcuts or direct DB writes to simulate the user action under test.
+2. **Capture action and resulting state**, not just the final screen (e.g., before/after ARIA snapshots + screenshot showing app identity and rendered state).
+3. **Verify side effects** via a second view (page reload / navigating back) and/or a read-only API query (`GET /api/admin/...` or `GET /api/public/...`) confirming rows were persisted or updated.
+4. **Mocks only at production boundaries:** rely on `MOCK_SERVICES=true` for MikroTik/WireGuard/Bachs/Resend; never mock the Express API routes from the browser.
+5. **Never weaken a journey:** if a precondition is missing (e.g., no seeded router exists for a plan test), report the unmet precondition and document it in that feature's `Gotchas` (or create the precondition through the real UI path first).
+
+## Cleanup
+
+Always run cleanup after finishing — including after failed runs — so no processes or ports are stranded:
+
+```bash
+node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs cleanup
+```
+
+What `cleanup` does:
+- Kills **only** the exact `backendPid` and `frontendPid` recorded in `state.json` (never kills by process name like `node`).
+- Closes the run's `playwright-cli` session (`-s=verify-<runId>`).
+- Deletes scratch state and logs in `.scratch/verify-majal-wifi/runs/<runId>/`.
+- **Preserves** `.scratch/verify-majal-wifi/evidence/<runId>/` untouched and prints the surviving artifact files.
+
+Before running `cleanup`, remove any test records you created in the shared database (routers, plans, test operators) via the Admin UI or API so the database stays clean.
+
+## Helpers
+
+- [`scripts/verify-env.mjs`](./scripts/verify-env.mjs) — cross-platform Node.js lifecycle manager (`launch`, `doctor`, `cleanup`). Invocation:
+  - `node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs launch [--run-id <id>] [--api-port 5191] [--ui-port 5192] [--skip-db-setup] [--rebuild]`
+  - `node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs doctor [--run-id <id>]`
+  - `node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs cleanup [--run-id <id>]`
