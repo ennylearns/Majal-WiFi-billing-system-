@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "nodemon src/server.ts",
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
     "lint": "eslint src",
     "test": "node -r ts-node/register --test src/**/*.test.ts",
     "start": "node dist/server.js",
