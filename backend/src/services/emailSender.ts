@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 export interface SendEmailInput {
   to: string;
   subject: string;
@@ -70,15 +73,37 @@ export class ResendEmailSender implements EmailSender {
   }
 }
 
-export function createEmailSender(): EmailSender {
-  if (process.env.MOCK_SERVICES === 'true') {
+function extractLinks(html: string, text?: string): string[] {
+  const combined = `${html}\n${text ?? ''}`;
+  const matches = combined.match(/https?:\/\/[^\s"'<>]+/g) ?? [];
+  return Array.from(new Set(matches));
+}
+
+export function createEmailSender(env: NodeJS.ProcessEnv = process.env): EmailSender {
+  if (env.MOCK_EMAIL === 'true') {
+    const outboxPath = env.EMAIL_OUTBOX_PATH?.trim();
     return {
       async sendEmail(input: SendEmailInput): Promise<void> {
+        if (outboxPath) {
+          fs.mkdirSync(path.dirname(outboxPath), { recursive: true });
+          const record = {
+            to: input.to,
+            subject: input.subject,
+            html: input.html,
+            ...(input.text ? { text: input.text } : {}),
+            links: extractLinks(input.html, input.text),
+            timestamp: new Date().toISOString(),
+          };
+          fs.appendFileSync(outboxPath, `${JSON.stringify(record)}\n`, 'utf8');
+        }
         console.log(`[MockEmailSender] to=${input.to} subject=${input.subject}`);
       },
     };
   }
-  return new ResendEmailSender();
+  return new ResendEmailSender(() => ({
+    apiKey: env.RESEND_API_KEY,
+    fromEmail: env.RESEND_FROM_EMAIL,
+  }));
 }
 
 export default createEmailSender();

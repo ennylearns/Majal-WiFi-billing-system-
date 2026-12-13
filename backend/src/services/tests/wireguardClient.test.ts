@@ -204,7 +204,7 @@ describe('SystemWireguard - Transport Edge', () => {
       (err: Error) => {
         assert.ok(err instanceof Error);
         assert.ok(err.message.includes('wg'));
-        assert.ok(err.message.includes('MOCK_SERVICES'));
+        assert.ok(err.message.includes('MOCK_WIREGUARD'));
         return true;
       }
     );
@@ -212,9 +212,9 @@ describe('SystemWireguard - Transport Edge', () => {
 });
 
 describe('createWireguardClient - Startup Selection', () => {
-  test('selects FakeWireguard when MOCK_SERVICES is true', () => {
+  test('selects FakeWireguard when MOCK_WIREGUARD is true', () => {
     const client = createWireguardClient({
-      MOCK_SERVICES: 'true',
+      MOCK_WIREGUARD: 'true',
       WIREGUARD_INTERFACE: 'wg-dev',
       WIREGUARD_SUBNET: '10.220.0.0/24',
     });
@@ -224,7 +224,7 @@ describe('createWireguardClient - Startup Selection', () => {
     assert.equal(client.getServerIp(), '10.220.0.1');
   });
 
-  test('selects SystemWireguard when MOCK_SERVICES is not true', () => {
+  test('selects SystemWireguard when MOCK_WIREGUARD is not true', () => {
     const client = createWireguardClient({
       WIREGUARD_INTERFACE: 'wg-prod',
       WIREGUARD_SERVER_ENDPOINT: 'vpn.example.com:51820',

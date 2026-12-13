@@ -14,10 +14,13 @@ Scripted end-to-end verification for the MAJAL WiFi Billing System (`frontend/` 
 ## Isolation & Mock Boundaries
 
 - **Ports & browser sessions:** Each run launches on dedicated ports (`5191` API, `5192` UI by default; override with `--api-port` / `--ui-port`) and its own `playwright-cli` session (`-s=verify-<runId>`). `launch` refuses to start if either port is already bound.
-- **Shared database warning:** By default, `backend/.env` points `DATABASE_URL` at a shared Supabase PostgreSQL instance. **Never run `npm run db:reset` or drop tables.** Two runs sharing `backend/.env` share the same database — prefix any created test entities with `verify-<runId>-` (and test MACs like `AA:BB:CC:DD:EE:01`) and delete created test records before finishing. To fully isolate DB state, override `DATABASE_URL` in the shell to a dedicated PostgreSQL database before running `launch`.
-- **What `MOCK_SERVICES=true` actually skips (verified from source):**
-  - **Mocked (no external network):** MikroTik RouterOS API (`FakeHotspot` in `hotspotClient.ts`), WireGuard CLI (`FakeWireguard` in `wireguardClient.ts`), Bachs.io & Paystack HTTP calls (`paymentGateway.ts` + auto-fulfilled simulated webhook in `paymentService.ts`), and Resend email delivery (`emailSender.ts`).
-  - **NOT mocked (still hits real network):** PostgreSQL (`DATABASE_URL`) and Supabase Storage logo uploads (`logoStorage.ts` when `SUPABASE_URL` is configured). Avoid uploading real logos during mocked runs unless testing against a disposable bucket.
+- **Database isolation (`?schema=verify`):** `verify-env.mjs launch` automatically appends `?schema=verify` to `DATABASE_URL` (from `process.env.DATABASE_URL` or `backend/.env`), keeping the `public` schema untouched at zero extra infrastructure cost. Pass `--reset-db` to run `prisma migrate reset --force` on the `verify` schema (guarded — `verify-env.mjs` refuses if `schema !== 'verify'`).
+- **Real & mocked boundaries (verified from source):**
+  - **Real PostgreSQL (`?schema=verify`):** Runs real Prisma migrations, seeding, and queries.
+  - **Real Payment Gateway sandboxes:** `MOCK_SERVICES` has been removed; local dev and verification always hit real **Payment Gateway** sandboxes (`BACHS_API_KEY=sk_sandbox_...`, `PAYSTACK_SECRET_KEY=sk_test_...`). `verify-env.mjs` clears `BACHS_SUCCESS_URL` and `BACHS_CANCEL_URL` so sandbox checkouts do not redirect to production.
+  - **Mocked hardware (`MOCK_MIKROTIK=true`, `MOCK_WIREGUARD=true`):** MikroTik RouterOS API (`FakeHotspot` in `hotspotClient.ts`) and WireGuard CLI (`FakeWireguard` in `wireguardClient.ts`).
+  - **Captured email outbox (`MOCK_EMAIL=true`, `EMAIL_OUTBOX_PATH`):** Outbound emails (password resets, subscription reminders) are written as JSONL to `.scratch/verify-majal-wifi/runs/<runId>/outbox.jsonl` instead of calling Resend. Read the latest email with `verify-env.mjs last-email`.
+  - **Supabase Storage (`SUPABASE_URL`):** Logo uploads still hit real Supabase Storage when configured; avoid uploading real logos unless testing against a disposable bucket.
 
 ## Launch
 
@@ -32,15 +35,15 @@ Optional flags:
 - `--api-port <port>` — backend port (default: `5191`)
 - `--ui-port <port>` — frontend Vite port (default: `5192`)
 - `--skip-db-setup` — skip `db:generate`, `db:migrate:deploy`, and `db:seed` if already run
+- `--reset-db` — reset the `verify` schema (`prisma migrate reset --force`) before migrating and seeding (refuses if schema is not `verify`)
 - `--rebuild` — force `npm --prefix backend run build` before starting
-- `--mock-services=false` — disable `MOCK_SERVICES` (requires live Bachs/WireGuard/MikroTik)
 - `--detach` — exit immediately after startup instead of supervising in foreground (POSIX shells only; avoid on Windows)
 
 Ready signal: stdout prints `VERIFY_ENV_READY` followed by the JSON state object (or `doctor` exits `0`).
 
 What `launch` guarantees before printing `VERIFY_ENV_READY`:
-1. Runs `db:generate`, `db:migrate:deploy`, and `db:seed` (ensuring operator `majal` and `ADMIN_EMAIL` platform admin exist).
-2. Builds `backend/dist/server.js` if absent and starts backend (`PORT=<apiPort>`, `FRONTEND_URL=http://127.0.0.1:<uiPort>`, `NODE_ENV=development`, `MOCK_SERVICES=true`) and frontend (`vite --host 127.0.0.1 --port <uiPort> --strictPort` with `VITE_API_URL=http://127.0.0.1:<apiPort>/api`).
+1. Optionally resets `verify` schema (`--reset-db`), then runs `db:generate`, `db:migrate:deploy`, and `db:seed` against `?schema=verify` (ensuring operator `majal` and `ADMIN_EMAIL` platform admin exist).
+2. Builds `backend/dist/server.js` if absent and starts backend (`PORT=<apiPort>`, `FRONTEND_URL=http://127.0.0.1:<uiPort>`, `NODE_ENV=development`, `DATABASE_URL` with `?schema=verify`, `MOCK_MIKROTIK=true`, `MOCK_WIREGUARD=true`, `MOCK_EMAIL=true`, `EMAIL_OUTBOX_PATH=<runDir>/outbox.jsonl`, cleared `BACHS_SUCCESS_URL`/`BACHS_CANCEL_URL`) and frontend (`vite --host 127.0.0.1 --port <uiPort> --strictPort` with `VITE_API_URL=http://127.0.0.1:<apiPort>/api`).
 3. Waits until `/health` returns `200 OK`, `/api/public/routers` returns `200` (proving Prisma/DB is usable, not just process up), and the frontend root returns `200`.
 4. Records PIDs and metadata in `.scratch/verify-majal-wifi/runs/<runId>/state.json` and creates `.scratch/verify-majal-wifi/evidence/<runId>/`.
 
@@ -101,7 +104,7 @@ Proof standards:
 1. **Exercise the real user path** through the browser UI — never use test-only shortcuts or direct DB writes to simulate the user action under test.
 2. **Capture action and resulting state**, not just the final screen (e.g., before/after ARIA snapshots + screenshot showing app identity and rendered state).
 3. **Verify side effects** via a second view (page reload / navigating back) and/or a read-only API query (`GET /api/admin/...` or `GET /api/public/...`) confirming rows were persisted or updated.
-4. **Mocks only at production boundaries:** rely on `MOCK_SERVICES=true` for MikroTik/WireGuard/Bachs/Resend; never mock the Express API routes from the browser.
+4. **Mocks only at hardware/email boundaries:** rely on `MOCK_MIKROTIK=true`, `MOCK_WIREGUARD=true`, and `MOCK_EMAIL=true` (with `EMAIL_OUTBOX_PATH`); exercise real **Payment Gateway** sandboxes and never mock Express API routes from the browser.
 5. **Never weaken a journey:** if a precondition is missing (e.g., no seeded router exists for a plan test), report the unmet precondition and document it in that feature's `Gotchas` (or create the precondition through the real UI path first).
 
 ## Cleanup
@@ -122,7 +125,8 @@ Before running `cleanup`, remove any test records you created in the shared data
 
 ## Helpers
 
-- [`scripts/verify-env.mjs`](./scripts/verify-env.mjs) — cross-platform Node.js lifecycle manager (`launch`, `doctor`, `cleanup`). Invocation:
-  - `node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs launch [--run-id <id>] [--api-port 5191] [--ui-port 5192] [--skip-db-setup] [--rebuild]`
+- [`scripts/verify-env.mjs`](./scripts/verify-env.mjs) — cross-platform Node.js lifecycle and outbox helper (`launch`, `doctor`, `last-email`, `cleanup`). Invocation:
+  - `node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs launch [--run-id <id>] [--api-port 5191] [--ui-port 5192] [--skip-db-setup] [--reset-db] [--rebuild]`
   - `node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs doctor [--run-id <id>]`
+  - `node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs last-email [--run-id <id>]`
   - `node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs cleanup [--run-id <id>]`

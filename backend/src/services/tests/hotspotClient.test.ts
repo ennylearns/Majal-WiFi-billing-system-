@@ -1021,17 +1021,10 @@ describe('createDefaultHotspotClientFactory - Startup Selection', () => {
     assert.ok(client instanceof FakeHotspot);
   });
 
-  test('selects FakeHotspot when MOCK_SERVICES is true', () => {
-    const factory = createDefaultHotspotClientFactory({ MOCK_SERVICES: 'true' });
-    const client = factory(creds);
-    assert.ok(client instanceof FakeHotspot);
-  });
-
-  test('selects MikrotikHotspot when neither mock flag is true and freezes decision at creation time', () => {
+  test('selects MikrotikHotspot when MOCK_MIKROTIK is not true and freezes decision at creation time', () => {
     const env: NodeJS.ProcessEnv = {};
     const factory = createDefaultHotspotClientFactory(env);
     env.MOCK_MIKROTIK = 'true';
-    env.MOCK_SERVICES = 'true';
 
     const client = factory(creds);
     assert.ok(client instanceof MikrotikHotspot);

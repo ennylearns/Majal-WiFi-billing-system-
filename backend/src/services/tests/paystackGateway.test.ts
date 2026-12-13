@@ -12,7 +12,6 @@ describe('PaystackGateway', () => {
     process.env = {
       ...originalEnv,
       NODE_ENV: 'test',
-      MOCK_SERVICES: 'false',
     };
     delete process.env.FRONTEND_URL;
     originalFetch = globalThis.fetch;
@@ -23,7 +22,7 @@ describe('PaystackGateway', () => {
     globalThis.fetch = originalFetch;
   });
 
-  test('throws on missing or invalid secretKey in non-mock mode', () => {
+  test('throws on missing or invalid secretKey', () => {
     assert.throws(() => new PaystackGateway({ secretKey: '' }), /Paystack secret key/i);
     assert.throws(() => new PaystackGateway({ secretKey: 'pk_test_wrong' }), /sk_test_|sk_live_/i);
   });

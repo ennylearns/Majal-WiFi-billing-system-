@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { BachsGateway, PaymentGateway } from './paymentGateway';
 import {
@@ -134,14 +133,7 @@ export class PaymentService {
     if (this.gatewayInstance) {
       return { provider: 'BACHS', gateway: this.gatewayInstance };
     }
-    try {
-      return await this.gatewayResolver.resolveForOperator(operatorId);
-    } catch (error) {
-      if (error instanceof GatewayNotConfiguredError && process.env.MOCK_SERVICES === 'true') {
-        return { provider: 'BACHS', gateway: new BachsGateway() };
-      }
-      throw error;
-    }
+    return await this.gatewayResolver.resolveForOperator(operatorId);
   }
 
   async initiatePayment(params: InitiatePaymentParams): Promise<InitiatePaymentResult> {
@@ -200,20 +192,6 @@ export class PaymentService {
       data: { checkoutRequestId: gatewayResult.reference },
     });
 
-    if (process.env.MOCK_SERVICES === 'true') {
-      const timer = setTimeout(() => {
-        void this.simulateMockWebhook(
-          gatewayResult.reference,
-          amount,
-          planId,
-          (payment as any).id
-        );
-      }, 5000);
-      if (timer && typeof timer.unref === 'function') {
-        timer.unref();
-      }
-    }
-
     return {
       reference: gatewayResult.reference,
       access_code: gatewayResult.access_code,
@@ -221,39 +199,6 @@ export class PaymentService {
         ? { authorization_url: gatewayResult.authorization_url }
         : {}),
     };
-  }
-
-  private async simulateMockWebhook(
-    reference: string,
-    amount: number,
-    planId: string,
-    paymentId: string
-  ): Promise<void> {
-    try {
-      const timestamp = String(Math.floor(Date.now() / 1000));
-      const mockPayload = {
-        event: 'collection.succeeded',
-        data: {
-          checkout_id: reference,
-          status: 'PAID',
-          amount: amount.toFixed(2),
-          currency: 'NGN',
-          metadata: { paymentId, planId },
-        },
-      };
-      const rawBody = JSON.stringify(mockPayload);
-      const signature =
-        typeof (this.gateway as any).createWebhookSignature === 'function'
-          ? (this.gateway as any).createWebhookSignature(rawBody, timestamp)
-          : crypto
-              .createHmac('sha256', process.env.BACHS_WEBHOOK_SECRET || 'mock_bachs_webhook_secret')
-              .update(`${timestamp}.${rawBody}`)
-              .digest('hex');
-
-      await this.handleWebhook(rawBody, signature, timestamp);
-    } catch (error) {
-      console.error('Mock Bachs webhook callback error:', error);
-    }
   }
 
   async handleWebhook(

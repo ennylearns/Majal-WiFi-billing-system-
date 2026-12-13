@@ -109,19 +109,27 @@ function killPidTree(pid) {
   }
 }
 
-function runNpmSync(cwd, args) {
+function withVerifySchema(databaseUrl) {
+  const url = new URL(databaseUrl)
+  url.searchParams.set('schema', 'verify')
+  return url.toString()
+}
+
+function runToolSync(cwd, bin, args, envOverrides = {}) {
   const res =
     process.platform === 'win32'
-      ? spawnSync('cmd.exe', ['/d', '/s', '/c', 'npm', ...args], {
+      ? spawnSync('cmd.exe', ['/d', '/s', '/c', bin, ...args], {
           cwd,
           stdio: 'inherit',
+          env: { ...process.env, ...envOverrides },
         })
-      : spawnSync('npm', args, {
+      : spawnSync(bin, args, {
           cwd,
           stdio: 'inherit',
+          env: { ...process.env, ...envOverrides },
         })
   if (res.status !== 0) {
-    throw new Error(`Command failed in ${cwd}: npm ${args.join(' ')}`)
+    throw new Error(`Command failed in ${cwd}: ${bin} ${args.join(' ')}`)
   }
 }
 
@@ -173,8 +181,8 @@ async function handleLaunch(flags) {
   const runId = flags['run-id'] || `run-${Date.now()}`
   const apiPort = Number(flags['api-port'] || 5191)
   const uiPort = Number(flags['ui-port'] || 5192)
-  const mockServices = flags['mock-services'] !== 'false'
   const skipDbSetup = flags['skip-db-setup'] === 'true'
+  const resetDb = flags['reset-db'] === 'true'
   const rebuild = flags['rebuild'] === 'true'
   const detach = flags['detach'] === 'true'
 
@@ -208,15 +216,44 @@ async function handleLaunch(flags) {
     process.exit(1)
   }
 
-  if (!skipDbSetup) {
-    runNpmSync(BACKEND_DIR, ['run', 'db:generate'])
-    runNpmSync(BACKEND_DIR, ['run', 'db:migrate:deploy'])
-    runNpmSync(BACKEND_DIR, ['run', 'db:seed'])
+  const backendEnv = parseDotEnv(backendEnvFile)
+  const baseDatabaseUrl = process.env.DATABASE_URL || backendEnv.DATABASE_URL
+  if (!baseDatabaseUrl) {
+    console.error(
+      JSON.stringify({
+        ok: false,
+        error: 'DATABASE_URL is missing in process.env and backend/.env.',
+      })
+    )
+    process.exit(1)
+  }
+
+  const verifyDbUrl = withVerifySchema(baseDatabaseUrl)
+  const dbEnv = { DATABASE_URL: verifyDbUrl }
+
+  if (resetDb) {
+    const parsedSchema = new URL(verifyDbUrl).searchParams.get('schema')
+    if (parsedSchema !== 'verify') {
+      console.error(
+        JSON.stringify({
+          ok: false,
+          error: `Refusing --reset-db because schema is "${parsedSchema}" instead of "verify".`,
+        })
+      )
+      process.exit(1)
+    }
+    runToolSync(BACKEND_DIR, 'npx', ['prisma', 'migrate', 'reset', '--force', '--skip-seed'], dbEnv)
+  }
+
+  if (!skipDbSetup || resetDb) {
+    runToolSync(BACKEND_DIR, 'npm', ['run', 'db:generate'], dbEnv)
+    runToolSync(BACKEND_DIR, 'npm', ['run', 'db:migrate:deploy'], dbEnv)
+    runToolSync(BACKEND_DIR, 'npm', ['run', 'db:seed'], dbEnv)
   }
 
   const backendEntry = path.join(BACKEND_DIR, 'dist', 'server.js')
   if (rebuild || !fs.existsSync(backendEntry)) {
-    runNpmSync(BACKEND_DIR, ['run', 'build'])
+    runToolSync(BACKEND_DIR, 'npm', ['run', 'build'])
   }
 
   const viteBin = path.join(FRONTEND_DIR, 'node_modules', 'vite', 'bin', 'vite.js')
@@ -237,6 +274,7 @@ async function handleLaunch(flags) {
 
   const backendLogPath = path.join(runDir, 'backend.log')
   const frontendLogPath = path.join(runDir, 'frontend.log')
+  const outboxPath = path.join(runDir, 'outbox.jsonl')
   const backendOut = fs.openSync(backendLogPath, 'a')
   const frontendOut = fs.openSync(frontendLogPath, 'a')
 
@@ -252,7 +290,13 @@ async function handleLaunch(flags) {
       NODE_ENV: 'development',
       PORT: String(apiPort),
       FRONTEND_URL: uiUrl,
-      MOCK_SERVICES: mockServices ? 'true' : 'false',
+      DATABASE_URL: verifyDbUrl,
+      MOCK_MIKROTIK: 'true',
+      MOCK_WIREGUARD: 'true',
+      MOCK_EMAIL: 'true',
+      EMAIL_OUTBOX_PATH: outboxPath,
+      BACHS_SUCCESS_URL: '',
+      BACHS_CANCEL_URL: '',
     },
   })
   if (detach) backendProc.unref()
@@ -321,12 +365,19 @@ async function handleLaunch(flags) {
     uiPort,
     apiUrl,
     uiUrl,
+    dbSchema: 'verify',
+    outboxPath,
     supervisorPid: detach ? null : process.pid,
     backendPid: backendProc.pid,
     frontendPid: frontendProc.pid,
     playwrightSession: `verify-${runId}`,
     gitRev: getGitRev(),
-    mockServices,
+    mockBoundaries: {
+      mikrotik: true,
+      wireguard: true,
+      email: true,
+      payments: false,
+    },
     startedAt: new Date().toISOString(),
     runDir,
     evidenceDir,
@@ -351,7 +402,7 @@ async function handleLaunch(flags) {
   }
 }
 
-async function handleDoctor(flags) {
+function loadActiveState(flags) {
   const runId = resolveRunId(flags)
   if (!runId || !fs.existsSync(stateFilePath(runId))) {
     console.error(
@@ -362,8 +413,11 @@ async function handleDoctor(flags) {
     )
     process.exit(1)
   }
+  return JSON.parse(fs.readFileSync(stateFilePath(runId), 'utf8'))
+}
 
-  const state = JSON.parse(fs.readFileSync(stateFilePath(runId), 'utf8'))
+async function handleDoctor(flags) {
+  const state = loadActiveState(flags)
   const backendEnv = parseDotEnv(path.join(BACKEND_DIR, '.env'))
   const currentGitRev = getGitRev()
 
@@ -424,11 +478,13 @@ async function handleDoctor(flags) {
     runId: state.runId,
     apiUrl: state.apiUrl,
     uiUrl: state.uiUrl,
+    dbSchema: state.dbSchema,
+    outboxPath: state.outboxPath,
     playwrightSession: state.playwrightSession,
     evidenceDir: state.evidenceDir,
     launchedGitRev: state.gitRev,
     currentGitRev,
-    mockServices: state.mockServices,
+    mockBoundaries: state.mockBoundaries,
     checks,
   }
 
@@ -498,17 +554,41 @@ function handleCleanup(flags) {
   )
 }
 
+function handleLastEmail(flags) {
+  const state = loadActiveState(flags)
+  if (!state.outboxPath || !fs.existsSync(state.outboxPath)) {
+    console.error(JSON.stringify({ ok: false, error: 'No emails captured yet' }))
+    process.exit(1)
+  }
+
+  const lines = fs
+    .readFileSync(state.outboxPath, 'utf8')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  if (lines.length === 0) {
+    console.error(JSON.stringify({ ok: false, error: 'No emails captured yet' }))
+    process.exit(1)
+  }
+
+  const latest = JSON.parse(lines[lines.length - 1])
+  console.log(JSON.stringify({ ok: true, count: lines.length, email: latest }, null, 2))
+}
+
 async function main() {
   const { command, flags } = parseArgs(process.argv.slice(2))
   if (command === 'launch') {
     await handleLaunch(flags)
   } else if (command === 'doctor') {
     await handleDoctor(flags)
+  } else if (command === 'last-email') {
+    handleLastEmail(flags)
   } else if (command === 'cleanup') {
     handleCleanup(flags)
   } else {
     console.error(
-      'Usage: node verify-env.mjs <launch|doctor|cleanup> [--run-id <id>] [--api-port <port>] [--ui-port <port>] [--mock-services true|false] [--skip-db-setup] [--rebuild]'
+      'Usage: node verify-env.mjs <launch|doctor|last-email|cleanup> [--run-id <id>] [--api-port <port>] [--ui-port <port>] [--skip-db-setup] [--reset-db] [--rebuild]'
     )
     process.exit(1)
   }

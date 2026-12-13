@@ -9,8 +9,7 @@ describe('BachsGateway - Initialization & URL Auto-Detection', () => {
   beforeEach(() => {
     process.env = {
       ...originalEnv,
-      NODE_ENV: 'test',
-      MOCK_SERVICES: 'false'
+      NODE_ENV: 'test'
     };
     delete process.env.BACHS_API_KEY;
     delete process.env.BACHS_WEBHOOK_SECRET;
@@ -35,15 +34,9 @@ describe('BachsGateway - Initialization & URL Auto-Detection', () => {
     assert.equal(gateway.getBaseURL(), 'https://sandbox-api.bachs.io');
   });
 
-  test('throws on missing or unrecognized API key in non-mock mode', () => {
+  test('throws on missing or unrecognized API key', () => {
     assert.throws(() => new BachsGateway(), /BACHS_API_KEY/i);
     assert.throws(() => new BachsGateway({ apiKey: 'invalid_key_123' }), /sk_sandbox_|sk_live_/i);
-  });
-
-  test('allows missing API key when MOCK_SERVICES is true', () => {
-    process.env.MOCK_SERVICES = 'true';
-    const gateway = new BachsGateway();
-    assert.equal(gateway.getBaseURL(), 'https://sandbox-api.bachs.io');
   });
 });
 
@@ -56,7 +49,6 @@ describe('BachsGateway - initiateTransaction', () => {
     process.env = {
       ...originalEnv,
       NODE_ENV: 'test',
-      MOCK_SERVICES: 'false',
       BACHS_API_KEY: apiKey
     };
     delete process.env.BACHS_PAYMENT_METHODS;
@@ -200,7 +192,6 @@ describe('BachsGateway - verifyTransaction', () => {
     process.env = {
       ...originalEnv,
       NODE_ENV: 'test',
-      MOCK_SERVICES: 'false',
       BACHS_API_KEY: apiKey
     };
     originalFetch = globalThis.fetch;
@@ -318,7 +309,6 @@ describe('BachsGateway - verifyWebhookSignature', () => {
     process.env = {
       ...originalEnv,
       NODE_ENV: 'test',
-      MOCK_SERVICES: 'false',
       BACHS_API_KEY: apiKey,
       BACHS_WEBHOOK_SECRET: webhookSecret
     };
@@ -418,55 +408,5 @@ describe('BachsGateway - verifyWebhookSignature', () => {
       gateway.verifyWebhookSignature(rawBody, `t=${ts},v1=${'0'.repeat(64)}`),
       false
     );
-  });
-});
-
-describe('BachsGateway - Mock Mode (MOCK_SERVICES=true)', () => {
-  const originalEnv = process.env;
-  const originalFetch = globalThis.fetch;
-
-  beforeEach(() => {
-    process.env = {
-      ...originalEnv,
-      NODE_ENV: 'test',
-      MOCK_SERVICES: 'true'
-    };
-    delete process.env.BACHS_API_KEY;
-    delete process.env.BACHS_WEBHOOK_SECRET;
-    globalThis.fetch = async () => {
-      throw new Error('fetch should not be called in MOCK_SERVICES=true mode');
-    };
-  });
-
-  afterEach(() => {
-    process.env = originalEnv;
-    globalThis.fetch = originalFetch;
-  });
-
-  test('initiateTransaction and verifyTransaction work offline without fetch', async () => {
-    const gateway = new BachsGateway();
-    const init = await gateway.initiateTransaction({
-      email: 'mock@example.com',
-      amount: 1500,
-      planId: 'plan_1',
-      paymentId: 'pay_1'
-    });
-
-    assert.ok(init.reference.startsWith('chk_mock_'));
-    assert.equal(init.access_code, init.reference);
-    assert.ok(init.authorization_url && init.authorization_url.includes(init.reference));
-
-    const verify = await gateway.verifyTransaction(init.reference);
-    assert.equal(verify.status, 'pending');
-    assert.equal(verify.reference, init.reference);
-  });
-
-  test('signs and verifies webhooks using fallback mock secret when BACHS_WEBHOOK_SECRET is unset', () => {
-    const gateway = new BachsGateway();
-    const timestamp = String(Math.floor(Date.now() / 1000));
-    const rawBody = JSON.stringify({ event: 'collection.succeeded', data: { checkout_id: 'chk_mock_1' } });
-
-    const sig = gateway.createWebhookSignature(rawBody, timestamp);
-    assert.equal(gateway.verifyWebhookSignature(rawBody, sig, timestamp), true);
   });
 });

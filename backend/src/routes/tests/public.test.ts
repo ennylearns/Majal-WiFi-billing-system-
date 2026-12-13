@@ -5,12 +5,14 @@ import { AddressInfo } from 'net';
 import express from 'express';
 import { RouterOSAPI } from 'node-routeros';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
+import { FakePaymentGateway } from '../../test-utils/fakePaymentGateway';
 import { createPublicRouter } from '../public';
 import { SessionService } from '../../services/sessionService';
 import { PaymentService } from '../../services/paymentService';
 
 describe('Public Payment Routes - POST /api/public/payment', () => {
   let prisma: MockPrismaClient;
+  let fakeGateway: FakePaymentGateway;
   let server: http.Server;
   let baseUrl: string;
   let testPlanId: string;
@@ -22,7 +24,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
 
   before(async () => {
     process.env.NODE_ENV = 'development';
-    process.env.MOCK_SERVICES = 'true';
+    process.env.MOCK_MIKROTIK = 'true';
     process.env.BACHS_WEBHOOK_SECRET = 'bachs_public_test_secret';
 
     origConnect = RouterOSAPI.prototype.connect;
@@ -42,8 +44,13 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     };
 
     prisma = createMockPrisma();
+    fakeGateway = new FakePaymentGateway({
+      secretKey: 'bachs_public_test_secret',
+      referencePrefix: 'chk_mock_',
+      defaultStatus: 'pending',
+    });
     const sessionService = new SessionService(prisma);
-    const paymentService = new PaymentService(prisma, undefined, sessionService);
+    const paymentService = new PaymentService(prisma, fakeGateway, sessionService);
 
     const app = express();
     app.use(express.json({
@@ -172,7 +179,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
       }
     };
     const rawBody = JSON.stringify(payload);
-    const signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');
+    const signature = fakeGateway.createWebhookSignature(rawBody);
 
     const res = await fetch(`${baseUrl}/payment/webhook`, {
       method: 'POST',
@@ -344,7 +351,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
       }
     };
     const rawBody = JSON.stringify(webhookPayload);
-    const signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');
+    const signature = fakeGateway.createWebhookSignature(rawBody);
 
     const webhookRes = await fetch(`${baseUrl}/payment/webhook`, {
       method: 'POST',

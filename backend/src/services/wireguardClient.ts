@@ -38,7 +38,7 @@ export interface SystemWireguardConfig extends WireguardClientConfig {
 
 export interface WireguardClientEnv {
   [key: string]: string | undefined;
-  MOCK_SERVICES?: string;
+  MOCK_WIREGUARD?: string;
   WIREGUARD_INTERFACE?: string;
   WIREGUARD_SERVER_ENDPOINT?: string;
   WIREGUARD_SERVER_PUBLIC_KEY?: string;
@@ -140,8 +140,8 @@ export class SystemWireguard implements WireguardClient {
     } catch (error: any) {
       if (isMissingWgCliError(error)) {
         throw new Error(
-          'wg binary not found and MOCK_SERVICES is not set to "true". ' +
-          'Install the wg CLI for production use, or set MOCK_SERVICES=true for local development.'
+          'wg binary not found and MOCK_WIREGUARD is not set to "true". ' +
+          'Install the wg CLI for production use, or set MOCK_WIREGUARD=true for local development.'
         );
       }
       throw error;
@@ -359,7 +359,7 @@ export function createWireguardClient(
     subnet: env.WIREGUARD_SUBNET || '10.250.0.0/24',
   };
 
-  if (env.MOCK_SERVICES === 'true') {
+  if (env.MOCK_WIREGUARD === 'true') {
     return new FakeWireguard(config);
   }
 
