@@ -4,12 +4,12 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 ## Baseline preconditions
 
-- Launch the stack from the repo root with `node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs launch` (default `uiUrl` = `http://127.0.0.1:5192`, `apiUrl` = `http://127.0.0.1:5191`, `MOCK_SERVICES=true`).
+- Launch the stack from the repo root with `node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs launch` (default `uiUrl` = `http://127.0.0.1:5192`, `apiUrl` = `http://127.0.0.1:5191`, `dbSchema` = `verify`, real Payment Gateway sandboxes, hardware + email mocked).
 - Run `node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs doctor` and require `"ok": true` before driving any UI flow.
 - Confirm `playwright-cli` is on `PATH` and use the run's isolated session `-s=verify-<runId>`.
 - Obtain seeded platform admin credentials (`ADMIN_EMAIL` / `ADMIN_PASSWORD`) from `backend/.env` without logging the password in proof artifacts.
 - Never drive a server instance that was not started by the current verification run.
-- Because `backend/.env` points at a shared PostgreSQL database unless `DATABASE_URL` is overridden, prefix any created records with `verify-<runId>-` and remove them before cleanup.
+- Verification runs use the isolated `?schema=verify` PostgreSQL schema; pass `--reset-db` to `launch` if you need a clean slate before seeding.
 
 ## Driving conventions
 
@@ -38,7 +38,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
-- [Admin auth & operator signup](./admin-auth.md) covers admin login, invalid-credential error handling, session persistence across reload, sign-out, and self-serve operator signup.
+- [Admin auth & operator signup](./admin-auth.md) covers admin login, invalid-credential error handling, session persistence across reload, sign-out, password reset via captured outbox email, and self-serve operator signup.
 - [Captive portal](./captive-portal.md) covers router selection, plan catalog, 10-minute Free Trial activation, and paid plan checkout + fulfillment.
 - [Plans management](./plans-management.md) covers creating, editing, filtering by router, and deleting WiFi plans in the admin console.
 - [Router fleet & provisioning](./router-fleet.md) covers registering a router, two-stage WireGuard/Hotspot provisioning wizard, 5-check readiness diagnostic, Portal QR modal, and router deletion.

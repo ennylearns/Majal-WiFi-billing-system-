@@ -29,7 +29,6 @@ describe('BYO Payment Gateways & Multi-Tenant Webhooks - Integration Tests', () 
 
   before(async () => {
     process.env.NODE_ENV = 'development';
-    process.env.MOCK_SERVICES = 'false';
     process.env.JWT_SECRET = JWT_SECRET;
     process.env.CREDENTIALS_ENCRYPTION_KEY = ENCRYPTION_KEY;
 

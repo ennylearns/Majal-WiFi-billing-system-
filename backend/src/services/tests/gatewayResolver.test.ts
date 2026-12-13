@@ -18,7 +18,6 @@ describe('GatewayResolver', () => {
     process.env = {
       ...originalEnv,
       NODE_ENV: 'test',
-      MOCK_SERVICES: 'false',
       CREDENTIALS_ENCRYPTION_KEY: crypto.randomBytes(32).toString('hex'),
     };
     originalFetch = globalThis.fetch;

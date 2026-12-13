@@ -106,16 +106,13 @@ export class BachsGateway implements PaymentGateway {
   private readonly configuredPaymentMethods?: string[];
 
   constructor(options: BachsGatewayOptions = {}) {
-    const isMockMode = process.env.MOCK_SERVICES === 'true';
     const apiKey = options.apiKey ?? process.env.BACHS_API_KEY ?? '';
 
-    if (!isMockMode) {
-      if (!apiKey) {
-        throw new Error('BACHS_API_KEY is required in non-mock mode');
-      }
-      if (!apiKey.startsWith('sk_sandbox_') && !apiKey.startsWith('sk_live_')) {
-        throw new Error('Invalid BACHS_API_KEY: must start with sk_sandbox_ or sk_live_');
-      }
+    if (!apiKey) {
+      throw new Error('BACHS_API_KEY is required');
+    }
+    if (!apiKey.startsWith('sk_sandbox_') && !apiKey.startsWith('sk_live_')) {
+      throw new Error('Invalid BACHS_API_KEY: must start with sk_sandbox_ or sk_live_');
     }
 
     this.apiKey = apiKey;
@@ -139,7 +136,7 @@ export class BachsGateway implements PaymentGateway {
     return (
       this.configuredWebhookSecret ??
       process.env.BACHS_WEBHOOK_SECRET ??
-      (process.env.MOCK_SERVICES === 'true' ? 'mock_bachs_webhook_secret' : '')
+      ''
     );
   }
 
@@ -278,16 +275,6 @@ export class BachsGateway implements PaymentGateway {
     metadata?: Record<string, any>
   ): Promise<InitiatePaymentResult> {
     const params = parseInitiatePaymentParams(paramsOrEmail, amount, planId, paymentId, metadata);
-
-    if (process.env.MOCK_SERVICES === 'true') {
-      const mockReference = `chk_mock_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      return createInitiatePaymentResult(
-        mockReference,
-        mockReference,
-        `https://checkout.bachs.io/mock/${mockReference}`
-      );
-    }
-
     const redirectUrls = this.getRedirectUrls();
 
     const response = await fetch(`${this.baseURL}/v1/checkout-sessions`, {
@@ -338,14 +325,6 @@ export class BachsGateway implements PaymentGateway {
   }
 
   async verifyTransaction(reference: string): Promise<VerifyPaymentResult> {
-    if (process.env.MOCK_SERVICES === 'true') {
-      return {
-        status: 'pending',
-        amount: 0,
-        reference
-      };
-    }
-
     const response = await fetch(
       `${this.baseURL}/v1/checkout-sessions/${encodeURIComponent(reference)}`,
       {
@@ -395,10 +374,6 @@ export class BachsGateway implements PaymentGateway {
   }
 
   async testConnection(): Promise<GatewayConnectionResult> {
-    if (process.env.MOCK_SERVICES === 'true') {
-      return { ok: true, message: 'Connected (mock)' };
-    }
-
     try {
       const response = await fetch(`${this.baseURL}/v1/checkout-sessions?limit=1`, {
         method: 'GET',
@@ -436,16 +411,13 @@ export class PaystackGateway implements PaymentGateway {
   private readonly callbackUrl?: string;
 
   constructor(options: PaystackGatewayOptions = {}) {
-    const isMockMode = process.env.MOCK_SERVICES === 'true';
     const secretKey = (options.secretKey ?? process.env.PAYSTACK_SECRET_KEY ?? '').trim();
 
-    if (!isMockMode) {
-      if (!secretKey) {
-        throw new Error('Paystack secret key is required in non-mock mode');
-      }
-      if (!secretKey.startsWith('sk_test_') && !secretKey.startsWith('sk_live_')) {
-        throw new Error('Invalid Paystack secret key: must start with sk_test_ or sk_live_');
-      }
+    if (!secretKey) {
+      throw new Error('Paystack secret key is required');
+    }
+    if (!secretKey.startsWith('sk_test_') && !secretKey.startsWith('sk_live_')) {
+      throw new Error('Invalid Paystack secret key: must start with sk_test_ or sk_live_');
     }
 
     this.secretKey = secretKey;
@@ -496,16 +468,6 @@ export class PaystackGateway implements PaymentGateway {
     metadata?: Record<string, any>
   ): Promise<InitiatePaymentResult> {
     const params = parseInitiatePaymentParams(paramsOrEmail, amount, planId, paymentId, metadata);
-
-    if (process.env.MOCK_SERVICES === 'true') {
-      const mockReference = `psk_mock_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      return createInitiatePaymentResult(
-        mockReference,
-        mockReference,
-        `https://checkout.paystack.com/mock/${mockReference}`
-      );
-    }
-
     const callbackUrl = this.callbackUrl ?? (process.env.FRONTEND_URL ? process.env.FRONTEND_URL.trim() : undefined);
 
     const response = await fetch(`${this.baseURL}/transaction/initialize`, {
@@ -550,14 +512,6 @@ export class PaystackGateway implements PaymentGateway {
   }
 
   async verifyTransaction(reference: string): Promise<VerifyPaymentResult> {
-    if (process.env.MOCK_SERVICES === 'true') {
-      return {
-        status: 'pending',
-        amount: 0,
-        reference
-      };
-    }
-
     const response = await fetch(
       `${this.baseURL}/transaction/verify/${encodeURIComponent(reference)}`,
       {
@@ -593,10 +547,6 @@ export class PaystackGateway implements PaymentGateway {
   }
 
   async testConnection(): Promise<GatewayConnectionResult> {
-    if (process.env.MOCK_SERVICES === 'true') {
-      return { ok: true, message: 'Connected (mock)' };
-    }
-
     try {
       const response = await fetch(`${this.baseURL}/bank?perPage=1`, {
         method: 'GET',

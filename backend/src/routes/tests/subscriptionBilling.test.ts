@@ -37,7 +37,6 @@ describe('Subscription Billing, Soft Lock & Router Cap - Integration Tests', () 
   before(async () => {
     process.env.NODE_ENV = 'development';
     process.env.JWT_SECRET = JWT_SECRET;
-    process.env.MOCK_SERVICES = 'true';
 
     prisma = createMockPrisma();
     const clock = { now: () => new Date(nowMs) };

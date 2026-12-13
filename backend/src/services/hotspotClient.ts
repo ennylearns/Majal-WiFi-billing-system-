@@ -1561,7 +1561,7 @@ export class FakeHotspot implements HotspotClient {
 export function createDefaultHotspotClientFactory(
   env: NodeJS.ProcessEnv = process.env
 ): HotspotClientFactory {
-  const useFake = env.MOCK_MIKROTIK === 'true' || env.MOCK_SERVICES === 'true';
+  const useFake = env.MOCK_MIKROTIK === 'true';
 
   if (useFake) {
     const instances = new Map<string, FakeHotspot>();

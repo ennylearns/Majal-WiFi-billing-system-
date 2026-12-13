@@ -9,6 +9,7 @@ Admin auth lets an operator or platform administrator sign in to the Admin Conso
 - `auth-login` authenticates valid admin credentials and opens `/admin` Overview.
 - `auth-persist` retains the authenticated admin session across a full browser reload.
 - `auth-logout` signs out from the header `Sign Out` button and blocks returning to `/admin`.
+- `auth-password-reset` requests a reset at `/forgot-password`, reads the captured reset link via `verify-env.mjs last-email`, and sets a new password at `/reset-password?token=...`.
 - `operator-signup` creates a new operator workspace at `/signup` and lands in `/admin`.
 
 ## How to get to it (user POV)
@@ -30,6 +31,7 @@ Preconditions:
 - **Valid login.** Enter seeded admin credentials and submit. Run `playwright-cli -s=<session> fill "getByLabel('Password')" "<ADMIN_PASSWORD>"` and `playwright-cli -s=<session> click "getByRole('button', { name: 'Sign in' })"`. The URL changes to `/admin` and sidebar navigation links (`Overview`, `Users`, `Plans`, `Sessions`, `Payments`, `Routers`, `Settings`) appear.
 - **Persistence check.** Reload the page. Run `playwright-cli -s=<session> reload` then `playwright-cli -s=<session> snapshot --filename=<evidenceDir>/admin-auth-overview.yaml` and `playwright-cli -s=<session> screenshot --filename=<evidenceDir>/admin-auth-overview.png`. The user remains on `/admin` with `Sign Out` visible.
 - **Sign out.** Click `Sign Out`. Run `playwright-cli -s=<session> click "getByRole('button', { name: 'Sign Out' })"` then `playwright-cli -s=<session> snapshot --filename=<evidenceDir>/admin-auth-signed-out.yaml`. URL returns to `/admin/login` and heading `Admin sign in` is visible.
+- **Password reset via outbox.** On `/admin/login`, click `Forgot password?`, fill an operator email, and submit. Run `node .agents/skills/verify-majal-wifi/scripts/verify-env.mjs last-email` to extract the reset link from `email.links[0]`, navigate to that URL with `playwright-cli -s=<session> goto <resetUrl>`, enter a new password, and submit. The UI confirms the password was reset and signing in with the new password succeeds.
 - **Operator signup (optional mutating check).** Open `/signup`, fill `Business Name`, `Email`, `Phone`, and `Password`, and click `Start 7-Day Free Trial`. Run `playwright-cli -s=<session> goto <uiUrl>/signup`, fill unique `verify-<runId>` values, and click `getByRole('button', { name: 'Start 7-Day Free Trial' })`. The new operator lands on `/admin`.
 
 ## Gotchas
