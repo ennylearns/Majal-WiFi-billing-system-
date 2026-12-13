@@ -21,8 +21,8 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 ## Proof and skip reporting
 
-- Capture both the user action and the resulting state (before/after ARIA snapshots and screenshots).
-- UI proof includes a `.yaml` snapshot and a `.png` screenshot showing the page identity and resulting state.
+- Capture both the user action and the resulting state (before and after `.png` screenshots + `.yaml` ARIA snapshots).
+- UI proof includes before/after `.yaml` snapshots and before/after `.png` screenshots showing the page identity and resulting state.
 - Mutation proof includes a second view (browser reload or read-only `GET /api/...` verification) confirming persistence.
 - Record the feature ID and entry point used with every artifact.
 - Report any unreachable path with the exact command attempted and the unmet precondition; never claim a skipped entry point was verified through another path.

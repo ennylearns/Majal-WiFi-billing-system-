@@ -102,7 +102,7 @@ Store all proof artifacts in `.scratch/verify-majal-wifi/evidence/<runId>/` (git
 
 Proof standards:
 1. **Exercise the real user path** through the browser UI — never use test-only shortcuts or direct DB writes to simulate the user action under test.
-2. **Capture action and resulting state**, not just the final screen (e.g., before/after ARIA snapshots + screenshot showing app identity and rendered state).
+2. **Capture action and resulting state**, not just the final screen — capture **before and after `.png` screenshots** alongside `.yaml` ARIA snapshots for every verified feature so both agents and PR reviewers can inspect the full transition.
 3. **Verify side effects** via a second view (page reload / navigating back) and/or a read-only API query (`GET /api/admin/...` or `GET /api/public/...`) confirming rows were persisted or updated.
 4. **Mocks only at hardware/email boundaries:** rely on `MOCK_MIKROTIK=true`, `MOCK_WIREGUARD=true`, and `MOCK_EMAIL=true` (with `EMAIL_OUTBOX_PATH`); exercise real **Payment Gateway** sandboxes and never mock Express API routes from the browser.
 5. **Never weaken a journey:** if a precondition is missing (e.g., no seeded router exists for a plan test), report the unmet precondition and document it in that feature's `Gotchas` (or create the precondition through the real UI path first).
