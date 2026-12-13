@@ -22,7 +22,7 @@ Preconditions:
 - Authenticated admin session in `<session>` (see [Admin auth](./admin-auth.md)).
 - At least one router exists so the `Router` dropdown (`#drawer-router`) has an option to bind the plan to.
 
-- **Open Plans page.** Click `Plans` in sidebar. Run `playwright-cli -s=<session> click "getByRole('link', { name: 'Plans' })"`. Heading `Plans` and button `New Plan` appear.
+- **Open Plans page.** Click `Plans` in sidebar. Run `playwright-cli -s=<session> click "getByRole('link', { name: 'Plans' })"` and `playwright-cli -s=<session> screenshot --filename=<evidenceDir>/plans-before.png`. Heading `Plans` and button `New Plan` appear.
 - **Open create drawer.** Click `New Plan`. Run `playwright-cli -s=<session> click "getByRole('button', { name: 'New Plan' })"`. Heading `Create WiFi Plan` appears.
 - **Fill and submit plan form.** Populate fields and click `Create Plan`. Run:
   - `playwright-cli -s=<session> fill "getByPlaceholder('e.g., 24-Hour Unlimited')" "verify-<runId>-24h"`

@@ -23,11 +23,11 @@ Preconditions:
 - Authenticated admin session in `<session>` (see [Admin auth](./admin-auth.md)).
 - For `sessions-disconnect`, at least one `ACTIVE` session exists (e.g. from running `portal-free-trial` in [Captive portal](./captive-portal.md)).
 
-- **Open Sessions page.** Click `Sessions`. Run `playwright-cli -s=<session> click "getByRole('link', { name: 'Sessions' })"`. Heading `Sessions`, summary cards (`Connected Now`, `Total Sessions`), and tabs (`All`, `Active`, `Expired`, `Terminated`) appear.
+- **Open Sessions page.** Click `Sessions`. Run `playwright-cli -s=<session> click "getByRole('link', { name: 'Sessions' })"` and `playwright-cli -s=<session> screenshot --filename=<evidenceDir>/sessions-before.png`. Heading `Sessions`, summary cards (`Connected Now`, `Total Sessions`), and tabs (`All`, `Active`, `Expired`, `Terminated`) appear.
 - **Filter Active sessions.** Click `Active`. Run `playwright-cli -s=<session> click "getByRole('button', { name: 'Active', exact: true })"`. Only `Active` sessions (or `No sessions found for this status filter.`) are shown.
 - **Inspect and disconnect an active session.** Click `Details` to inspect, then click `Disconnect` on the test session row and accept the confirm dialog (`playwright-cli -s=<session> dialog-accept`). Toast `Session disconnected` appears and the session moves out of the `Active` tab into `Terminated`.
 - **Capture proof.** Run `playwright-cli -s=<session> snapshot --filename=<evidenceDir>/sessions-after.yaml` and `playwright-cli -s=<session> screenshot --filename=<evidenceDir>/sessions-after.png`.
-- **Open Users page.** Click `Users`. Run `playwright-cli -s=<session> click "getByRole('link', { name: 'Users' })"`. Heading `Users` and user list appear. Click a user row to expand session history and MAC bindings, and capture a snapshot.
+- **Open Users page.** Click `Users`. Run `playwright-cli -s=<session> click "getByRole('link', { name: 'Users' })"`. Heading `Users` and user list appear. Click a user row to expand session history and MAC bindings, and capture `playwright-cli -s=<session> snapshot --filename=<evidenceDir>/users-expanded.yaml` and `playwright-cli -s=<session> screenshot --filename=<evidenceDir>/users-expanded.png`.
 
 ## Gotchas
 
