@@ -233,8 +233,7 @@ describe('PaymentGateway - Polymorphism & Interface Interactivity', () => {
     assert.equal(fakeResult.isValid, true);
 
     let fetchCount = 0;
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (url: any) => {
+    const fetchFn: typeof fetch = async (url) => {
       fetchCount++;
       const urlStr = url.toString();
       if (urlStr.includes('/v1/checkout-sessions') && fetchCount === 1) {
@@ -254,28 +253,26 @@ describe('PaymentGateway - Polymorphism & Interface Interactivity', () => {
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
-    }) as any;
+    };
 
-    try {
-      const realGateway = new BachsGateway({
-        apiKey: 'sk_sandbox_shared',
-        webhookSecret: 'shared_secret'
-      });
-      const realResult = await performCheckoutFlow(
-        realGateway,
-        'test@real.com',
-        100,
-        (payload, timestamp) =>
-          crypto.createHmac('sha256', 'shared_secret').update(`${timestamp}.${payload}`).digest('hex')
-      );
+    const realGateway = new BachsGateway({
+      apiKey: 'sk_sandbox_shared',
+      webhookSecret: 'shared_secret',
+      fetchFn,
+      clock: Date.now
+    });
+    const realResult = await performCheckoutFlow(
+      realGateway,
+      'test@real.com',
+      100,
+      (payload, timestamp) =>
+        crypto.createHmac('sha256', 'shared_secret').update(`${timestamp}.${payload}`).digest('hex')
+    );
 
-      assert.equal(realResult.init.reference, 'chk_real_1');
-      assert.equal(realResult.verify.status, 'success');
-      assert.equal(realResult.isValid, true);
-      assert.equal(fetchCount, 2);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+    assert.equal(realResult.init.reference, 'chk_real_1');
+    assert.equal(realResult.verify.status, 'success');
+    assert.equal(realResult.isValid, true);
+    assert.equal(fetchCount, 2);
   });
 });
 

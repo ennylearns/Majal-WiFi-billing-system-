@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { BachsGateway, PaymentGateway } from './paymentGateway';
+import { PaymentGateway } from './paymentGateway';
 import {
   GatewayNotConfiguredError,
   GatewayResolver,
@@ -97,7 +97,7 @@ export { OperatorSubscriptionLockedError };
 export class PaymentService {
   private prisma: PrismaClient;
   private gatewayInstance?: PaymentGateway;
-  private gatewayResolver: GatewayResolver;
+  private gatewayResolver?: GatewayResolver;
   private sessionService: SessionServiceLike;
   private subscriptionService: SubscriptionService;
   private inFlightFulfillments = new Map<string, Promise<FulfillPaymentResult>>();
@@ -112,7 +112,7 @@ export class PaymentService {
     this.prisma = prismaClient;
     this.gatewayInstance = gateway;
     this.sessionService = sessionService;
-    this.gatewayResolver = gatewayResolver ?? new GatewayResolver(prismaClient);
+    this.gatewayResolver = gatewayResolver;
     this.subscriptionService =
       subscriptionService ??
       (prismaClient === defaultPrisma
@@ -122,7 +122,7 @@ export class PaymentService {
 
   private get gateway(): PaymentGateway {
     if (!this.gatewayInstance) {
-      this.gatewayInstance = new BachsGateway();
+      throw new GatewayNotConfiguredError('Online payments not yet configured');
     }
     return this.gatewayInstance;
   }
@@ -132,6 +132,9 @@ export class PaymentService {
   ): Promise<{ provider: PaymentGatewayType; gateway: PaymentGateway }> {
     if (this.gatewayInstance) {
       return { provider: 'BACHS', gateway: this.gatewayInstance };
+    }
+    if (!this.gatewayResolver) {
+      throw new GatewayNotConfiguredError('Online payments not yet configured');
     }
     return await this.gatewayResolver.resolveForOperator(operatorId);
   }
@@ -247,6 +250,9 @@ export class PaymentService {
     signature: string,
     timestamp?: string
   ): Promise<{ received: boolean }> {
+    if (!this.gatewayResolver) {
+      throw new GatewayNotConfiguredError('Online payments not yet configured');
+    }
     const { gateway } = await this.gatewayResolver.resolveForWebhook(operatorId, providerParam);
     const isValid = gateway.verifyWebhookSignature(rawBody, signature, timestamp);
     if (!isValid) {

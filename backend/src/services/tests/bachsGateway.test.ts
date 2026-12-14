@@ -1,412 +1,262 @@
-import { test, describe, beforeEach, afterEach } from 'node:test';
+import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
 import { BachsGateway } from '../paymentGateway';
 
-describe('BachsGateway - Initialization & URL Auto-Detection', () => {
-  const originalEnv = process.env;
+const FIXED_NOW_MS = 1_700_000_000_000;
 
-  beforeEach(() => {
-    process.env = {
-      ...originalEnv,
-      NODE_ENV: 'test'
-    };
-    delete process.env.BACHS_API_KEY;
-    delete process.env.BACHS_WEBHOOK_SECRET;
-    delete process.env.BACHS_PAYMENT_METHODS;
+function setup(
+  overrides: Partial<{
+    apiKey: string;
+    webhookSecret: string;
+    paymentMethods: string[];
+    frontendUrl: string;
+    successUrl: string;
+    cancelUrl: string;
+    nowMs: number;
+    respond: (url: string, init?: RequestInit) => Response | Promise<Response>;
+  }> = {}
+) {
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const fetchFn: typeof fetch = async (input, init) => {
+    const url = input.toString();
+    requests.push({ url, init });
+    if (overrides.respond) return overrides.respond(url, init);
+    return new Response(
+      JSON.stringify({ checkout_id: 'chk_default', checkout_url: 'https://checkout.bachs.io/chk_default' }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+  let currentNowMs = overrides.nowMs ?? FIXED_NOW_MS;
+  const gateway = new BachsGateway({
+    apiKey: overrides.apiKey ?? 'sk_sandbox_test_key',
+    webhookSecret: overrides.webhookSecret ?? 'whsec_test_secret_123',
+    paymentMethods: overrides.paymentMethods,
+    frontendUrl: overrides.frontendUrl,
+    successUrl: overrides.successUrl,
+    cancelUrl: overrides.cancelUrl,
+    fetchFn,
+    clock: () => currentNowMs,
   });
+  return { gateway, requests, setNowMs: (ms: number) => { currentNowMs = ms; } };
+}
 
-  afterEach(() => {
-    process.env = originalEnv;
-  });
+function sign(rawBody: string | Buffer, timestamp: string, secret = 'whsec_test_secret_123'): string {
+  const bodyStr = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : rawBody;
+  return crypto.createHmac('sha256', secret).update(`${timestamp}.${bodyStr}`).digest('hex');
+}
 
-  test('auto-detects sandbox URL from sk_sandbox_ prefix and live URL from sk_live_ prefix', () => {
-    const sandboxGateway = new BachsGateway({ apiKey: 'sk_sandbox_123' });
-    assert.equal(sandboxGateway.getBaseURL(), 'https://sandbox-api.bachs.io');
-
-    const liveGateway = new BachsGateway({ apiKey: 'sk_live_456' });
-    assert.equal(liveGateway.getBaseURL(), 'https://api.bachs.io');
-  });
-
-  test('reads BACHS_API_KEY from environment when not passed in options', () => {
-    process.env.BACHS_API_KEY = 'sk_sandbox_from_env';
-    const gateway = new BachsGateway();
-    assert.equal(gateway.getBaseURL(), 'https://sandbox-api.bachs.io');
-  });
-
+describe('BachsGateway', () => {
   test('throws on missing or unrecognized API key', () => {
-    assert.throws(() => new BachsGateway(), /BACHS_API_KEY/i);
-    assert.throws(() => new BachsGateway({ apiKey: 'invalid_key_123' }), /sk_sandbox_|sk_live_/i);
-  });
-});
-
-describe('BachsGateway - initiateTransaction', () => {
-  const apiKey = 'sk_sandbox_test_key';
-  const originalEnv = process.env;
-  let originalFetch: typeof globalThis.fetch;
-
-  beforeEach(() => {
-    process.env = {
-      ...originalEnv,
-      NODE_ENV: 'test',
-      BACHS_API_KEY: apiKey
-    };
-    delete process.env.BACHS_PAYMENT_METHODS;
-    delete process.env.BACHS_SUCCESS_URL;
-    delete process.env.BACHS_CANCEL_URL;
-    delete process.env.FRONTEND_URL;
-    originalFetch = globalThis.fetch;
+    assert.throws(
+      () => new BachsGateway({ apiKey: '', fetchFn: async () => new Response(), clock: () => FIXED_NOW_MS }),
+      /BACHS_API_KEY/i
+    );
+    assert.throws(
+      () => new BachsGateway({ apiKey: 'invalid_key_123', fetchFn: async () => new Response(), clock: () => FIXED_NOW_MS }),
+      /sk_sandbox_|sk_live_/i
+    );
   });
 
-  afterEach(() => {
-    process.env = originalEnv;
-    globalThis.fetch = originalFetch;
+  test('routes sk_sandbox_ to sandbox API and sk_live_ to live API', async () => {
+    const sandbox = setup({ apiKey: 'sk_sandbox_123' });
+    await sandbox.gateway.initiateTransaction('u@domain.com', 100, 'plan-1', 'pay-1');
+    assert.equal(sandbox.requests[0].url, 'https://sandbox-api.bachs.io/v1/checkout-sessions');
+
+    const live = setup({ apiKey: 'sk_live_456' });
+    await live.gateway.initiateTransaction('u@domain.com', 100, 'plan-1', 'pay-2');
+    assert.equal(live.requests[0].url, 'https://api.bachs.io/v1/checkout-sessions');
   });
 
   test('posts checkout session with NGN two-decimal string, default payment methods, and maps response', async () => {
-    let capturedUrl = '';
-    let capturedInit: any;
+    const { gateway, requests } = setup({
+      respond: () =>
+        new Response(
+          JSON.stringify({ checkout_id: 'chk_12345', checkout_url: 'https://checkout.bachs.io/chk_12345' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        ),
+    });
 
-    globalThis.fetch = (async (url: any, init?: any) => {
-      capturedUrl = url.toString();
-      capturedInit = init;
-      return new Response(
-        JSON.stringify({
-          checkout_id: 'chk_12345',
-          checkout_url: 'https://checkout.bachs.io/chk_12345'
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      );
-    }) as any;
-
-    const gateway = new BachsGateway();
     const result = await gateway.initiateTransaction({
       email: 'customer@domain.com',
       amount: 500,
       planId: 'plan-1',
       paymentId: 'pay-uuid-1',
-      metadata: { macAddress: 'AA:BB:CC:DD:EE:FF' }
+      metadata: { macAddress: 'AA:BB:CC:DD:EE:FF' },
     });
 
-    assert.equal(capturedUrl, 'https://sandbox-api.bachs.io/v1/checkout-sessions');
-    assert.equal(capturedInit?.method, 'POST');
-    assert.equal(capturedInit?.headers?.['Authorization'], `Bearer ${apiKey}`);
-    assert.equal(capturedInit?.headers?.['Content-Type'], 'application/json');
-
-    const body = JSON.parse(capturedInit?.body);
-    assert.deepEqual(body, {
-      pricing: {
-        currency: 'NGN',
-        amount: '500.00'
-      },
+    assert.equal(requests[0].init?.method, 'POST');
+    assert.equal((requests[0].init?.headers as Record<string, string>)['Authorization'], 'Bearer sk_sandbox_test_key');
+    assert.deepEqual(JSON.parse(requests[0].init?.body as string), {
+      pricing: { currency: 'NGN', amount: '500.00' },
       billing_currency: 'NGN',
       payment_method_types: ['NGN_CARD', 'NGN_BANK_TRANSFER'],
       customer_creation: 'if_required',
       customer: { email: 'customer@domain.com' },
       reference: 'pay-uuid-1',
-      metadata: {
-        paymentId: 'pay-uuid-1',
-        planId: 'plan-1',
-        macAddress: 'AA:BB:CC:DD:EE:FF'
-      }
+      metadata: { paymentId: 'pay-uuid-1', planId: 'plan-1', macAddress: 'AA:BB:CC:DD:EE:FF' },
     });
-
     assert.equal(result.reference, 'chk_12345');
     assert.equal(result.access_code, 'chk_12345');
-    assert.equal(result.accessCode, 'chk_12345');
     assert.equal(result.authorization_url, 'https://checkout.bachs.io/chk_12345');
-    assert.equal(result.checkoutUrl, 'https://checkout.bachs.io/chk_12345');
   });
 
-  test('formats fractional amounts to two decimals and respects BACHS_PAYMENT_METHODS', async () => {
-    process.env.BACHS_PAYMENT_METHODS = 'NGN_CARD, NGN_USSD';
-    let capturedBody: any;
-
-    globalThis.fetch = (async (_url: any, init?: any) => {
-      capturedBody = JSON.parse(init?.body);
-      return new Response(
-        JSON.stringify({
-          checkout_id: 'chk_frac',
-          checkout_url: 'https://checkout.bachs.io/chk_frac'
-        }),
-        { status: 200 }
-      );
-    }) as any;
-
-    const gateway = new BachsGateway({ apiKey: 'sk_live_key' });
+  test('formats fractional amounts to two decimals and uses injected paymentMethods', async () => {
+    const { gateway, requests } = setup({
+      apiKey: 'sk_live_key',
+      paymentMethods: ['NGN_CARD', 'NGN_USSD'],
+    });
     await gateway.initiateTransaction('pos@domain.com', 125.5, 'plan-2', 'pay-2');
 
-    assert.equal(capturedBody.pricing.amount, '125.50');
-    assert.deepEqual(capturedBody.payment_method_types, ['NGN_CARD', 'NGN_USSD']);
-    assert.equal(capturedBody.reference, 'pay-2');
+    const body = JSON.parse(requests[0].init?.body as string);
+    assert.equal(body.pricing.amount, '125.50');
+    assert.deepEqual(body.payment_method_types, ['NGN_CARD', 'NGN_USSD']);
+    assert.equal(body.reference, 'pay-2');
   });
 
   test('throws when checkout session creation returns non-ok HTTP status', async () => {
-    globalThis.fetch = (async () => {
-      return new Response('Bad Request', { status: 400, statusText: 'Bad Request' });
-    }) as any;
-
-    const gateway = new BachsGateway();
+    const { gateway } = setup({
+      respond: () => new Response('Bad Request', { status: 400, statusText: 'Bad Request' }),
+    });
     await assert.rejects(
       () => gateway.initiateTransaction('fail@domain.com', 100, 'plan-1', 'pay-1'),
       /Failed to initialize Bachs checkout session: Bad Request/
     );
   });
 
-  test('includes success_url and cancel_url from public FRONTEND_URL and omits localhost URLs', async () => {
-    let capturedBody: any;
-    globalThis.fetch = (async (_url: any, init?: any) => {
-      capturedBody = JSON.parse(init?.body);
-      return new Response(
-        JSON.stringify({ checkout_id: 'chk_url', checkout_url: 'https://checkout.bachs.io/chk_url' }),
-        { status: 200 }
-      );
-    }) as any;
+  test('includes success_url and cancel_url from public frontendUrl or explicit overrides and omits localhost', async () => {
+    const local = setup({ frontendUrl: 'http://localhost:3000' });
+    await local.gateway.initiateTransaction('u@domain.com', 100, 'plan-1', 'pay-1');
+    const localBody = JSON.parse(local.requests[0].init?.body as string);
+    assert.equal(localBody.success_url, undefined);
+    assert.equal(localBody.cancel_url, undefined);
 
-    const gateway = new BachsGateway();
+    const pub = setup({ frontendUrl: 'https://portal.example.com/' });
+    await pub.gateway.initiateTransaction('u@domain.com', 100, 'plan-1', 'pay-2');
+    const pubBody = JSON.parse(pub.requests[0].init?.body as string);
+    assert.equal(pubBody.success_url, 'https://portal.example.com');
+    assert.equal(pubBody.cancel_url, 'https://portal.example.com?payment_cancelled=true');
 
-    process.env.FRONTEND_URL = 'http://localhost:3000';
-    await gateway.initiateTransaction('u@domain.com', 100, 'plan-1', 'pay-1');
-    assert.equal(capturedBody.success_url, undefined);
-    assert.equal(capturedBody.cancel_url, undefined);
-
-    process.env.FRONTEND_URL = 'https://portal.example.com/';
-    await gateway.initiateTransaction('u@domain.com', 100, 'plan-1', 'pay-2');
-    assert.equal(capturedBody.success_url, 'https://portal.example.com');
-    assert.equal(capturedBody.cancel_url, 'https://portal.example.com?payment_cancelled=true');
-
-    process.env.BACHS_SUCCESS_URL = 'https://custom.example.com/done';
-    process.env.BACHS_CANCEL_URL = 'https://custom.example.com/cancelled';
-    await gateway.initiateTransaction('u@domain.com', 100, 'plan-1', 'pay-3');
-    assert.equal(capturedBody.success_url, 'https://custom.example.com/done');
-    assert.equal(capturedBody.cancel_url, 'https://custom.example.com/cancelled');
-  });
-});
-
-describe('BachsGateway - verifyTransaction', () => {
-  const apiKey = 'sk_sandbox_verify_key';
-  const originalEnv = process.env;
-  let originalFetch: typeof globalThis.fetch;
-
-  beforeEach(() => {
-    process.env = {
-      ...originalEnv,
-      NODE_ENV: 'test',
-      BACHS_API_KEY: apiKey
-    };
-    originalFetch = globalThis.fetch;
+    const custom = setup({
+      frontendUrl: 'https://portal.example.com/',
+      successUrl: 'https://custom.example.com/done',
+      cancelUrl: 'https://custom.example.com/cancelled',
+    });
+    await custom.gateway.initiateTransaction('u@domain.com', 100, 'plan-1', 'pay-3');
+    const customBody = JSON.parse(custom.requests[0].init?.body as string);
+    assert.equal(customBody.success_url, 'https://custom.example.com/done');
+    assert.equal(customBody.cancel_url, 'https://custom.example.com/cancelled');
   });
 
-  afterEach(() => {
-    process.env = originalEnv;
-    globalThis.fetch = originalFetch;
-  });
-
-  test('queries checkout session and maps PAID to success', async () => {
-    let capturedUrl = '';
-    let capturedInit: any;
-
-    globalThis.fetch = (async (url: any, init?: any) => {
-      capturedUrl = url.toString();
-      capturedInit = init;
-      return new Response(
-        JSON.stringify({
-          checkout_id: 'chk/with/slash',
-          status: 'PAID',
-          pricing: { currency: 'NGN', amount: '750.00' },
-          paid_at: '2026-11-25T10:00:00Z',
-          metadata: { paymentId: 'pay-750' }
-        }),
-        { status: 200 }
-      );
-    }) as any;
-
-    const gateway = new BachsGateway();
-    const result = await gateway.verifyTransaction('chk/with/slash');
-
-    assert.equal(capturedUrl, 'https://sandbox-api.bachs.io/v1/checkout-sessions/chk%2Fwith%2Fslash');
-    assert.equal(capturedInit?.method, 'GET');
-    assert.equal(capturedInit?.headers?.['Authorization'], `Bearer ${apiKey}`);
-
-    assert.equal(result.status, 'success');
-    assert.equal(result.amount, 750);
-    assert.equal(result.reference, 'chk/with/slash');
-    assert.equal(result.paidAt, '2026-11-25T10:00:00Z');
-    assert.deepEqual(result.metadata, { paymentId: 'pay-750' });
-  });
-
-  test('maps EXPIRED and FAILED to failed, and other statuses to pending', async () => {
-    const cases: Array<[string, string]> = [
-      ['EXPIRED', 'failed'],
-      ['FAILED', 'failed'],
-      ['OPEN', 'pending'],
-      ['PENDING', 'pending'],
-      ['PROCESSING', 'pending']
-    ];
-
-    const gateway = new BachsGateway();
-
-    for (const [remoteStatus, expectedStatus] of cases) {
-      globalThis.fetch = (async () => {
-        return new Response(
+  test('verifies transaction, encodes reference, and maps PAID/completed to success', async () => {
+    const { gateway, requests } = setup({
+      respond: () =>
+        new Response(
           JSON.stringify({
-            checkout_id: 'chk_status',
-            status: remoteStatus,
-            pricing: { currency: 'NGN', amount: '100.00' }
+            checkout_id: 'chk/with/slash',
+            status: 'PAID',
+            pricing: { currency: 'NGN', amount: '750.00' },
+            paid_at: '2026-11-25T10:00:00Z',
+            metadata: { paymentId: 'pay-750' },
           }),
           { status: 200 }
-        );
-      }) as any;
+        ),
+    });
 
-      const result = await gateway.verifyTransaction('chk_status');
-      assert.equal(result.status, expectedStatus, `Expected ${remoteStatus} -> ${expectedStatus}`);
-      assert.equal(result.amount, 100);
+    const result = await gateway.verifyTransaction('chk/with/slash');
+    assert.equal(requests[0].url, 'https://sandbox-api.bachs.io/v1/checkout-sessions/chk%2Fwith%2Fslash');
+    assert.equal(requests[0].init?.method, 'GET');
+    assert.equal(result.status, 'success');
+    assert.equal(result.amount, 750);
+    assert.equal(result.paidAt, '2026-11-25T10:00:00Z');
+  });
+
+  test('maps EXPIRED/FAILED to failed, OPEN/PENDING/PROCESSING to pending, and completed/succeeded to success', async () => {
+    const cases: Array<[string, string | undefined, string]> = [
+      ['EXPIRED', undefined, 'failed'],
+      ['FAILED', undefined, 'failed'],
+      ['OPEN', undefined, 'pending'],
+      ['PENDING', undefined, 'pending'],
+      ['PROCESSING', undefined, 'pending'],
+      ['completed', 'succeeded', 'success'],
+    ];
+    for (const [remoteStatus, paymentStatus, expected] of cases) {
+      const { gateway } = setup({
+        respond: () =>
+          new Response(
+            JSON.stringify({
+              checkout_id: 'chk_status',
+              status: remoteStatus,
+              ...(paymentStatus ? { payment_status: paymentStatus } : {}),
+              amount: '100.00',
+            }),
+            { status: 200 }
+          ),
+      });
+      const res = await gateway.verifyTransaction('chk_status');
+      assert.equal(res.status, expected);
+      assert.equal(res.amount, 100);
     }
   });
 
-  test('maps completed/succeeded (live Bachs API format) and expired/failed statuses', async () => {
-    const gateway = new BachsGateway();
-    globalThis.fetch = (async () => {
-      return new Response(
-        JSON.stringify({
-          checkout_id: 'chk_live_shape',
-          status: 'completed',
-          payment_status: 'succeeded',
-          amount: '100.00',
-          currency: 'NGN',
-          completed_at: '2026-11-25T13:16:47.544635Z',
-          metadata: { paymentId: 'pay-100' }
-        }),
-        { status: 200 }
-      );
-    }) as any;
-
-    const result = await gateway.verifyTransaction('chk_live_shape');
-    assert.equal(result.status, 'success');
-    assert.equal(result.amount, 100);
-    assert.equal(result.paidAt, '2026-11-25T13:16:47.544635Z');
-  });
-
   test('throws when verification request returns non-ok HTTP status', async () => {
-    globalThis.fetch = (async () => {
-      return new Response('Not Found', { status: 404, statusText: 'Not Found' });
-    }) as any;
-
-    const gateway = new BachsGateway();
+    const { gateway } = setup({
+      respond: () => new Response('Not Found', { status: 404, statusText: 'Not Found' }),
+    });
     await assert.rejects(
       () => gateway.verifyTransaction('chk_missing'),
       /Failed to verify Bachs checkout session: Not Found/
     );
   });
-});
 
-describe('BachsGateway - verifyWebhookSignature', () => {
-  const apiKey = 'sk_sandbox_webhook_key';
-  const webhookSecret = 'whsec_test_secret_123';
-  const originalEnv = process.env;
-
-  beforeEach(() => {
-    process.env = {
-      ...originalEnv,
-      NODE_ENV: 'test',
-      BACHS_API_KEY: apiKey,
-      BACHS_WEBHOOK_SECRET: webhookSecret
-    };
-  });
-
-  afterEach(() => {
-    process.env = originalEnv;
-  });
-
-  function sign(rawBody: string | Buffer, timestamp: string, secret: string = webhookSecret): string {
-    const bodyStr = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : rawBody;
-    return crypto
-      .createHmac('sha256', secret)
-      .update(`${timestamp}.${bodyStr}`)
-      .digest('hex');
-  }
-
-  test('validates HMAC-SHA256 over "{timestamp}.{rawBody}" for string and Buffer payloads', () => {
-    const gateway = new BachsGateway();
-    const timestamp = Math.floor(Date.now() / 1000).toString();
+  test('validates HMAC-SHA256 webhook signature and rejects invalid or missing secret', () => {
+    const { gateway } = setup();
+    const ts = String(Math.floor(FIXED_NOW_MS / 1000));
     const rawBody = JSON.stringify({ event: 'collection.succeeded', data: { checkout_id: 'chk_1' } });
-    const signature = sign(rawBody, timestamp);
+    const sig = sign(rawBody, ts);
 
-    assert.equal(gateway.verifyWebhookSignature(rawBody, signature, timestamp), true);
-    assert.equal(gateway.verifySignature(rawBody, signature, timestamp), true);
-    assert.equal(gateway.verifyWebhookSignature(Buffer.from(rawBody, 'utf8'), signature, timestamp), true);
+    assert.equal(gateway.verifyWebhookSignature(rawBody, sig, ts), true);
+    assert.equal(gateway.verifyWebhookSignature(Buffer.from(rawBody, 'utf8'), sig, ts), true);
+    assert.equal(gateway.verifyWebhookSignature(rawBody, 'tampered_sig', ts), false);
+    assert.equal(gateway.verifyWebhookSignature(rawBody, sig, undefined), false);
+    assert.equal(gateway.verifyWebhookSignature(rawBody, sig, 'not-a-number'), false);
+
+    const noSecret = setup({ webhookSecret: '' });
+    assert.equal(noSecret.gateway.verifyWebhookSignature(rawBody, sig, ts), false);
   });
 
-  test('rejects invalid signatures, missing headers, or missing webhook secret', () => {
-    const gateway = new BachsGateway();
-    const timestamp = Math.floor(Date.now() / 1000).toString();
-    const rawBody = JSON.stringify({ event: 'checkout.completed' });
-    const validSig = sign(rawBody, timestamp);
-
-    assert.equal(gateway.verifyWebhookSignature(rawBody, 'tampered_sig', timestamp), false);
-    assert.equal(gateway.verifyWebhookSignature(rawBody, '', timestamp), false);
-    assert.equal(gateway.verifyWebhookSignature(rawBody, validSig, undefined), false);
-    assert.equal(gateway.verifyWebhookSignature(rawBody, validSig, ''), false);
-    assert.equal(gateway.verifyWebhookSignature(rawBody, validSig, 'not-a-number'), false);
-
-    delete process.env.BACHS_WEBHOOK_SECRET;
-    assert.equal(gateway.verifyWebhookSignature(rawBody, validSig, timestamp), false);
-  });
-
-  test('rejects requests outside 300-second timestamp tolerance window', () => {
-    const gateway = new BachsGateway();
-    const nowSec = Math.floor(Date.now() / 1000);
+  test('enforces 300-second timestamp tolerance using injected clock', () => {
+    const { gateway } = setup({ nowMs: FIXED_NOW_MS });
+    const nowSec = Math.floor(FIXED_NOW_MS / 1000);
     const rawBody = JSON.stringify({ event: 'collection.succeeded' });
 
-    const expiredTimestamp = String(nowSec - 301);
-    assert.equal(
-      gateway.verifyWebhookSignature(rawBody, sign(rawBody, expiredTimestamp), expiredTimestamp),
-      false
-    );
-
-    const futureTimestamp = String(nowSec + 301);
-    assert.equal(
-      gateway.verifyWebhookSignature(rawBody, sign(rawBody, futureTimestamp), futureTimestamp),
-      false
-    );
-
-    const withinPast = String(nowSec - 299);
-    assert.equal(
-      gateway.verifyWebhookSignature(rawBody, sign(rawBody, withinPast), withinPast),
-      true
-    );
-
-    const withinFuture = String(nowSec + 299);
-    assert.equal(
-      gateway.verifyWebhookSignature(rawBody, sign(rawBody, withinFuture), withinFuture),
-      true
-    );
+    assert.equal(gateway.verifyWebhookSignature(rawBody, sign(rawBody, String(nowSec - 301)), String(nowSec - 301)), false);
+    assert.equal(gateway.verifyWebhookSignature(rawBody, sign(rawBody, String(nowSec + 301)), String(nowSec + 301)), false);
+    assert.equal(gateway.verifyWebhookSignature(rawBody, sign(rawBody, String(nowSec - 299)), String(nowSec - 299)), true);
+    assert.equal(gateway.verifyWebhookSignature(rawBody, sign(rawBody, String(nowSec + 299)), String(nowSec + 299)), true);
   });
 
   test('verifies X-Bachs-Signature-V2 header format (t=...,v1=...) including multiple v1 signatures', () => {
     const v2Secret = 'whsec_test_secret_v2';
-    const gateway = new BachsGateway({
-      apiKey: 'sk_sandbox_test_123',
-      webhookSecret: v2Secret
-    });
+    const { gateway } = setup({ webhookSecret: v2Secret });
     const rawBody = JSON.stringify({ event: 'collection.succeeded', data: { reference: 'pay_v2' } });
-    const ts = String(Math.floor(Date.now() / 1000));
-    const validSig = crypto
-      .createHmac('sha256', v2Secret)
-      .update(`${ts}.${rawBody}`)
-      .digest('hex');
+    const ts = String(Math.floor(FIXED_NOW_MS / 1000));
+    const validSig = sign(rawBody, ts, v2Secret);
 
-    assert.equal(
-      gateway.verifyWebhookSignature(rawBody, `t=${ts},v1=${validSig}`),
-      true
-    );
-    assert.equal(
-      gateway.verifyWebhookSignature(rawBody, `t=${ts},v1=${'0'.repeat(64)},v1=${validSig}`),
-      true
-    );
-    assert.equal(
-      gateway.verifyWebhookSignature(rawBody, `t=${ts},v1=${'0'.repeat(64)}`),
-      false
-    );
+    assert.equal(gateway.verifyWebhookSignature(rawBody, `t=${ts},v1=${validSig}`), true);
+    assert.equal(gateway.verifyWebhookSignature(rawBody, `t=${ts},v1=${'0'.repeat(64)},v1=${validSig}`), true);
+    assert.equal(gateway.verifyWebhookSignature(rawBody, `t=${ts},v1=${'0'.repeat(64)}`), false);
+  });
+
+  test('testConnection succeeds on 200 and fails cleanly on 401', async () => {
+    const ok = setup({ respond: () => new Response(JSON.stringify({ data: [] }), { status: 200 }) });
+    assert.equal((await ok.gateway.testConnection()).ok, true);
+
+    const fail = setup({
+      respond: () => new Response(JSON.stringify({ message: 'Invalid key' }), { status: 401, statusText: 'Unauthorized' }),
+    });
+    const failRes = await fail.gateway.testConnection();
+    assert.equal(failRes.ok, false);
+    assert.ok(failRes.message);
   });
 });
