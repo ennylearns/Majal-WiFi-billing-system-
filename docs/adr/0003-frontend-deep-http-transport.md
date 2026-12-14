@@ -16,3 +16,8 @@ Frontend HTTP calls previously passed through a shallow `services/api.ts` module
 - Deleting `services/api.ts` rewrites all frontend import paths and updates existing admin view tests to return unwrapped domain data rather than raw wire envelopes.
 - Keeping Axios behind the transport adapter avoids immediate timeout/serialization regressions while making a future swap to `fetch` a single-file change.
 - **Captive Portal** **User** phone login will be added behind `CaptivePortalTransport` with an isolated token adapter only when a customer login UI is built.
+
+## Amendment (2026-12-14)
+
+- **Single `RuntimeProvider` DI seam**: `src/runtime/index.ts` exports a `createRuntime({ transport, storage, clock })` factory provided once at the app root via `RuntimeProvider`. All admin views, **Captive Portal**, and `RoutersManagement` read their dependencies from `useRuntime()` rather than importing module-level singletons.
+- **Keep lightweight CRUD admin views on `adminEndpoints`**: The six simple CRUD admin views (`DashboardOverview`, `PaymentsManagement`, `PlansManagement`, `SessionsManagement`, `UsersManagement`, `PlatformOperatorsManagement`) remain lightweight UI views consuming `adminEndpoints` through `RuntimeProvider` rather than being deepened into standalone framework-agnostic modules unless they grow genuine client-side state machines.
