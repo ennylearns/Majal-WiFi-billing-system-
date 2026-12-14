@@ -63,8 +63,7 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
   const routerService = deps.routerService ?? defaultRouterService;
   const paymentService = deps.paymentService ?? defaultPaymentService;
   const wireguard = deps.wireguard ?? wireguardService;
-  const bachsConfigured =
-    deps.bachsConfigured ?? Boolean(process.env.BACHS_API_KEY?.trim());
+  const bachsConfigured = deps.bachsConfigured ?? false;
   const userAuthService =
     deps.userAuthService ??
     (deps.prisma || deps.sessionService
@@ -167,10 +166,7 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
           status: "error",
           message: error?.message || "Database check failed",
         },
-        bachs: {
-          status: "error",
-          message: error?.message || "Bachs check failed",
-        },
+        bachs: checkBachsHealth(bachsConfigured),
         wireguard: {
           status: "error",
           message: error?.message || "WireGuard check failed",
@@ -685,12 +681,10 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
           });
         }
       } catch (error) {
-        res
-          .status(500)
-          .json({
-            success: false,
-            error: "Failed to inspect router interfaces",
-          });
+        res.status(500).json({
+          success: false,
+          error: "Failed to inspect router interfaces",
+        });
       }
     }
   );
@@ -748,12 +742,10 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
           });
         }
       } catch (error) {
-        res
-          .status(500)
-          .json({
-            success: false,
-            error: "Failed to configure hotspot on router",
-          });
+        res.status(500).json({
+          success: false,
+          error: "Failed to configure hotspot on router",
+        });
       }
     }
   );
@@ -968,12 +960,10 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
             .status(404)
             .json({ success: false, error: "Router not found" });
         }
-        return res
-          .status(500)
-          .json({
-            success: false,
-            error: "Failed to generate provisioning script",
-          });
+        return res.status(500).json({
+          success: false,
+          error: "Failed to generate provisioning script",
+        });
       }
     }
   );
@@ -1154,12 +1144,10 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
 
         return res.json({ success: true, data: updated });
       } catch (error) {
-        return res
-          .status(500)
-          .json({
-            success: false,
-            error: "Failed to update operator settings",
-          });
+        return res.status(500).json({
+          success: false,
+          error: "Failed to update operator settings",
+        });
       }
     }
   );
@@ -1232,15 +1220,11 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
             .status(400)
             .json({ success: false, error: "Operator ID is required" });
         }
-        if (!gatewayResolver) {
-          throw new GatewayNotConfiguredError(
-            "Online payments not yet configured"
-          );
-        }
+        const resolver = requireGatewayResolver(gatewayResolver);
         const fallbackBaseUrl = req.get("host")
           ? `${req.protocol}://${req.get("host")}`
           : "";
-        const settings = await gatewayResolver.getMaskedSettings(
+        const settings = await resolver.getMaskedSettings(
           operatorId,
           fallbackBaseUrl
         );
@@ -1270,15 +1254,11 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
             .status(400)
             .json({ success: false, error: "Payment gateway is required" });
         }
-        if (!gatewayResolver) {
-          throw new GatewayNotConfiguredError(
-            "Online payments not yet configured"
-          );
-        }
+        const resolver = requireGatewayResolver(gatewayResolver);
         const fallbackBaseUrl = req.get("host")
           ? `${req.protocol}://${req.get("host")}`
           : "";
-        const settings = await gatewayResolver.saveSettings(
+        const settings = await resolver.saveSettings(
           operatorId,
           {
             provider: provider as any,
@@ -1307,17 +1287,10 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
             .status(400)
             .json({ success: false, error: "Operator ID is required" });
         }
-        if (!gatewayResolver) {
-          throw new GatewayNotConfiguredError(
-            "Online payments not yet configured"
-          );
-        }
+        const resolver = requireGatewayResolver(gatewayResolver);
         const { provider, paystack, bachs } = req.body ?? {};
         const override = provider ? { provider, paystack, bachs } : undefined;
-        const result = await gatewayResolver.testConnection(
-          operatorId,
-          override
-        );
+        const result = await resolver.testConnection(operatorId, override);
         if (!result.ok) {
           return res.status(400).json({
             success: false,
@@ -1406,6 +1379,15 @@ async function checkWireguardHealth(wireguard: WireguardClient) {
       message: error?.message || "WireGuard check failed",
     };
   }
+}
+
+function requireGatewayResolver(
+  gatewayResolver?: GatewayResolver
+): GatewayResolver {
+  if (!gatewayResolver) {
+    throw new GatewayNotConfiguredError("Online payments not yet configured");
+  }
+  return gatewayResolver;
 }
 
 function checkBachsHealth(bachsConfigured: boolean) {

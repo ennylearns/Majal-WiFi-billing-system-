@@ -1,21 +1,21 @@
-import { PrismaClient } from '@prisma/client';
-import { PaymentGateway } from './paymentGateway';
+import { PrismaClient } from "@prisma/client";
+import { PaymentGateway } from "./paymentGateway";
 import {
   GatewayNotConfiguredError,
   GatewayResolver,
   PaymentGatewayType,
-} from './gatewayResolver';
+} from "./gatewayResolver";
 import sessionServiceInstance, {
   FulfillPaidSessionParams,
   FulfillPaidSessionResult,
   isValidMac,
   normalizeMac,
-} from './sessionService';
-import { prisma as defaultPrisma } from '../database/db';
+} from "./sessionService";
+import { prisma as defaultPrisma } from "../database/db";
 import defaultSubscriptionService, {
   OperatorSubscriptionLockedError,
   SubscriptionService,
-} from './subscriptionService';
+} from "./subscriptionService";
 
 interface ResolvedUser {
   id: string;
@@ -82,13 +82,15 @@ export interface SessionServiceLike {
     planId: string;
     macAddress?: string | null;
   }): Promise<any | null>;
-  fulfillPaidSession(params: FulfillPaidSessionParams): Promise<FulfillPaidSessionResult>;
+  fulfillPaidSession(
+    params: FulfillPaidSessionParams
+  ): Promise<FulfillPaidSessionResult>;
 }
 
 export class CrossOperatorWebhookError extends Error {
-  constructor(message = 'Cross-operator webhook rejected') {
+  constructor(message = "Cross-operator webhook rejected") {
     super(message);
-    this.name = 'CrossOperatorWebhookError';
+    this.name = "CrossOperatorWebhookError";
   }
 }
 
@@ -100,7 +102,10 @@ export class PaymentService {
   private gatewayResolver?: GatewayResolver;
   private sessionService: SessionServiceLike;
   private subscriptionService: SubscriptionService;
-  private inFlightFulfillments = new Map<string, Promise<FulfillPaymentResult>>();
+  private inFlightFulfillments = new Map<
+    string,
+    Promise<FulfillPaymentResult>
+  >();
 
   constructor(
     prismaClient: PrismaClient = defaultPrisma,
@@ -122,41 +127,53 @@ export class PaymentService {
 
   private get gateway(): PaymentGateway {
     if (!this.gatewayInstance) {
-      throw new GatewayNotConfiguredError('Online payments not yet configured');
+      throw new GatewayNotConfiguredError("Online payments not yet configured");
     }
     return this.gatewayInstance;
+  }
+
+  private requireGatewayResolver(): GatewayResolver {
+    if (!this.gatewayResolver) {
+      throw new GatewayNotConfiguredError("Online payments not yet configured");
+    }
+    return this.gatewayResolver;
   }
 
   private async resolveGatewayForOperator(
     operatorId: string
   ): Promise<{ provider: PaymentGatewayType; gateway: PaymentGateway }> {
     if (this.gatewayInstance) {
-      return { provider: 'BACHS', gateway: this.gatewayInstance };
+      return { provider: "BACHS", gateway: this.gatewayInstance };
     }
-    if (!this.gatewayResolver) {
-      throw new GatewayNotConfiguredError('Online payments not yet configured');
-    }
-    return await this.gatewayResolver.resolveForOperator(operatorId);
+    return await this.requireGatewayResolver().resolveForOperator(operatorId);
   }
 
-  async initiatePayment(params: InitiatePaymentParams): Promise<InitiatePaymentResult> {
+  async initiatePayment(
+    params: InitiatePaymentParams
+  ): Promise<InitiatePaymentResult> {
     const { planId, amount, phone, email, macAddress } = params;
 
     if (!phone && !email) {
-      throw new Error('At least one of phone or email must be provided');
+      throw new Error("At least one of phone or email must be provided");
     }
 
     const plan = await this.prisma.plan.findUnique({ where: { id: planId } });
     if (!plan || !(plan as any).isActive) {
-      throw new Error('Plan not found or inactive');
+      throw new Error("Plan not found or inactive");
     }
 
-    const paused = await this.subscriptionService.isPortalPaused(plan.operatorId);
+    const paused = await this.subscriptionService.isPortalPaused(
+      plan.operatorId
+    );
     if (paused) {
-      throw new OperatorSubscriptionLockedError('Service temporarily unavailable');
+      throw new OperatorSubscriptionLockedError(
+        "Service temporarily unavailable"
+      );
     }
 
-    const { provider, gateway } = await this.resolveGatewayForOperator(plan.operatorId);
+    const { provider, gateway } = await this.resolveGatewayForOperator(
+      plan.operatorId
+    );
 
     const user = await this.resolveOrCreateGuest({
       phone,
@@ -164,13 +181,16 @@ export class PaymentService {
       operatorId: plan.operatorId,
     });
 
-    const resolvedPhone = phone ?? user.phone ?? '';
+    const resolvedPhone = phone ?? user.phone ?? "";
     const gatewayEmail =
       email ||
       user.email ||
-      `${resolvedPhone.replace(/\D/g, '')}@guest.majalisp.com`;
+      `${resolvedPhone.replace(/\D/g, "")}@guest.majalisp.com`;
 
-    const normalizedMac = macAddress && isValidMac(macAddress) ? normalizeMac(macAddress) : undefined;
+    const normalizedMac =
+      macAddress && isValidMac(macAddress)
+        ? normalizeMac(macAddress)
+        : undefined;
 
     const payment = await this.prisma.payment.create({
       data: {
@@ -178,7 +198,7 @@ export class PaymentService {
         userId: user.id,
         planId,
         amount,
-        status: 'PENDING',
+        status: "PENDING",
         paymentMethod: provider,
         macAddress: normalizedMac || null,
       },
@@ -215,11 +235,12 @@ export class PaymentService {
     } else {
       try {
         const defaultOp = await this.prisma.operator.findUnique({
-          where: { slug: 'majal' },
+          where: { slug: "majal" },
           select: { id: true },
         });
         if (defaultOp) {
-          gateway = (await this.resolveGatewayForOperator(defaultOp.id)).gateway;
+          gateway = (await this.resolveGatewayForOperator(defaultOp.id))
+            .gateway;
         } else {
           gateway = this.gateway;
         }
@@ -228,13 +249,17 @@ export class PaymentService {
       }
     }
 
-    const isValid = gateway.verifyWebhookSignature(rawBody, signature, timestamp);
+    const isValid = gateway.verifyWebhookSignature(
+      rawBody,
+      signature,
+      timestamp
+    );
     if (!isValid) {
-      throw new Error('Invalid webhook signature');
+      throw new Error("Invalid webhook signature");
     }
 
     const payload =
-      typeof rawBody === 'string' || Buffer.isBuffer(rawBody)
+      typeof rawBody === "string" || Buffer.isBuffer(rawBody)
         ? JSON.parse(rawBody.toString())
         : rawBody;
 
@@ -250,17 +275,21 @@ export class PaymentService {
     signature: string,
     timestamp?: string
   ): Promise<{ received: boolean }> {
-    if (!this.gatewayResolver) {
-      throw new GatewayNotConfiguredError('Online payments not yet configured');
-    }
-    const { gateway } = await this.gatewayResolver.resolveForWebhook(operatorId, providerParam);
-    const isValid = gateway.verifyWebhookSignature(rawBody, signature, timestamp);
+    const { gateway } = await this.requireGatewayResolver().resolveForWebhook(
+      operatorId,
+      providerParam
+    );
+    const isValid = gateway.verifyWebhookSignature(
+      rawBody,
+      signature,
+      timestamp
+    );
     if (!isValid) {
-      throw new Error('Invalid webhook signature');
+      throw new Error("Invalid webhook signature");
     }
 
     const payload =
-      typeof rawBody === 'string' || Buffer.isBuffer(rawBody)
+      typeof rawBody === "string" || Buffer.isBuffer(rawBody)
         ? JSON.parse(rawBody.toString())
         : rawBody;
 
@@ -269,31 +298,36 @@ export class PaymentService {
     return { received: true };
   }
 
-  private async processWebhookPayload(payload: any, scopedOperatorId?: string): Promise<void> {
+  private async processWebhookPayload(
+    payload: any,
+    scopedOperatorId?: string
+  ): Promise<void> {
     const isBachsSuccess =
-      payload.event === 'collection.succeeded' ||
-      payload.event === 'checkout.completed';
-    const isPaystackSuccess = payload.event === 'charge.success';
+      payload.event === "collection.succeeded" ||
+      payload.event === "checkout.completed";
+    const isPaystackSuccess = payload.event === "charge.success";
 
     if (!isBachsSuccess && !isPaystackSuccess) {
       return;
     }
 
     const reference = payload.data?.checkout_id ?? payload.data?.reference;
-    const paymentId = payload.data?.metadata?.paymentId ?? payload.metadata?.paymentId;
+    const paymentId =
+      payload.data?.metadata?.paymentId ?? payload.metadata?.paymentId;
     const customerEmail = payload.data?.customer?.email;
     const customerPhone = payload.data?.customer?.phone;
     const customerInfo = {
-      email: typeof customerEmail === 'string' ? customerEmail : undefined,
-      phone: typeof customerPhone === 'string' ? customerPhone : undefined,
+      email: typeof customerEmail === "string" ? customerEmail : undefined,
+      phone: typeof customerPhone === "string" ? customerPhone : undefined,
     };
 
     if (scopedOperatorId) {
-      const target = (reference ? await this.findPayment(reference) : null) ??
+      const target =
+        (reference ? await this.findPayment(reference) : null) ??
         (paymentId ? await this.findPayment(paymentId) : null);
 
       if (target && target.operatorId !== scopedOperatorId) {
-        throw new CrossOperatorWebhookError('Cross-operator webhook rejected');
+        throw new CrossOperatorWebhookError("Cross-operator webhook rejected");
       }
     }
 
@@ -302,7 +336,7 @@ export class PaymentService {
         await this.fulfillPayment(reference, undefined, customerInfo);
         return;
       } catch (err: any) {
-        if (err.message !== 'Payment not found' || !paymentId) {
+        if (err.message !== "Payment not found" || !paymentId) {
           throw err;
         }
       }
@@ -320,26 +354,32 @@ export class PaymentService {
     const payment = await this.findPayment(reference);
 
     if (!payment) {
-      throw new Error('Payment not found');
+      throw new Error("Payment not found");
     }
 
-    if (payment.status === 'COMPLETED') {
+    if (payment.status === "COMPLETED") {
       try {
-        const fulfillment = await this.fulfillPayment(reference, undefined, customerInfo);
+        const fulfillment = await this.fulfillPayment(
+          reference,
+          undefined,
+          customerInfo
+        );
         return {
-          status: 'completed',
+          status: "completed",
           amount: payment.amount,
           sessionToken: fulfillment.sessionToken,
           payment: fulfillment.payment,
         };
       } catch {
-        return { status: 'completed', amount: payment.amount, payment };
+        return { status: "completed", amount: payment.amount, payment };
       }
     }
 
     let verifyResult: any;
     try {
-      const { gateway } = await this.resolveGatewayForOperator(payment.operatorId);
+      const { gateway } = await this.resolveGatewayForOperator(
+        payment.operatorId
+      );
       verifyResult = await gateway.verifyTransaction(reference);
     } catch {
       return {
@@ -349,11 +389,15 @@ export class PaymentService {
       };
     }
 
-    if (verifyResult && verifyResult.status === 'success') {
+    if (verifyResult && verifyResult.status === "success") {
       try {
-        const fulfillment = await this.fulfillPayment(reference, undefined, customerInfo);
+        const fulfillment = await this.fulfillPayment(
+          reference,
+          undefined,
+          customerInfo
+        );
         return {
-          status: 'completed',
+          status: "completed",
           amount: payment.amount,
           sessionToken: fulfillment.sessionToken,
           payment: fulfillment.payment,
@@ -382,7 +426,7 @@ export class PaymentService {
   ): Promise<FulfillPaymentResult> {
     const payment = await this.findPayment(referenceOrId);
     if (!payment) {
-      throw new Error('Payment not found');
+      throw new Error("Payment not found");
     }
 
     const dedupeKey = payment.id;
@@ -393,7 +437,12 @@ export class PaymentService {
 
     const promise = (async () => {
       try {
-        return await this.doFulfillPayment(payment, referenceOrId, gatewayReference, customerInfo);
+        return await this.doFulfillPayment(
+          payment,
+          referenceOrId,
+          gatewayReference,
+          customerInfo
+        );
       } finally {
         this.inFlightFulfillments.delete(dedupeKey);
       }
@@ -403,12 +452,15 @@ export class PaymentService {
     return await promise;
   }
 
-  private async buildAlreadyFulfilledResult(payment: any): Promise<FulfillPaymentResult> {
-    const existingSession = await this.sessionService.findActiveSessionForFulfillment({
-      userId: payment.userId,
-      planId: payment.planId,
-      macAddress: payment.macAddress,
-    });
+  private async buildAlreadyFulfilledResult(
+    payment: any
+  ): Promise<FulfillPaymentResult> {
+    const existingSession =
+      await this.sessionService.findActiveSessionForFulfillment({
+        userId: payment.userId,
+        planId: payment.planId,
+        macAddress: payment.macAddress,
+      });
 
     return {
       payment,
@@ -424,9 +476,12 @@ export class PaymentService {
     customerInfo?: { phone?: string; email?: string }
   ): Promise<FulfillPaymentResult> {
     const finalReference =
-      gatewayReference || payment.paymentReference || payment.checkoutRequestId || referenceOrId;
+      gatewayReference ||
+      payment.paymentReference ||
+      payment.checkoutRequestId ||
+      referenceOrId;
 
-    if (payment.status === 'COMPLETED') {
+    if (payment.status === "COMPLETED") {
       return this.buildAlreadyFulfilledResult(payment);
     }
 
@@ -435,17 +490,17 @@ export class PaymentService {
       const result = await txPrisma.payment.updateMany({
         where: {
           id: payment.id,
-          status: 'PENDING',
+          status: "PENDING",
         },
         data: {
-          status: 'COMPLETED',
+          status: "COMPLETED",
           paymentReference: finalReference,
         },
       });
       return result.count > 0;
     };
 
-    if (typeof (this.prisma as any).$transaction === 'function') {
+    if (typeof (this.prisma as any).$transaction === "function") {
       transitioned = await (this.prisma as any).$transaction(async (tx: any) =>
         performTransition(tx)
       );
@@ -456,13 +511,15 @@ export class PaymentService {
     if (!transitioned) {
       return this.buildAlreadyFulfilledResult({
         ...payment,
-        status: 'COMPLETED',
+        status: "COMPLETED",
         paymentReference: finalReference,
       });
     }
 
-    let sessionPhone: string | undefined = customerInfo?.phone ?? payment.user?.phone ?? undefined;
-    let sessionEmail: string | undefined = customerInfo?.email ?? payment.user?.email ?? undefined;
+    let sessionPhone: string | undefined =
+      customerInfo?.phone ?? payment.user?.phone ?? undefined;
+    let sessionEmail: string | undefined =
+      customerInfo?.email ?? payment.user?.email ?? undefined;
 
     if ((!sessionPhone || !sessionEmail) && payment.userId) {
       try {
@@ -474,8 +531,7 @@ export class PaymentService {
           sessionPhone = sessionPhone ?? u.phone ?? undefined;
           sessionEmail = sessionEmail ?? u.email ?? undefined;
         }
-      } catch {
-      }
+      } catch {}
     }
 
     const fulfillment = await this.sessionService.fulfillPaidSession({
@@ -489,7 +545,7 @@ export class PaymentService {
     return {
       payment: {
         ...payment,
-        status: 'COMPLETED',
+        status: "COMPLETED",
         paymentReference: finalReference,
       },
       sessionToken: fulfillment.sessionToken,
@@ -521,11 +577,14 @@ export class PaymentService {
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
     });
   }
 
-  async getUserPaymentById(userId: string, paymentId: string): Promise<any | null> {
+  async getUserPaymentById(
+    userId: string,
+    paymentId: string
+  ): Promise<any | null> {
     return this.prisma.payment.findFirst({
       where: {
         id: paymentId,
@@ -537,7 +596,9 @@ export class PaymentService {
     });
   }
 
-  async listPayments(params: ListPaymentsParams = {}): Promise<ListPaymentsResult> {
+  async listPayments(
+    params: ListPaymentsParams = {}
+  ): Promise<ListPaymentsResult> {
     const page = Math.max(1, Number(params.page) || 1);
     const limit = Math.max(1, Number(params.limit) || 20);
     const skip = (page - 1) * limit;
@@ -562,7 +623,7 @@ export class PaymentService {
       }
       if (params.endDate) {
         let endStr =
-          typeof params.endDate === 'string'
+          typeof params.endDate === "string"
             ? params.endDate
             : params.endDate.toISOString();
         if (/^\d{4}-\d{2}-\d{2}$/.test(endStr)) {
@@ -584,37 +645,44 @@ export class PaymentService {
       };
     }
 
-    const baseOperatorWhere = params.operatorId ? { operatorId: params.operatorId } : {};
+    const baseOperatorWhere = params.operatorId
+      ? { operatorId: params.operatorId }
+      : {};
 
-    const [payments, total, revenueAgg, totalCount, pendingCount, failedCount] = await Promise.all([
-      this.prisma.payment.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          user: {
-            select: {
-              phone: true,
-              email: true,
+    const [payments, total, revenueAgg, totalCount, pendingCount, failedCount] =
+      await Promise.all([
+        this.prisma.payment.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: { createdAt: "desc" },
+          include: {
+            user: {
+              select: {
+                phone: true,
+                email: true,
+              },
+            },
+            plan: {
+              select: {
+                name: true,
+              },
             },
           },
-          plan: {
-            select: {
-              name: true,
-            },
-          },
-        },
-      }),
-      this.prisma.payment.count({ where }),
-      this.prisma.payment.aggregate({
-        where: { ...baseOperatorWhere, status: 'COMPLETED' },
-        _sum: { amount: true },
-      }),
-      this.prisma.payment.count({ where: baseOperatorWhere }),
-      this.prisma.payment.count({ where: { ...baseOperatorWhere, status: 'PENDING' } }),
-      this.prisma.payment.count({ where: { ...baseOperatorWhere, status: 'FAILED' } }),
-    ]);
+        }),
+        this.prisma.payment.count({ where }),
+        this.prisma.payment.aggregate({
+          where: { ...baseOperatorWhere, status: "COMPLETED" },
+          _sum: { amount: true },
+        }),
+        this.prisma.payment.count({ where: baseOperatorWhere }),
+        this.prisma.payment.count({
+          where: { ...baseOperatorWhere, status: "PENDING" },
+        }),
+        this.prisma.payment.count({
+          where: { ...baseOperatorWhere, status: "FAILED" },
+        }),
+      ]);
 
     return {
       payments,
@@ -660,7 +728,7 @@ export class PaymentService {
         operatorId,
         phone: syntheticPhone,
         email: email ?? undefined,
-        role: 'CUSTOMER',
+        role: "CUSTOMER",
       },
       select: { id: true, email: true, phone: true },
     });
@@ -668,4 +736,3 @@ export class PaymentService {
 }
 
 export default new PaymentService();
-
