@@ -1,6 +1,7 @@
 export { createRouterFleetModule } from './routerFleetModule'
 export type { RouterFleetModuleDeps } from './routerFleetModule'
 export { createHttpRouterFleetTransport } from './httpTransport'
+export type { BrowserClipboardOptions, PortalBaseUrlOptions } from './browserAdapters'
 export {
   buildCaptivePortalUrl,
   createBrowserClipboard,

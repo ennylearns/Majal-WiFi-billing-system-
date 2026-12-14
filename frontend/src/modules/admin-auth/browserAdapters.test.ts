@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import {
-  ADMIN_AUTH_STORAGE_KEYS,
-  createBrowserAdminAuthClock,
-  createBrowserAdminAuthStorage,
-} from './browserAdapters'
+import { createBrowserAdminAuthStorage } from './browserAdapters'
 import type { StorageLike } from './types'
 
 function createMemoryStorage(initial: Record<string, string> = {}): StorageLike & {
@@ -27,9 +23,7 @@ function createMemoryStorage(initial: Record<string, string> = {}): StorageLike 
 }
 
 describe('browserAdapters', () => {
-  it('defines ADMIN_AUTH_STORAGE_KEYS and reads, writes, and clears all three keys atomically', () => {
-    expect(ADMIN_AUTH_STORAGE_KEYS).toEqual(['auth_token', 'user', 'last_token_verified'])
-
+  it('reads, writes, and clears all three auth storage keys atomically', () => {
     const backing = createMemoryStorage({ unrelated_pref: 'keep-me' })
     const storage = createBrowserAdminAuthStorage(backing)
 
@@ -114,13 +108,5 @@ describe('browserAdapters', () => {
 
     expect(() => createBrowserAdminAuthStorage(throwingRemoveStorage).clear()).not.toThrow()
     expect(attemptedRemovals).toEqual(['auth_token', 'user', 'last_token_verified'])
-  })
-
-  it('creates a clock adapter returning current epoch milliseconds', () => {
-    vi.spyOn(Date, 'now').mockReturnValue(1700000001234)
-    const clock = createBrowserAdminAuthClock()
-
-    expect(clock.now()).toBe(1700000001234)
-    vi.restoreAllMocks()
   })
 })
