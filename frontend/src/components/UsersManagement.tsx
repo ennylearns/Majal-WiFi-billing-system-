@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import { getErrorMessage } from '../modules/http'
-import { adminEndpoints } from '../runtime'
+import { useRuntime } from '../runtime'
 import toast from 'react-hot-toast'
 import type { User, Session, MacBinding } from '../types'
 
@@ -60,6 +60,7 @@ function SessionStatusBadge({ status }: { status: Session['status'] }) {
 }
 
 const UsersManagement: React.FC = () => {
+  const { adminEndpoints } = useRuntime()
   const [users, setUsers] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
@@ -88,7 +89,7 @@ const UsersManagement: React.FC = () => {
     } finally {
       setLoading(false)
     }
-  }, [currentPage, searchTerm])
+  }, [adminEndpoints, currentPage, searchTerm])
 
   useEffect(() => {
     fetchUsers()
