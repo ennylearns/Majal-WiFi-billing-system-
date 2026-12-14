@@ -1,5 +1,4 @@
 import { Request, Response, NextFunction, RequestHandler } from 'express';
-import { PrismaClient } from '@prisma/client';
 import defaultUserAuthService, {
   AuthConfigurationError,
   AuthenticatedUser,
@@ -11,32 +10,9 @@ export interface AuthRequest extends Request {
   user?: AuthenticatedUser;
 }
 
-interface TokenVerifier {
-  verifyToken(token: string): Promise<AuthenticatedUser>;
-}
-
-function isTokenVerifier(dep: unknown): dep is TokenVerifier {
-  return (
-    typeof dep === 'object' &&
-    dep !== null &&
-    typeof (dep as TokenVerifier).verifyToken === 'function'
-  );
-}
-
-function resolveUserAuthService(dep?: UserAuthService | PrismaClient): TokenVerifier {
-  if (!dep) {
-    return defaultUserAuthService;
-  }
-  if (dep instanceof UserAuthService || isTokenVerifier(dep)) {
-    return dep;
-  }
-  return new UserAuthService(dep);
-}
-
 export const createAuthenticateToken = (
-  dep?: UserAuthService | PrismaClient
+  userAuthService: UserAuthService = defaultUserAuthService
 ): RequestHandler => {
-  const userAuthService = resolveUserAuthService(dep);
 
   return async (req: AuthRequest, res: Response, next: NextFunction) => {
     const authHeader = req.headers['authorization'];
