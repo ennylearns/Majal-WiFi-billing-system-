@@ -27,24 +27,31 @@ describe('Admin Router Endpoints - Integration Tests', () => {
   const originalEnv = { ...process.env };
   const JWT_SECRET = 'test_jwt_secret_for_admin_tests';
 
+  function setup() {
+    const mockPrisma = createMockPrisma();
+    const hotspot = new FakeHotspot();
+    const wireguard = new FakeWireguard();
+    const routerService = new RouterService(mockPrisma, wireguard, () => hotspot, undefined, {
+      jwtSecret: JWT_SECRET,
+    });
+    const app = express();
+    app.use(express.json());
+    app.use(express.urlencoded({ extended: true }));
+    app.use('/api/admin', createAdminRouter({ prisma: mockPrisma, routerService }));
+    app.use('/api/public', createPublicRouter({ prisma: mockPrisma, routerService }));
+    return { prisma: mockPrisma, fakeHotspot: hotspot, fakeWireguard: wireguard, app };
+  }
+
   before(async () => {
     process.env.NODE_ENV = 'development';
     process.env.JWT_SECRET = JWT_SECRET;
 
-    prisma = createMockPrisma();
-    fakeHotspot = new FakeHotspot();
-    fakeWireguard = new FakeWireguard();
-    const routerService = new RouterService(prisma, fakeWireguard, () => fakeHotspot, undefined, {
-      jwtSecret: JWT_SECRET,
-    });
+    const ctx = setup();
+    prisma = ctx.prisma;
+    fakeHotspot = ctx.fakeHotspot;
+    fakeWireguard = ctx.fakeWireguard;
 
-    const app = express();
-    app.use(express.json());
-    app.use(express.urlencoded({ extended: true }));
-    app.use('/api/admin', createAdminRouter({ prisma, routerService }));
-    app.use('/api/public', createPublicRouter({ prisma, routerService }));
-
-    server = http.createServer(app);
+    server = http.createServer(ctx.app);
     await new Promise<void>((resolve) => {
       server.listen(0, () => resolve());
     });
@@ -412,8 +419,12 @@ describe('Admin Router Endpoints - Integration Tests', () => {
     assert.equal(json.success, true);
     assert.equal(json.message, 'Router deleted successfully');
 
-    const found = await prisma.router.findUnique({ where: { id: routerId } });
-    assert.equal(found, null);
+    const listRes = await fetch(`${baseUrl}/routers`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json() as any;
+    assert.equal(listJson.data.some((r: any) => r.id === routerId), false);
 
     assert.equal(fakeWireguard.getPeer(routerPubKey), undefined);
   });
@@ -466,7 +477,12 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       const json = await res.json() as any;
       assert.equal(json.success, true);
 
-      const found = await prisma.router.findUnique({ where: { id: router.id } });
+      const listRes = await fetch(`${baseUrl}/routers`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.equal(listRes.status, 200);
+      const listJson = await listRes.json() as any;
+      const found = listJson.data.find((r: any) => r.id === router.id);
       assert.ok(found);
       assert.equal(found.isActive, false);
     } finally {
@@ -846,7 +862,12 @@ describe('Admin Router Endpoints - Integration Tests', () => {
       assert.equal(fakeHotspot.hotspotState?.antiShareMangleRule, false);
       assert.deepEqual(fakeHotspot.hotspotState?.ports, ['wlan1']);
 
-      const saved = await prisma.router.findUnique({ where: { id: router.id } });
+      const listRes = await fetch(`${baseUrl}/routers`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      assert.equal(listRes.status, 200);
+      const listJson = (await listRes.json()) as any;
+      const saved = listJson.data.find((r: any) => r.id === router.id);
       assert.deepEqual(saved?.hotspotPorts, ['wlan1']);
       assert.equal(saved?.antiShare, false);
       assert.ok(saved?.configuredAt);

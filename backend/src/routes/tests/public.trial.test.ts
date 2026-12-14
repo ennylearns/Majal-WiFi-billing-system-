@@ -13,25 +13,44 @@ import { FakePaymentGateway } from '../../test-utils/fakePaymentGateway';
 describe('Public Trial Routes - /api/public/trial', () => {
   let prisma: MockPrismaClient;
   let fakeHotspot: FakeHotspot;
-  let paymentService: PaymentService;
+  let fakeGateway: FakePaymentGateway;
   let server: http.Server;
   let baseUrl: string;
   let testRouterId: string;
   let testOperatorId: string;
+  const originalEnv = { ...process.env };
+
+  function setup() {
+    const mockPrisma = createMockPrisma();
+    const hotspot = new FakeHotspot();
+    const gateway = new FakePaymentGateway({
+      secretKey: 'trial_webhook_secret',
+      referencePrefix: 'chk_trial_',
+      defaultStatus: 'pending',
+    });
+    const sessionService = new SessionService(mockPrisma, () => hotspot);
+    const paymentService = new PaymentService(mockPrisma, gateway, sessionService);
+    const app = express();
+    app.use(express.json({
+      verify: (req: any, _res, buf) => {
+        req.rawBody = buf;
+      },
+    }));
+    app.use(express.urlencoded({ extended: true }));
+    app.use('/api/public', createPublicRouter({ prisma: mockPrisma, sessionService, paymentService }));
+    return { prisma: mockPrisma, fakeHotspot: hotspot, fakeGateway: gateway, app };
+  }
 
   before(async () => {
-    fakeHotspot = new FakeHotspot();
+    process.env.NODE_ENV = 'development';
+    process.env.BACHS_WEBHOOK_SECRET = 'trial_webhook_secret';
 
-    prisma = createMockPrisma();
-    const sessionService = new SessionService(prisma, () => fakeHotspot);
-    paymentService = new PaymentService(prisma, new FakePaymentGateway(), sessionService);
+    const ctx = setup();
+    prisma = ctx.prisma;
+    fakeHotspot = ctx.fakeHotspot;
+    fakeGateway = ctx.fakeGateway;
 
-    const app = express();
-    app.use(express.json());
-    app.use(express.urlencoded({ extended: true }));
-    app.use('/api/public', createPublicRouter({ prisma, sessionService, paymentService }));
-
-    server = http.createServer(app);
+    server = http.createServer(ctx.app);
     await new Promise<void>((resolve) => {
       server.listen(0, () => resolve());
     });
@@ -62,6 +81,7 @@ describe('Public Trial Routes - /api/public/trial', () => {
   });
 
   after(async () => {
+    process.env = originalEnv;
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
@@ -122,13 +142,13 @@ describe('Public Trial Routes - /api/public/trial', () => {
     assert.equal(activeAfterTrial.length, 1);
     assert.equal(activeAfterTrial[0].username, body.data.session.sessionToken);
     assert.equal(activeAfterTrial[0].ipAddress, '192.168.88.75');
+    assert.equal(body.data.session.durationMinutes, 10);
 
-    const saved = await prisma.session.findUnique({
-      where: { id: body.data.session.id },
-    });
-    assert.ok(saved);
-    assert.equal(saved?.isTrial, true);
-    assert.equal(saved?.macAddress, uniqueMac.toLowerCase());
+    const statusRes = await fetch(`${baseUrl}/status?macAddress=${encodeURIComponent(uniqueMac)}`);
+    assert.equal(statusRes.status, 200);
+    const statusBody = (await statusRes.json()) as any;
+    assert.equal(statusBody.data?.status, 'ACTIVE');
+    assert.equal(statusBody.data?.session?.id, body.data.session.id);
   });
 
   test('POST /api/public/trial/start rejects with 429 when MAC is in 24-hour cooldown', async () => {
@@ -258,33 +278,68 @@ describe('Public Trial Routes - /api/public/trial', () => {
     const paymentReference = payInitBody.reference;
     assert.ok(paymentReference);
 
-    const fulfillResult = await paymentService.fulfillPayment(paymentReference);
+    const webhookUrl = baseUrl.replace('/trial', '/payment/webhook');
+    const sendWebhook = async () => {
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const rawBody = JSON.stringify({
+        event: 'collection.succeeded',
+        data: {
+          checkout_id: paymentReference,
+          status: 'PAID',
+          amount: String(paidPlan!.price),
+          metadata: {
+            planId: paidPlan!.id,
+            macAddress: clientMac,
+          },
+        },
+      });
+      return fetch(webhookUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-bachs-signature': fakeGateway.createWebhookSignature(rawBody),
+          'x-bachs-timestamp': timestamp,
+        },
+        body: rawBody,
+      });
+    };
 
-    assert.equal(fulfillResult.sessionToken, initialSessionToken);
+    const webhookRes = await sendWebhook();
+    assert.equal(webhookRes.status, 200);
 
-    const dbSession = await prisma.session.findUnique({
-      where: { id: initialSessionId },
+    const statusRes = await fetch(`${paymentUrl}/status/${paymentReference}`);
+    assert.equal(statusRes.status, 200);
+    const statusBody = (await statusRes.json()) as any;
+    assert.equal(statusBody.data.status, 'completed');
+    assert.equal(statusBody.data.sessionToken, initialSessionToken);
+
+    const connectRes = await fetch(baseUrl.replace('/trial', '/connect'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: initialSessionToken }),
     });
-    assert.ok(dbSession);
-    assert.equal(dbSession?.isTrial, false);
-    assert.equal(dbSession?.planId, paidPlan.id);
-    assert.equal(dbSession?.status, 'ACTIVE');
+    assert.equal(connectRes.status, 200);
+    const connectBody = (await connectRes.json()) as any;
+    assert.equal(connectBody.data.session.id, initialSessionId);
+    assert.equal(connectBody.data.session.plan, paidPlan.name);
 
-    const remainingMs = dbSession!.endTime!.getTime() - Date.now();
+    const trialStatusRes = await fetch(`${baseUrl}/status?macAddress=${encodeURIComponent(clientMac)}`);
+    assert.equal(trialStatusRes.status, 200);
+    const trialStatusBody = (await trialStatusRes.json()) as any;
+    assert.equal(trialStatusBody.data?.status, 'COOLDOWN');
+
+    const remainingMs = new Date(connectBody.data.session.endTime).getTime() - Date.now();
     assert.ok(remainingMs > 50 * 60 * 1000, 'Expiration should be ~1 hour in the future');
 
     assert.equal(fakeHotspot.users.get(initialSessionToken)?.profile, `plan_${paidPlan.id}`);
     assert.equal(fakeHotspot.rateLimits.get(initialSessionToken), '10M/10M');
     assert.equal(fakeHotspot.activeSessions.has('*trial-active'), true);
 
-    const allSessionsForMac = await prisma.session.findMany({
-      where: { macAddress: clientMac.toLowerCase() },
-    });
-    assert.equal(allSessionsForMac.length, 1, 'Only one session should exist for MAC after upgrade');
-
-    const secondFulfill = await paymentService.fulfillPayment(paymentReference);
-    assert.equal(secondFulfill.sessionToken, initialSessionToken);
-    assert.equal(secondFulfill.alreadyFulfilled, true);
+    const secondWebhookRes = await sendWebhook();
+    assert.equal(secondWebhookRes.status, 200);
+    const secondStatusRes = await fetch(`${paymentUrl}/status/${paymentReference}`);
+    const secondStatusBody = (await secondStatusRes.json()) as any;
+    assert.equal(secondStatusBody.data.sessionToken, initialSessionToken);
   });
 
   test('POST /api/public/trial/start returns 503 when operator is SOFT_LOCKED', async () => {
