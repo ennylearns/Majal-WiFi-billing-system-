@@ -5,16 +5,20 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import cron from 'node-cron';
 
-import authRoutes from './routes/auth';
-import adminRoutes from './routes/admin';
-import publicRoutes from './routes/public';
-import paymentRoutes from './routes/payments';
-import billingRoutes from './routes/billing';
-import platformRoutes from './routes/platform';
+import { createAuthRouter } from './routes/auth';
+import { createAdminRouter } from './routes/admin';
+import { createPublicRouter } from './routes/public';
+import { createPaymentsRouter } from './routes/payments';
+import { createBillingRouter } from './routes/billing';
+import { createPlatformRouter } from './routes/platform';
 
+import { prisma } from './database/db';
 import { errorHandler } from './middleware/errorHandler';
 import sessionService from './services/sessionService';
-import subscriptionService from './services/subscriptionService';
+import { BachsGateway } from './services/paymentGateway';
+import { GatewayResolver } from './services/gatewayResolver';
+import { PaymentService } from './services/paymentService';
+import { SubscriptionService } from './services/subscriptionService';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -43,12 +47,50 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ extended: true }));
 
-app.use('/api/auth', authRoutes);
-app.use('/api/admin', adminRoutes);
-app.use('/api/public', publicRoutes);
-app.use('/api/payments', paymentRoutes);
-app.use('/api/billing', billingRoutes);
-app.use('/api/platform', platformRoutes);
+const platformApiKey = (process.env.PLATFORM_BACHS_API_KEY || process.env.BACHS_API_KEY || '').trim();
+const bachsPaymentMethods = process.env.BACHS_PAYMENT_METHODS
+  ?.split(',')
+  .map((m) => m.trim())
+  .filter(Boolean);
+
+const platformGateway = platformApiKey
+  ? new BachsGateway({
+      apiKey: platformApiKey,
+      webhookSecret: process.env.PLATFORM_BACHS_WEBHOOK_SECRET || process.env.BACHS_WEBHOOK_SECRET,
+      paymentMethods: bachsPaymentMethods,
+      frontendUrl: process.env.FRONTEND_URL,
+      successUrl: process.env.BACHS_SUCCESS_URL,
+      cancelUrl: process.env.BACHS_CANCEL_URL,
+      fetchFn: fetch,
+      clock: Date.now,
+    })
+  : undefined;
+
+const subscriptionService = new SubscriptionService(prisma, { platformGateway });
+const gatewayResolver = new GatewayResolver(prisma, {
+  fetchFn: fetch,
+  clock: Date.now,
+  encryptionKey: process.env.CREDENTIALS_ENCRYPTION_KEY ?? '',
+  apiDomain: process.env.API_DOMAIN,
+  frontendUrl: process.env.FRONTEND_URL,
+  bachsSuccessUrl: process.env.BACHS_SUCCESS_URL,
+  bachsCancelUrl: process.env.BACHS_CANCEL_URL,
+  bachsPaymentMethods,
+});
+const paymentService = new PaymentService(
+  prisma,
+  undefined,
+  sessionService,
+  gatewayResolver,
+  subscriptionService
+);
+
+app.use('/api/auth', createAuthRouter({ prisma }));
+app.use('/api/admin', createAdminRouter({ prisma, sessionService, paymentService, gatewayResolver, subscriptionService }));
+app.use('/api/public', createPublicRouter({ prisma, sessionService, paymentService, subscriptionService }));
+app.use('/api/payments', createPaymentsRouter({ prisma, paymentService }));
+app.use('/api/billing', createBillingRouter({ subscriptionService }));
+app.use('/api/platform', createPlatformRouter({ prisma, subscriptionService }));
 
 app.get('/health', (req, res) => {
   res.json({ status: 'OK', timestamp: new Date().toISOString() });

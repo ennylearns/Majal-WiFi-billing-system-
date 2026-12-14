@@ -16,7 +16,7 @@ import defaultUserAuthService, {
   UserAuthService,
   UserNotFoundError,
 } from '../services/userAuthService';
-import defaultGatewayResolver, {
+import {
   GatewayNotConfiguredError,
   GatewayResolver,
 } from '../services/gatewayResolver';
@@ -56,9 +56,7 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
     (deps.prisma || deps.sessionService
       ? new UserAuthService(prisma, sessionService)
       : defaultUserAuthService);
-  const gatewayResolver =
-    deps.gatewayResolver ??
-    (deps.prisma ? new GatewayResolver(prisma) : defaultGatewayResolver);
+  const gatewayResolver = deps.gatewayResolver;
   const logoStorage = deps.logoStorage ?? defaultLogoStorage;
   const subscriptionService =
     deps.subscriptionService ??
@@ -957,6 +955,9 @@ router.get('/settings/payment-gateway', async (req: AuthRequest, res: Response) 
     if (!operatorId) {
       return res.status(400).json({ success: false, error: 'Operator ID is required' });
     }
+    if (!gatewayResolver) {
+      throw new GatewayNotConfiguredError('Online payments not yet configured');
+    }
     const fallbackBaseUrl = req.get('host') ? `${req.protocol}://${req.get('host')}` : '';
     const settings = await gatewayResolver.getMaskedSettings(operatorId, fallbackBaseUrl);
     return res.json({ success: true, data: settings });
@@ -977,6 +978,9 @@ router.put('/settings/payment-gateway', async (req: AuthRequest, res: Response) 
     const { provider, paystack, bachs } = req.body ?? {};
     if (!provider || typeof provider !== 'string') {
       return res.status(400).json({ success: false, error: 'Payment gateway is required' });
+    }
+    if (!gatewayResolver) {
+      throw new GatewayNotConfiguredError('Online payments not yet configured');
     }
     const fallbackBaseUrl = req.get('host') ? `${req.protocol}://${req.get('host')}` : '';
     const settings = await gatewayResolver.saveSettings(
@@ -1002,6 +1006,9 @@ router.post('/settings/payment-gateway/test', async (req: AuthRequest, res: Resp
     const operatorId = resolveScopedOperatorId(req);
     if (!operatorId) {
       return res.status(400).json({ success: false, error: 'Operator ID is required' });
+    }
+    if (!gatewayResolver) {
+      throw new GatewayNotConfiguredError('Online payments not yet configured');
     }
     const { provider, paystack, bachs } = req.body ?? {};
     const override = provider ? { provider, paystack, bachs } : undefined;

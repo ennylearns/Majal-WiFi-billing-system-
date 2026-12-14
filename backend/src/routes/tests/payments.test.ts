@@ -328,6 +328,8 @@ describe('POST /api/payments/webhook - Integration Tests', () => {
     const gateway = new BachsGateway({
       apiKey: 'sk_sandbox_http_test',
       webhookSecret,
+      fetchFn: async () => new Response(),
+      clock: Date.now,
     });
     const fakeSessionService: SessionServiceLike = {
       async findActiveSessionForFulfillment({ userId, planId, macAddress }) {
