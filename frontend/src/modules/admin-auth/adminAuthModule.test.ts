@@ -686,4 +686,125 @@ describe('adminAuthModule', () => {
       error: 'Login failed',
     })
   })
+
+  it('signs up a new operator, persists session immediately, and leaves storage untouched on failure', async () => {
+    const operatorUser = makeUser({
+      id: 'op-user-1',
+      email: 'owner@campus.ng',
+      role: 'OPERATOR',
+      operatorId: 'op-1',
+    })
+    const clock = createFakeClock(1_700_020_000_000)
+    const storage = createFakeStorage()
+    let failNext = true
+    const transport = createFakeTransport({
+      signup: vi.fn(async () => {
+        if (failNext) {
+          throw makeStatusError(409, 'Email already registered')
+        }
+        return {
+          user: operatorUser,
+          operator: {
+            id: 'op-1',
+            name: 'Campus WiFi',
+            slug: 'campus-wifi',
+            subscriptionStatus: 'TRIAL',
+            trialEndsAt: '2026-06-08T00:00:00.000Z',
+          },
+          token: 'jwt-signup-1',
+        }
+      }),
+    })
+
+    const auth = createAdminAuthModule({ transport, storage, clock })
+    await auth.initialize()
+
+    const listener = vi.fn()
+    auth.subscribe(listener)
+
+    const failed = await auth.signup({
+      businessName: 'Campus WiFi',
+      email: 'owner@campus.ng',
+      phone: '+2348012345678',
+      password: 'password123',
+    })
+    expect(failed).toEqual({
+      success: false,
+      error: 'Email already registered',
+    })
+    expect(storage.writeCount()).toBe(0)
+    expect(auth.getToken()).toBeNull()
+    expect(listener).not.toHaveBeenCalled()
+
+    failNext = false
+    const succeeded = await auth.signup({
+      businessName: 'Campus WiFi',
+      email: 'owner@campus.ng',
+      phone: '+2348012345678',
+      password: 'password123',
+    })
+    expect(succeeded).toEqual({ success: true })
+    expect(storage.writeCount()).toBe(1)
+    expect(storage.state()).toEqual({
+      token: 'jwt-signup-1',
+      userJson: JSON.stringify(operatorUser),
+      lastVerifiedRaw: String(1_700_020_000_000),
+    })
+    expect(auth.getToken()).toBe('jwt-signup-1')
+    expect(auth.getSnapshot()).toEqual({
+      user: operatorUser,
+      loading: false,
+      isAuthenticated: true,
+      isAdmin: true,
+    })
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  it('handles forgotPassword and resetPassword outcomes, default messages, and errors', async () => {
+    const transport = createFakeTransport({
+      forgotPassword: vi
+        .fn()
+        .mockResolvedValueOnce({ message: 'Reset link sent' })
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce(makeStatusError(429, 'Too many requests')),
+      resetPassword: vi
+        .fn()
+        .mockResolvedValueOnce({ message: 'Password updated' })
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce(makeStatusError(400, 'Invalid or expired reset token')),
+    })
+
+    const auth = createAdminAuthModule({
+      transport,
+      storage: createFakeStorage(),
+      clock: createFakeClock(),
+    })
+    await auth.initialize()
+
+    await expect(auth.forgotPassword('owner@campus.ng')).resolves.toEqual({
+      success: true,
+      message: 'Reset link sent',
+    })
+    await expect(auth.forgotPassword('owner@campus.ng')).resolves.toEqual({
+      success: true,
+      message: 'If an account exists for that email, a password reset link has been sent.',
+    })
+    await expect(auth.forgotPassword('owner@campus.ng')).resolves.toEqual({
+      success: false,
+      error: 'Too many requests',
+    })
+
+    await expect(auth.resetPassword('valid-token', 'newPass123')).resolves.toEqual({
+      success: true,
+      message: 'Password updated',
+    })
+    await expect(auth.resetPassword('valid-token', 'newPass123')).resolves.toEqual({
+      success: true,
+      message: 'Password reset successful',
+    })
+    await expect(auth.resetPassword('expired', 'newPass123')).resolves.toEqual({
+      success: false,
+      error: 'Invalid or expired reset token',
+    })
+  })
 })
