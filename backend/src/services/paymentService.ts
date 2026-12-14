@@ -8,6 +8,7 @@ import {
 import sessionServiceInstance, {
   FulfillPaidSessionParams,
   FulfillPaidSessionResult,
+  SessionService,
   isValidMac,
   normalizeMac,
 } from "./sessionService";
@@ -110,13 +111,17 @@ export class PaymentService {
   constructor(
     prismaClient: PrismaClient = defaultPrisma,
     gateway?: PaymentGateway,
-    sessionService: SessionServiceLike = sessionServiceInstance,
+    sessionService?: SessionServiceLike,
     gatewayResolver?: GatewayResolver,
     subscriptionService?: SubscriptionService
   ) {
     this.prisma = prismaClient;
     this.gatewayInstance = gateway;
-    this.sessionService = sessionService;
+    this.sessionService =
+      sessionService ??
+      (prismaClient === defaultPrisma
+        ? sessionServiceInstance
+        : new SessionService(prismaClient));
     this.gatewayResolver = gatewayResolver;
     this.subscriptionService =
       subscriptionService ??

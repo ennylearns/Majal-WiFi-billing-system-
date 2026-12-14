@@ -540,6 +540,47 @@ describe("POST /api/payments/webhook - Integration Tests", () => {
       };
       assert.equal(res.status, 400);
       assert.equal(data.code, "GATEWAY_NOT_CONFIGURED");
+
+      const user = await mockPrisma.user.create({
+        data: {
+          operatorId: operator.id,
+          phone: "+2348012345678",
+          role: "CUSTOMER",
+          isActive: true,
+        },
+      });
+      await mockPrisma.payment.create({
+        data: {
+          operatorId: operator.id,
+          userId: user.id,
+          planId: plan.id,
+          amount: 500,
+          paymentReference: "REF-COMPLETED-MOCK",
+          paymentMethod: "BACHS",
+          status: "COMPLETED",
+        },
+      });
+      await mockPrisma.session.create({
+        data: {
+          operatorId: operator.id,
+          userId: user.id,
+          planId: plan.id,
+          sessionToken: "tok-from-mock-prisma",
+          status: "ACTIVE",
+          endTime: new Date(Date.now() + 3_600_000),
+        },
+      });
+
+      const statusRes = await fetch(
+        `http://127.0.0.1:${port}/api/payments/status/REF-COMPLETED-MOCK`
+      );
+      assert.equal(statusRes.status, 200);
+      const statusData = (await statusRes.json()) as {
+        success: boolean;
+        data: { status: string; sessionToken?: string };
+      };
+      assert.equal(statusData.data.status, "completed");
+      assert.equal(statusData.data.sessionToken, "tok-from-mock-prisma");
     } finally {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
