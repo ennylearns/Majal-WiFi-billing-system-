@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
+import { SessionService } from '../sessionService';
+import { FakeHotspot } from '../hotspotClient';
 import {
   UserAuthService,
   InvalidCredentialsError,
@@ -10,20 +12,24 @@ import {
   InactiveOrMissingUserError,
   AuthConfigurationError,
   UserNotFoundError,
-  UserSessionCollaborator,
 } from '../userAuthService';
 
 describe('UserAuthService', () => {
   const TEST_SECRET = 'user_auth_service_test_secret';
   let prisma: MockPrismaClient;
+  let fakeHotspot: FakeHotspot;
   let service: UserAuthService;
 
+  function setup(config = { jwtSecret: TEST_SECRET, jwtExpiresIn: '2h' }) {
+    const mockPrisma = createMockPrisma();
+    const hotspot = new FakeHotspot();
+    const sessionService = new SessionService(mockPrisma, () => hotspot);
+    const authService = new UserAuthService(mockPrisma, sessionService, config);
+    return { prisma: mockPrisma, fakeHotspot: hotspot, sessionService, service: authService };
+  }
+
   beforeEach(() => {
-    prisma = createMockPrisma();
-    service = new UserAuthService(prisma, undefined, {
-      jwtSecret: TEST_SECRET,
-      jwtExpiresIn: '2h',
-    });
+    ({ prisma, fakeHotspot, service } = setup());
   });
 
   describe('adminLogin', () => {
@@ -291,19 +297,6 @@ describe('UserAuthService', () => {
       assert.equal(profile.role, 'OPERATOR');
       assert.ok(profile.createdAt instanceof Date);
       assert.equal((profile as any).password, undefined);
-    });
-  });
-
-  describe('sessionCollaborator seam', () => {
-    test('accepts optional UserSessionCollaborator in constructor', () => {
-      const collaborator: UserSessionCollaborator = {
-        listUserSessions: async () => [],
-        terminateActiveSessions: async () => 0,
-      };
-      const withCollaborator = new UserAuthService(prisma, collaborator, {
-        jwtSecret: TEST_SECRET,
-      });
-      assert.ok(withCollaborator instanceof UserAuthService);
     });
   });
 
@@ -598,81 +591,134 @@ describe('UserAuthService', () => {
   });
 
   describe('listUserSessions', () => {
-    test('throws UserNotFoundError when user does not exist without calling collaborator', async () => {
-      let collaboratorCalled = false;
-      const collaborator: UserSessionCollaborator = {
-        listUserSessions: async () => {
-          collaboratorCalled = true;
-          return [];
-        },
-        terminateActiveSessions: async () => 0,
-      };
-      const svc = new UserAuthService(prisma, collaborator, { jwtSecret: TEST_SECRET });
-
+    test('throws UserNotFoundError when user does not exist', async () => {
       await assert.rejects(
-        () => svc.listUserSessions('missing-user-id'),
+        () => service.listUserSessions('missing-user-id'),
         (err: unknown) => err instanceof UserNotFoundError
       );
-      assert.equal(collaboratorCalled, false);
     });
 
-    test('delegates session lookup to sessionCollaborator when user exists', async () => {
+    test('returns only target user sessions ordered newest first with plan and router details', async () => {
       const user = await prisma.user.create({
         data: { phone: '+254700002001', role: 'CUSTOMER', isActive: true },
       });
-      const expectedSessions = [{ id: 'sess-1', status: 'ACTIVE' }];
-      let receivedUserId: string | null = null;
-      const collaborator: UserSessionCollaborator = {
-        listUserSessions: async (uid: string) => {
-          receivedUserId = uid;
-          return expectedSessions;
+      const otherUser = await prisma.user.create({
+        data: { phone: '+254700002002', role: 'CUSTOMER', isActive: true },
+      });
+      const router = await prisma.router.create({
+        data: {
+          operatorId: 'op-1',
+          name: 'Lobby Router',
+          location: 'Lobby',
+          host: '10.0.0.1',
+          username: 'admin',
+          password: 'pw',
         },
-        terminateActiveSessions: async () => 0,
-      };
-      const svc = new UserAuthService(prisma, collaborator, { jwtSecret: TEST_SECRET });
+      });
+      const plan = await prisma.plan.create({
+        data: {
+          operatorId: 'op-1',
+          name: '2hr Express',
+          price: 100,
+          duration: 2,
+          dataLimit: '2GB',
+          speedLimit: '10Mbps',
+          routerId: router.id,
+        },
+      });
+      await prisma.session.create({
+        data: {
+          operatorId: 'op-1',
+          userId: user.id,
+          planId: plan.id,
+          routerId: router.id,
+          sessionToken: 'sess-older',
+          status: 'TERMINATED',
+          startTime: new Date('2026-01-01T10:00:00Z'),
+          endTime: new Date('2026-01-01T11:00:00Z'),
+        },
+      });
+      await prisma.session.create({
+        data: {
+          operatorId: 'op-1',
+          userId: user.id,
+          planId: plan.id,
+          routerId: router.id,
+          sessionToken: 'sess-newer',
+          status: 'ACTIVE',
+          startTime: new Date('2026-01-02T10:00:00Z'),
+        },
+      });
+      await prisma.session.create({
+        data: {
+          operatorId: 'op-1',
+          userId: otherUser.id,
+          sessionToken: 'sess-other-user',
+          status: 'ACTIVE',
+        },
+      });
 
-      const sessions = await svc.listUserSessions(user.id);
-      assert.equal(receivedUserId, user.id);
-      assert.deepEqual(sessions, expectedSessions);
+      const sessions = await service.listUserSessions(user.id);
+      assert.equal(sessions.length, 2);
+      assert.equal(sessions[0].sessionToken, 'sess-newer');
+      assert.equal(sessions[0].plan?.name, '2hr Express');
+      assert.equal(sessions[0].router?.name, 'Lobby Router');
+      assert.equal(sessions[1].sessionToken, 'sess-older');
     });
   });
 
   describe('terminateUserSessions', () => {
-    test('throws UserNotFoundError when user does not exist without calling collaborator', async () => {
-      let collaboratorCalled = false;
-      const collaborator: UserSessionCollaborator = {
-        listUserSessions: async () => [],
-        terminateActiveSessions: async () => {
-          collaboratorCalled = true;
-          return 0;
-        },
-      };
-      const svc = new UserAuthService(prisma, collaborator, { jwtSecret: TEST_SECRET });
-
+    test('throws UserNotFoundError when user does not exist', async () => {
       await assert.rejects(
-        () => svc.terminateUserSessions('missing-user-id'),
+        () => service.terminateUserSessions('missing-user-id'),
         (err: unknown) => err instanceof UserNotFoundError
       );
-      assert.equal(collaboratorCalled, false);
     });
 
-    test('delegates active session termination to sessionCollaborator and returns terminatedCount', async () => {
+    test('terminates active sessions in DB and FakeHotspot while leaving non-active sessions unchanged', async () => {
       const user = await prisma.user.create({
         data: { phone: '+254700003001', role: 'CUSTOMER', isActive: true },
       });
-      let receivedUserId: string | null = null;
-      const collaborator: UserSessionCollaborator = {
-        listUserSessions: async () => [],
-        terminateActiveSessions: async (uid: string) => {
-          receivedUserId = uid;
-          return 3;
+      const router = await prisma.router.create({
+        data: {
+          operatorId: 'op-1',
+          name: 'Main Router',
+          location: 'Hall',
+          host: '10.0.0.2',
+          username: 'admin',
+          password: 'pw',
         },
-      };
-      const svc = new UserAuthService(prisma, collaborator, { jwtSecret: TEST_SECRET });
+      });
+      await fakeHotspot.createHotspotUser('active-tok-1', 'active-tok-1', 'plan_1');
+      await prisma.session.create({
+        data: {
+          operatorId: 'op-1',
+          userId: user.id,
+          routerId: router.id,
+          sessionToken: 'active-tok-1',
+          status: 'ACTIVE',
+          startTime: new Date('2026-01-02T10:00:00Z'),
+        },
+      });
+      await prisma.session.create({
+        data: {
+          operatorId: 'op-1',
+          userId: user.id,
+          sessionToken: 'expired-tok-1',
+          status: 'EXPIRED',
+          startTime: new Date('2026-01-01T10:00:00Z'),
+        },
+      });
 
-      const result = await svc.terminateUserSessions(user.id);
-      assert.equal(receivedUserId, user.id);
-      assert.deepEqual(result, { terminatedCount: 3 });
+      const result = await service.terminateUserSessions(user.id);
+      assert.deepEqual(result, { terminatedCount: 1 });
+      assert.equal(fakeHotspot.users.has('active-tok-1'), false);
+
+      const sessions = await service.listUserSessions(user.id);
+      const activeAfter = sessions.find((s) => s.sessionToken === 'active-tok-1');
+      const expiredAfter = sessions.find((s) => s.sessionToken === 'expired-tok-1');
+      assert.equal(activeAfter?.status, 'TERMINATED');
+      assert.equal(expiredAfter?.status, 'EXPIRED');
     });
   });
 
@@ -684,59 +730,74 @@ describe('UserAuthService', () => {
       );
     });
 
-    test('deactivating an active user flips isActive to false and triggers session kill-switch via collaborator', async () => {
+    test('deactivating an active user flips isActive to false and terminates active sessions via SessionService', async () => {
       const user = await prisma.user.create({
         data: { phone: '+254700004001', role: 'CUSTOMER', isActive: true },
       });
-      const terminateCalls: string[] = [];
-      const collaborator: UserSessionCollaborator = {
-        listUserSessions: async () => [],
-        terminateActiveSessions: async (uid: string) => {
-          terminateCalls.push(uid);
-          return 2;
+      const router = await prisma.router.create({
+        data: {
+          operatorId: 'op-1',
+          name: 'Killswitch Router',
+          location: 'Gate',
+          host: '10.0.0.3',
+          username: 'admin',
+          password: 'pw',
         },
-      };
-      const svc = new UserAuthService(prisma, collaborator, { jwtSecret: TEST_SECRET });
+      });
+      await fakeHotspot.createHotspotUser('killswitch-tok-1', 'killswitch-tok-1', 'plan_1');
+      await prisma.session.create({
+        data: {
+          operatorId: 'op-1',
+          userId: user.id,
+          routerId: router.id,
+          sessionToken: 'killswitch-tok-1',
+          status: 'ACTIVE',
+          startTime: new Date('2026-01-02T10:00:00Z'),
+        },
+      });
+      await prisma.session.create({
+        data: {
+          operatorId: 'op-1',
+          userId: user.id,
+          sessionToken: 'killswitch-expired-1',
+          status: 'EXPIRED',
+          startTime: new Date('2026-01-01T10:00:00Z'),
+        },
+      });
 
-      const result = await svc.toggleUserActive(user.id);
+      const result = await service.toggleUserActive(user.id);
 
       assert.equal(result.isActive, false);
       assert.equal(result.user.isActive, false);
-      assert.equal(result.terminatedCount, 2);
-      assert.deepEqual(terminateCalls, [user.id]);
-      const inDb = await prisma.user.findUnique({ where: { id: user.id } });
-      assert.equal(inDb?.isActive, false);
+      assert.equal(result.terminatedCount, 1);
+      assert.equal(fakeHotspot.users.has('killswitch-tok-1'), false);
+
+      const sessions = await service.listUserSessions(user.id);
+      assert.equal(sessions.find((s) => s.sessionToken === 'killswitch-tok-1')?.status, 'TERMINATED');
+      assert.equal(sessions.find((s) => s.sessionToken === 'killswitch-expired-1')?.status, 'EXPIRED');
     });
 
-    test('reactivating an inactive user flips isActive to true without calling terminateActiveSessions or altering historical sessions', async () => {
+    test('reactivating an inactive user flips isActive to true without altering historical sessions', async () => {
       const user = await prisma.user.create({
         data: { phone: '+254700004002', role: 'CUSTOMER', isActive: false },
       });
-      const historical = await prisma.session.create({
-        data: { operatorId: 'op-1',
+      await prisma.session.create({
+        data: {
+          operatorId: 'op-1',
           userId: user.id,
           sessionToken: 'historical-terminated',
           status: 'TERMINATED',
         },
       });
-      const terminateCalls: string[] = [];
-      const collaborator: UserSessionCollaborator = {
-        listUserSessions: async () => [],
-        terminateActiveSessions: async (uid: string) => {
-          terminateCalls.push(uid);
-          return 0;
-        },
-      };
-      const svc = new UserAuthService(prisma, collaborator, { jwtSecret: TEST_SECRET });
 
-      const result = await svc.toggleUserActive(user.id);
+      const result = await service.toggleUserActive(user.id);
 
       assert.equal(result.isActive, true);
       assert.equal(result.user.isActive, true);
       assert.equal(result.terminatedCount, 0);
-      assert.deepEqual(terminateCalls, []);
-      const sessionInDb = await prisma.session.findUnique({ where: { id: historical.id } });
-      assert.equal(sessionInDb?.status, 'TERMINATED');
+
+      const sessions = await service.listUserSessions(user.id);
+      assert.equal(sessions.find((s) => s.sessionToken === 'historical-terminated')?.status, 'TERMINATED');
     });
   });
 });

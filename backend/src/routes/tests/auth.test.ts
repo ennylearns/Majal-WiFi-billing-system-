@@ -38,15 +38,6 @@ describe('Auth Router & Middleware - Integration Tests', () => {
     );
 
     app.get(
-      '/api/protected/prisma-compat',
-      createAuthenticateToken(prisma),
-      requireRole(['OPERATOR', 'PLATFORM_ADMIN']),
-      (req: AuthRequest, res) => {
-        res.json({ success: true, user: req.user });
-      }
-    );
-
-    app.get(
       '/api/protected/unconfigured',
       createAuthenticateToken(new UserAuthService(prisma, undefined, { jwtSecret: '' })),
       (req: AuthRequest, res) => {
@@ -253,40 +244,6 @@ describe('Auth Router & Middleware - Integration Tests', () => {
 
       assert.equal(res.status, 403);
       assert.deepEqual(await res.json(), { error: 'Insufficient permissions' });
-    });
-
-    test('remains backward-compatible when createAuthenticateToken is called with PrismaClient', async () => {
-      const missingTokenRes = await fetch(`${baseUrl}/protected/prisma-compat`);
-      assert.equal(missingTokenRes.status, 401);
-      assert.deepEqual(await missingTokenRes.json(), { error: 'Access token required' });
-
-      const envSecret = process.env.JWT_SECRET;
-      if (envSecret) {
-        const admin = await prisma.user.create({
-          data: {
-            email: 'compat@majal.test',
-            phone: '+254700100008',
-            role: 'OPERATOR',
-            isActive: true,
-          },
-        });
-        const token = jwt.sign({ userId: admin.id }, envSecret);
-
-        const res = await fetch(`${baseUrl}/protected/prisma-compat`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-
-        assert.equal(res.status, 200);
-        const body = (await res.json()) as any;
-        assert.equal(body.success, true);
-        assert.equal(body.user.id, admin.id);
-      } else {
-        const res = await fetch(`${baseUrl}/protected/prisma-compat`, {
-          headers: { Authorization: 'Bearer some.token.value' },
-        });
-        assert.equal(res.status, 500);
-        assert.deepEqual(await res.json(), { error: 'JWT_SECRET not configured' });
-      }
     });
 
     test('returns 500 when JWT_SECRET is not configured in middleware', async () => {

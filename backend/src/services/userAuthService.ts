@@ -79,11 +79,6 @@ export type JwtConfigProvider = () => UserAuthConfig;
 
 export type UserAuthConfigSource = UserAuthConfig | JwtConfigProvider;
 
-export interface UserSessionCollaborator {
-  listUserSessions(userId: string): Promise<UserSessionSummary[]>;
-  terminateActiveSessions(userId: string): Promise<number>;
-}
-
 export interface AuthenticatedUser {
   id: string;
   email?: string | null;
@@ -229,17 +224,17 @@ const canonicalizeBindingMac = (macAddress: string | null | undefined): string |
 
 export class UserAuthService {
   private readonly prisma: PrismaClient;
-  protected readonly sessionCollaborator: UserSessionCollaborator;
+  private readonly sessionService: SessionService;
   private readonly jwtConfigProvider: JwtConfigProvider;
 
   constructor(
     prismaClient: PrismaClient = defaultPrisma,
-    sessionCollaborator?: UserSessionCollaborator,
+    sessionService?: SessionService,
     config?: UserAuthConfigSource
   ) {
     this.prisma = prismaClient;
-    this.sessionCollaborator =
-      sessionCollaborator ??
+    this.sessionService =
+      sessionService ??
       (prismaClient === defaultPrisma ? defaultSessionService : new SessionService(prismaClient));
     if (typeof config === 'function') {
       this.jwtConfigProvider = config;
@@ -472,7 +467,7 @@ export class UserAuthService {
 
   async listUserSessions(userId: string, operatorId?: string): Promise<UserSessionSummary[]> {
     await this.requireUser(userId, operatorId);
-    return this.sessionCollaborator.listUserSessions(userId);
+    return this.sessionService.listUserSessions(userId);
   }
 
   async terminateUserSessions(
@@ -480,7 +475,7 @@ export class UserAuthService {
     operatorId?: string
   ): Promise<TerminateUserSessionsResult> {
     await this.requireUser(userId, operatorId);
-    const terminatedCount = await this.sessionCollaborator.terminateActiveSessions(userId);
+    const terminatedCount = await this.sessionService.terminateActiveSessions(userId);
     return { terminatedCount };
   }
 
@@ -495,7 +490,7 @@ export class UserAuthService {
 
     const terminatedCount = nextIsActive
       ? 0
-      : await this.sessionCollaborator.terminateActiveSessions(userId);
+      : await this.sessionService.terminateActiveSessions(userId);
 
     return {
       isActive: updatedUser.isActive,
