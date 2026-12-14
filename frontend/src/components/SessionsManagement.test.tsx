@@ -3,15 +3,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import toast from 'react-hot-toast'
 import SessionsManagement from './SessionsManagement'
-import { HttpError } from '../modules/http'
-import { adminEndpoints } from '../runtime'
-
-vi.mock('../runtime', () => ({
-  adminEndpoints: {
-    getSessions: vi.fn(),
-    terminateSession: vi.fn(),
-  },
-}))
+import type { HttpTransport, HttpTransportRequest } from '../modules/http'
+import { createRuntime, RuntimeProvider } from '../runtime'
 
 vi.mock('react-hot-toast', () => ({
   default: {
@@ -20,81 +13,68 @@ vi.mock('react-hot-toast', () => ({
   },
 }))
 
-describe('SessionsManagement Component', () => {
-  const mockSessions = [
-    {
-      id: 'sess-1',
-      userId: 'user-1',
-      planId: 'plan-1',
-      sessionToken: 'tok-1',
-      ipAddress: '10.250.0.10',
-      macAddress: 'AA:BB:CC:DD:EE:FF',
-      status: 'ACTIVE' as const,
-      startTime: '2026-03-01T10:00:00Z',
-      user: {
-        id: 'user-1',
-        phone: '+2348000000001',
-        role: 'CUSTOMER' as const,
-        isActive: true,
-        createdAt: '2026-01-01',
-      },
-      plan: {
-        id: 'plan-1',
-        name: 'Daily 24h Plan',
-        price: 100,
-        duration: 24,
-        dataLimit: '5GB',
-        speedLimit: '10Mbps',
-        isActive: true,
-        createdAt: '2026-01-01',
-        updatedAt: '2026-01-01',
-      },
-    },
-  ]
+const mockSessions = [
+  {
+    id: 'sess-1',
+    userId: 'user-1',
+    planId: 'plan-1',
+    sessionToken: 'tok-1',
+    ipAddress: '10.250.0.10',
+    macAddress: 'AA:BB:CC:DD:EE:FF',
+    status: 'ACTIVE' as const,
+    startTime: '2026-03-01T10:00:00Z',
+    user: { id: 'user-1', phone: '+2348000000001', role: 'CUSTOMER' as const, isActive: true, createdAt: '2026-01-01' },
+    plan: { id: 'plan-1', name: 'Daily 24h Plan', price: 100, duration: 24, dataLimit: '5GB', speedLimit: '10Mbps', isActive: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
+  },
+]
 
-  beforeEach(() => {
-    vi.clearAllMocks()
-    vi.mocked(adminEndpoints.getSessions).mockResolvedValue({
-      items: mockSessions,
-      pagination: { page: 1, limit: 10, total: 1, pages: 1 },
-    })
+function renderWithRuntime(transport?: HttpTransport) {
+  const defaultTransport: HttpTransport = async () => ({
+    status: 200,
+    data: { success: true, data: { sessions: mockSessions, pagination: { page: 1, limit: 10, total: 1, pages: 1 } } },
   })
-
-  it('renders sessions from unwrapped PaginatedList and disconnects active session', async () => {
-    vi.mocked(adminEndpoints.terminateSession).mockResolvedValueOnce({
-      message: 'Session terminated successfully',
-    })
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-
-    render(
+  const runtime = createRuntime({
+    transport: transport ?? defaultTransport,
+    storage: { read: () => ({ token: 'test-token', userJson: null, lastVerifiedRaw: null }), write: () => {}, clear: () => {} },
+    clock: { now: () => 1_700_000_000_000 },
+  })
+  return render(
+    <RuntimeProvider runtime={runtime}>
       <MemoryRouter>
         <SessionsManagement />
       </MemoryRouter>
-    )
+    </RuntimeProvider>
+  )
+}
 
-    await waitFor(() => {
-      expect(screen.getByText('+2348000000001')).toBeInTheDocument()
+describe('SessionsManagement Component', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('renders sessions from unwrapped PaginatedList and disconnects active session', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const requests: HttpTransportRequest[] = []
+    renderWithRuntime(async (req) => {
+      requests.push(req)
+      if (req.method === 'POST' && req.url === '/admin/sessions/sess-1/terminate') {
+        return { status: 200, data: { success: true, message: 'Session terminated successfully' } }
+      }
+      return { status: 200, data: { success: true, data: { sessions: mockSessions, pagination: { page: 1, limit: 10, total: 1, pages: 1 } } } }
     })
 
+    await waitFor(() => expect(screen.getByText('+2348000000001')).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: /disconnect/i }))
 
     await waitFor(() => {
-      expect(adminEndpoints.terminateSession).toHaveBeenCalledWith('sess-1')
+      expect(requests).toContainEqual(expect.objectContaining({ method: 'POST', url: '/admin/sessions/sess-1/terminate' }))
     })
     expect(toast.success).toHaveBeenCalledWith('Session disconnected')
     confirmSpy.mockRestore()
   })
 
   it('surfaces HttpError.message in error toast when loading sessions fails', async () => {
-    vi.mocked(adminEndpoints.getSessions).mockRejectedValueOnce(
-      new HttpError({ status: 500, message: 'Sessions query timed out' })
-    )
-
-    render(
-      <MemoryRouter>
-        <SessionsManagement />
-      </MemoryRouter>
-    )
+    renderWithRuntime(async () => ({ status: 500, data: { success: false, error: 'Sessions query timed out' } }))
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('Sessions query timed out')
@@ -103,22 +83,14 @@ describe('SessionsManagement Component', () => {
 
   it('surfaces HttpError.message in error toast when disconnecting a session fails', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    vi.mocked(adminEndpoints.terminateSession).mockRejectedValueOnce(
-      new HttpError({ status: 502, message: 'MikroTik router unreachable' })
+    renderWithRuntime(async ({ method }) =>
+      method === 'POST'
+        ? { status: 502, data: { success: false, error: 'MikroTik router unreachable' } }
+        : { status: 200, data: { success: true, data: { sessions: mockSessions, pagination: { page: 1, limit: 10, total: 1, pages: 1 } } } }
     )
 
-    render(
-      <MemoryRouter>
-        <SessionsManagement />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getByText('+2348000000001')).toBeInTheDocument()
-    })
-
+    await waitFor(() => expect(screen.getByText('+2348000000001')).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: /disconnect/i }))
-
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('MikroTik router unreachable')
     })

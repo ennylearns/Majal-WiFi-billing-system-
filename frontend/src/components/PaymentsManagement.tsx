@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { RefreshCw, Loader2, X } from 'lucide-react'
 import { getErrorMessage } from '../modules/http'
-import { adminEndpoints } from '../runtime'
+import { useRuntime } from '../runtime'
 import { formatCurrency } from '../utils/formatters'
 import toast from 'react-hot-toast'
 import type { Payment } from '../types'
@@ -65,6 +65,7 @@ function StatusDot({ status }: { status: Payment['status'] }) {
 }
 
 const PaymentsManagement: React.FC = () => {
+  const { adminEndpoints } = useRuntime()
   const [payments, setPayments] = useState<Payment[]>([])
   const [totals, setTotals] = useState({ revenue: 0, count: 0, pending: 0, failed: 0 })
   const [loading, setLoading] = useState(true)
@@ -92,7 +93,7 @@ const PaymentsManagement: React.FC = () => {
     } finally {
       setLoading(false)
     }
-  }, [currentPage, statusFilter])
+  }, [adminEndpoints, currentPage, statusFilter])
 
   useEffect(() => {
     fetchPayments()

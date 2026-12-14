@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Building2, CalendarPlus, Loader2, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getErrorMessage } from '../modules/http'
-import { adminEndpoints } from '../runtime'
+import { useRuntime } from '../runtime'
 import type { PlatformOperator, SubscriptionStatus } from '../types'
 import { formatCurrency } from '../utils/formatters'
 import {
@@ -23,6 +23,7 @@ function StatusBadge({ status }: { status: SubscriptionStatus }) {
 }
 
 const PlatformOperatorsManagement: React.FC = () => {
+  const { adminEndpoints } = useRuntime()
   const [operators, setOperators] = useState<PlatformOperator[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -47,7 +48,7 @@ const PlatformOperatorsManagement: React.FC = () => {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [adminEndpoints])
 
   useEffect(() => {
     void fetchOperators()

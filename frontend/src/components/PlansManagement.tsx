@@ -8,7 +8,7 @@ import {
   X,
 } from 'lucide-react'
 import { getErrorMessage } from '../modules/http'
-import { adminEndpoints } from '../runtime'
+import { useRuntime } from '../runtime'
 import { formatDuration } from '../utils/formatters'
 import toast from 'react-hot-toast'
 import type { Plan, Router } from '../types'
@@ -66,6 +66,7 @@ function StatusDot({ isActive }: { isActive: boolean }) {
 }
 
 const PlansManagement: React.FC = () => {
+  const { adminEndpoints } = useRuntime()
   const [plans, setPlans] = useState<Plan[]>([])
   const [routers, setRouters] = useState<Router[]>([])
   const [loading, setLoading] = useState(true)
@@ -87,7 +88,7 @@ const PlansManagement: React.FC = () => {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [adminEndpoints])
 
   const fetchRouters = useCallback(async () => {
     setLoadingRouters(true)
@@ -99,7 +100,7 @@ const PlansManagement: React.FC = () => {
     } finally {
       setLoadingRouters(false)
     }
-  }, [])
+  }, [adminEndpoints])
 
   useEffect(() => {
     fetchPlans()
