@@ -1,5 +1,4 @@
 import { PrismaClient } from '@prisma/client';
-import { prisma as defaultPrisma } from '../database/db';
 import {
   decryptCredentials,
   encryptCredentials,
@@ -88,13 +87,50 @@ export function resolveWebhookBaseUrl(fallbackBaseUrl?: string, apiDomain?: stri
   return fallback || '';
 }
 
+export interface GatewayResolverConfig {
+  fetchFn: typeof fetch;
+  clock: () => number;
+  encryptionKey: string;
+  apiDomain?: string;
+  frontendUrl?: string;
+  bachsSuccessUrl?: string;
+  bachsCancelUrl?: string;
+  bachsPaymentMethods?: string[];
+}
+
 export class GatewayResolver {
   private readonly prisma: PrismaClient;
+  private readonly fetchFn: typeof fetch;
+  private readonly clock: () => number;
+  private readonly encryptionKey: string;
   private readonly apiDomain?: string;
+  private readonly frontendUrl?: string;
+  private readonly bachsSuccessUrl?: string;
+  private readonly bachsCancelUrl?: string;
+  private readonly bachsPaymentMethods?: string[];
 
-  constructor(prismaClient: PrismaClient = defaultPrisma, apiDomain?: string) {
+  constructor(prismaClient: PrismaClient, config: GatewayResolverConfig) {
+    if (!prismaClient) {
+      throw new Error('prismaClient is required');
+    }
+    if (typeof config?.fetchFn !== 'function') {
+      throw new Error('fetchFn is required');
+    }
+    if (typeof config?.clock !== 'function') {
+      throw new Error('clock is required');
+    }
+    if (typeof config?.encryptionKey !== 'string') {
+      throw new Error('encryptionKey is required');
+    }
     this.prisma = prismaClient;
-    this.apiDomain = apiDomain;
+    this.fetchFn = config.fetchFn;
+    this.clock = config.clock;
+    this.encryptionKey = config.encryptionKey;
+    this.apiDomain = config.apiDomain;
+    this.frontendUrl = config.frontendUrl;
+    this.bachsSuccessUrl = config.bachsSuccessUrl;
+    this.bachsCancelUrl = config.bachsCancelUrl;
+    this.bachsPaymentMethods = config.bachsPaymentMethods;
   }
 
   private buildGatewayFromConfig(
@@ -106,7 +142,12 @@ export class GatewayResolver {
       if (!secretKey) {
         throw new GatewayNotConfiguredError('Online payments not yet configured');
       }
-      return new PaystackGateway({ secretKey });
+      return new PaystackGateway({
+        secretKey,
+        fetchFn: this.fetchFn,
+        clock: this.clock,
+        callbackUrl: this.frontendUrl,
+      });
     }
 
     const apiKey = config.bachs?.apiKey?.trim() ?? '';
@@ -114,14 +155,23 @@ export class GatewayResolver {
     if (!apiKey) {
       throw new GatewayNotConfiguredError('Online payments not yet configured');
     }
-    return new BachsGateway({ apiKey, webhookSecret: webhookSecret || undefined });
+    return new BachsGateway({
+      apiKey,
+      webhookSecret: webhookSecret || undefined,
+      fetchFn: this.fetchFn,
+      clock: this.clock,
+      frontendUrl: this.frontendUrl,
+      successUrl: this.bachsSuccessUrl,
+      cancelUrl: this.bachsCancelUrl,
+      paymentMethods: this.bachsPaymentMethods,
+    });
   }
 
   private readStoredConfig(encryptedPaymentConfig?: string | null): StoredGatewayConfig | null {
     if (!encryptedPaymentConfig) {
       return null;
     }
-    return decryptCredentials<StoredGatewayConfig>(encryptedPaymentConfig);
+    return decryptCredentials<StoredGatewayConfig>(encryptedPaymentConfig, this.encryptionKey);
   }
 
   async resolveForOperator(
@@ -225,10 +275,7 @@ export class GatewayResolver {
           (provider === 'BACHS' && Boolean(config.bachs?.apiKey?.trim())))
     );
 
-    const webhookBaseUrl = resolveWebhookBaseUrl(
-      fallbackBaseUrl,
-      this.apiDomain ?? process.env.API_DOMAIN
-    );
+    const webhookBaseUrl = resolveWebhookBaseUrl(fallbackBaseUrl, this.apiDomain);
 
     return {
       operatorId,
@@ -304,7 +351,10 @@ export class GatewayResolver {
       }
     }
 
-    const encryptedPaymentConfig = encryptCredentials(nextConfig as unknown as Record<string, unknown>);
+    const encryptedPaymentConfig = encryptCredentials(
+      nextConfig as unknown as Record<string, unknown>,
+      this.encryptionKey
+    );
 
     await this.prisma.operator.update({
       where: { id: operatorId },
@@ -354,6 +404,3 @@ export class GatewayResolver {
     return gateway.testConnection();
   }
 }
-
-export const gatewayResolver = new GatewayResolver();
-export default gatewayResolver;
