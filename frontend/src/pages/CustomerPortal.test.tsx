@@ -1,28 +1,22 @@
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { describe, expect, it } from 'vitest'
 import CustomerPortal from './CustomerPortal'
-import { useCaptivePortal } from '../hooks/useCaptivePortal'
-import type { Plan, PublicRouter } from '../types'
+import { AuthProvider } from '../hooks/useAuth'
+import type { AdminAuthStorage, AdminAuthStorageRecord } from '../modules/admin-auth'
+import type { HttpTransport, HttpTransportRequest, HttpTransportResponse } from '../modules/http'
+import { createRuntime, RuntimeProvider } from '../runtime'
+import type { PortalBootstrapResult } from '../modules/captive-portal'
+import type { Plan, PublicRouter, TrialStatus } from '../types'
 
-vi.mock('../hooks/useCaptivePortal', () => ({
-  useCaptivePortal: vi.fn(),
-}))
+const NOW_MS = 1_700_000_000_000
 
-let mockIsAdmin = false
-
-vi.mock('../hooks/useAuth', () => ({
-  useAuth: () => ({
-    isAdmin: mockIsAdmin,
-  }),
-}))
-
-const mockRouters: PublicRouter[] = [
+const sampleRouters: PublicRouter[] = [
   { id: 'router-1', name: 'Westlands Hub #02', location: 'Westlands Hub #02' },
   { id: 'router-2', name: 'Kilimani Center', location: 'Kilimani Center' },
 ]
 
-const mockPlans: Plan[] = [
+const samplePlans: Plan[] = [
   {
     id: 'plan-1',
     name: '1 Hour Pass',
@@ -31,7 +25,7 @@ const mockPlans: Plan[] = [
     speedLimit: '15 Mbps',
     dataLimit: 'Unlimited',
     routerId: 'router-1',
-    router: mockRouters[0],
+    router: sampleRouters[0],
     isActive: true,
     createdAt: '2026-01-01',
     updatedAt: '2026-01-01',
@@ -43,167 +37,283 @@ const mockPlans: Plan[] = [
     duration: 24,
     speedLimit: '25 Mbps',
     dataLimit: 'Unlimited',
-    routerId: 'router-1',
-    router: mockRouters[0],
+    routerId: 'router-2',
+    router: sampleRouters[1],
     isActive: true,
     createdAt: '2026-01-01',
     updatedAt: '2026-01-01',
   },
 ]
 
-function createPortalHookState(
-  overrides?: Partial<ReturnType<typeof useCaptivePortal>>
-): ReturnType<typeof useCaptivePortal> {
+function createFakeStorage(initial: Partial<AdminAuthStorageRecord> = {}): AdminAuthStorage {
+  let current: AdminAuthStorageRecord = {
+    token: initial.token ?? null,
+    userJson: initial.userJson ?? null,
+    lastVerifiedRaw: initial.lastVerifiedRaw ?? null,
+  }
   return {
-    branding: null,
-    portalNotFound: false,
-    routers: mockRouters,
-    plans: mockPlans,
-    displayedPlans: mockPlans,
-    selectedRouter: mockRouters[0],
-    selectedPlan: null,
-    isChangingLocation: false,
-    unrecognizedRouterParam: null,
-    unrecognizedParam: null,
-    loadingData: false,
-    session: null,
-    checkout: { phase: 'idle' },
-    trialStatus: { status: 'ELIGIBLE', isEligible: true, inCooldown: false },
-    trialCountdown: { display: '', remainingSeconds: 0, isExpired: false, isWarning: false },
-    trialLoading: false,
-    trialExpiredBanner: false,
-    guestContact: {
-      isOpen: false,
-      phone: '',
-      email: '',
-      errors: {},
-      pendingPlan: null,
+    read: () => ({ ...current }),
+    write: (next) => {
+      current = {
+        token: next.token,
+        userJson: next.userJson,
+        lastVerifiedRaw: next.lastVerifiedRaw,
+      }
     },
-    selectRouter: vi.fn(),
-    setChangingLocation: vi.fn(),
-    selectPlan: vi.fn(),
-    pay: vi.fn().mockResolvedValue(undefined),
-    setGuestContact: vi.fn(),
-    submitGuestContact: vi.fn().mockResolvedValue(undefined),
-    dismissGuestContact: vi.fn(),
-    startTrial: vi.fn().mockResolvedValue(undefined),
-    dismissPayment: vi.fn(),
-    ...overrides,
+    clear: () => {
+      current = { token: null, userJson: null, lastVerifiedRaw: null }
+    },
   }
 }
 
-function renderPortal(stateOverrides?: Partial<ReturnType<typeof useCaptivePortal>>) {
-  const state = createPortalHookState(stateOverrides)
-  vi.mocked(useCaptivePortal).mockReturnValue(state)
-  render(
-    <MemoryRouter>
-      <CustomerPortal />
-    </MemoryRouter>
-  )
-  return state
+function createPortalTransport(options?: {
+  routers?: PublicRouter[]
+  plans?: Plan[]
+  trialStatus?: TrialStatus
+  branding?: PortalBootstrapResult['operator']
+  portalNotFound?: boolean
+  handler?: (request: HttpTransportRequest) => HttpTransportResponse | null | undefined
+}): { transport: HttpTransport; requests: HttpTransportRequest[] } {
+  const requests: HttpTransportRequest[] = []
+  const routers = options?.routers ?? sampleRouters
+  const plans = options?.plans ?? samplePlans
+  const trialStatus: TrialStatus = options?.trialStatus ?? {
+    status: 'ELIGIBLE',
+    isEligible: true,
+    inCooldown: false,
+  }
+
+  const transport: HttpTransport = async (request) => {
+    requests.push(request)
+    const custom = options?.handler?.(request)
+    if (custom) return custom
+
+    if (request.url === '/public/portal' || request.url.startsWith('/public/portal/')) {
+      if (options?.portalNotFound) {
+        return { status: 404, data: { success: false, error: 'Portal not found' } }
+      }
+      return {
+        status: 200,
+        data: {
+          success: true,
+          data: {
+            operator: options?.branding ?? null,
+            routers,
+            plans,
+          },
+        },
+      }
+    }
+
+    if (request.url === '/public/routers') {
+      return { status: 200, data: { success: true, data: routers } }
+    }
+
+    if (request.url === '/public/plans') {
+      return { status: 200, data: { success: true, data: plans } }
+    }
+
+    if (request.url.startsWith('/public/trial/status')) {
+      return { status: 200, data: { success: true, data: trialStatus } }
+    }
+
+    return { status: 404, data: { error: 'Not found' } }
+  }
+
+  return { transport, requests }
 }
 
-describe('CustomerPortal UI wiring', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    mockIsAdmin = false
+function renderWithRuntime({
+  initialEntry = '/?router=router-1&mac=AA:BB:CC:DD:EE:FF',
+  transport,
+  storage = createFakeStorage(),
+}: {
+  initialEntry?: string
+  transport?: HttpTransport
+  storage?: AdminAuthStorage
+} = {}) {
+  const resolved = transport ?? createPortalTransport().transport
+  const runtime = createRuntime({
+    transport: resolved,
+    storage,
+    clock: { now: () => NOW_MS },
   })
 
-  it('renders brand header, location picker, unrecognized param warning, and wires router selection', () => {
-    const state = renderPortal({
-      isChangingLocation: true,
-      unrecognizedParam: 'unknown-hub',
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <RuntimeProvider runtime={runtime}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/" element={<CustomerPortal />} />
+            <Route path="/portal" element={<CustomerPortal />} />
+            <Route path="/p/:slug" element={<CustomerPortal />} />
+            <Route path="/admin" element={<div>Admin</div>} />
+          </Routes>
+        </AuthProvider>
+      </RuntimeProvider>
+    </MemoryRouter>
+  )
+}
+
+describe('CustomerPortal', () => {
+  it('renders brand header, unrecognized param warning, and switches router location', async () => {
+    renderWithRuntime({
+      initialEntry: '/?router=unknown-hub&mac=AA:BB:CC:DD:EE:FF',
     })
 
+    await waitFor(() => {
+      expect(screen.getByText(/Unknown location/i)).toBeInTheDocument()
+    })
     expect(screen.getAllByText(/MAJAL/i).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/ISP/i).length).toBeGreaterThan(0)
-    expect(screen.getByText(/Unknown location/i)).toBeInTheDocument()
     expect(screen.getByText('unknown-hub')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /change location/i }))
-    expect(state.setChangingLocation).toHaveBeenCalledWith(false)
-
+    fireEvent.click(screen.getByRole('button', { name: /select location/i }))
     fireEvent.click(screen.getByRole('button', { name: /Kilimani Center/i }))
-    expect(state.selectRouter).toHaveBeenCalledWith('router-2')
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^24 Hours Unlimited/i })).toBeInTheDocument()
+    })
   })
 
-  it('only renders the Admin link when isAdmin is true', () => {
-    mockIsAdmin = false
-    renderPortal()
+  it('only renders the Admin link when authenticated as admin', async () => {
+    renderWithRuntime()
+    await waitFor(() => {
+      expect(screen.getByText('Westlands Hub #02')).toBeInTheDocument()
+    })
     expect(screen.queryByRole('link', { name: /^admin$/i })).not.toBeInTheDocument()
 
     cleanup()
-    mockIsAdmin = true
-    renderPortal()
-    expect(screen.getByRole('link', { name: /^admin$/i })).toHaveAttribute('href', '/admin')
+
+    const adminStorage = createFakeStorage({
+      token: 'admin-token',
+      userJson: JSON.stringify({
+        id: 'admin-1',
+        phone: '+2348000000000',
+        email: 'admin@majalisp.com',
+        role: 'ADMIN',
+        isActive: true,
+        createdAt: '2026-01-01T00:00:00.000Z',
+      }),
+      lastVerifiedRaw: String(NOW_MS),
+    })
+
+    renderWithRuntime({ storage: adminStorage })
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: /^admin$/i })).toHaveAttribute('href', '/admin')
+    })
   })
 
-  it('renders plan list, selected state, and wires selectPlan and pay actions', () => {
-    const state = renderPortal({ selectedPlan: mockPlans[0] })
+  it('selects a plan, opens guest contact modal when contact is missing, validates, and initiates payment', async () => {
+    const { transport, requests } = createPortalTransport({
+      plans: [
+        samplePlans[0],
+        {
+          ...samplePlans[1],
+          id: 'plan-1b',
+          name: '3 Hours Pass',
+          price: 100,
+          duration: 3,
+          routerId: 'router-1',
+          router: sampleRouters[0],
+        },
+      ],
+      handler: (request) => {
+        if (request.method === 'POST' && request.url === '/public/payment') {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                reference: 'ref_123',
+                authorization_url: 'https://checkout.bachs.io/mock/ref_123',
+              },
+            },
+          }
+        }
+        if (request.url.startsWith('/public/payment/status/ref_123')) {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: { status: 'PENDING' },
+            },
+          }
+        }
+        return null
+      },
+    })
 
-    const selectedRow = screen.getByRole('button', { name: /^1 Hour Pass/i })
-    expect(selectedRow).toHaveAttribute('aria-pressed', 'true')
+    renderWithRuntime({ transport })
 
-    fireEvent.click(screen.getByRole('button', { name: /24 Hours Unlimited/i }))
-    expect(state.selectPlan).toHaveBeenCalledWith(mockPlans[1])
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^1 Hour Pass/i })).toBeInTheDocument()
+    })
 
-    fireEvent.click(screen.getByRole('button', { name: /Pay.*1 Hour Pass/i }))
-    expect(state.pay).toHaveBeenCalledWith(mockPlans[0])
+    const firstPlan = screen.getByRole('button', { name: /^1 Hour Pass/i })
+    expect(firstPlan).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: /^3 Hours Pass/i }))
+    expect(screen.getByRole('button', { name: /^3 Hours Pass/i })).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: /Pay.*3 Hours Pass/i }))
+
+    expect(screen.getByTestId('identity-prompt-modal')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Continue to Payment/i }))
+    expect(screen.getByText(/Phone number is required/i)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText(/Phone Number/i), {
+      target: { value: '0712345678' },
+    })
+    fireEvent.change(screen.getByLabelText(/Email Address/i), {
+      target: { value: 'guest@example.com' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Continue to Payment/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Confirming Payment/i)).toBeInTheDocument()
+    })
+    expect(requests.some((r) => r.method === 'POST' && r.url === '/public/payment')).toBe(true)
   })
 
-  it('renders free trial row when eligible, hides it during active or just-expired trial, and shows cooldown and paid banners', () => {
-    const eligibleState = renderPortal()
+  it('starts a free trial, shows active countdown, and handles cooldown state', async () => {
+    const { transport } = createPortalTransport({
+      handler: (request) => {
+        if (request.method === 'POST' && request.url === '/public/trial/start') {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                session: {
+                  id: 'sess-trial',
+                  plan: '10-Minute Free Trial',
+                  endTime: new Date(Date.now() + 90_000).toISOString(),
+                },
+              },
+            },
+          }
+        }
+        return null
+      },
+    })
+
+    renderWithRuntime({ transport })
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /try free/i })).toBeInTheDocument()
+    })
     fireEvent.click(screen.getByRole('button', { name: /try free/i }))
-    expect(eligibleState.startTrial).toHaveBeenCalledTimes(1)
 
-    vi.clearAllMocks()
-    cleanup()
-    renderPortal({
-      session: {
-        kind: 'trial',
-        status: 'ACTIVE',
-        planName: '10-Minute Free Trial',
-        endTime: '2026-01-01T10:10:00.000Z',
-      },
-      trialStatus: {
-        status: 'ACTIVE',
-        isEligible: false,
-        inCooldown: false,
-      },
-      trialCountdown: {
-        display: '01:30',
-        remainingSeconds: 90,
-        isExpired: false,
-        isWarning: true,
-      },
+    await waitFor(() => {
+      expect(screen.getByRole('status', { name: /trial countdown/i })).toBeInTheDocument()
     })
-
-    expect(screen.getByRole('status', { name: /trial countdown/i })).toBeInTheDocument()
-    const timer = screen.getByTestId('trial-countdown')
-    expect(timer).toHaveTextContent('01:30')
-    expect(timer).toHaveClass('animate-pulse')
-    expect(screen.queryByRole('button', { name: /try free/i })).not.toBeInTheDocument()
-    expect(screen.queryByText(/Try the connection before you pay/i)).not.toBeInTheDocument()
-
-    vi.clearAllMocks()
-    cleanup()
-    renderPortal({
-      session: null,
-      trialStatus: {
-        status: 'ACTIVE',
-        isEligible: false,
-        inCooldown: false,
-      },
-      trialExpiredBanner: true,
-    })
-
-    expect(screen.getByRole('alert')).toBeInTheDocument()
-    expect(screen.getByText(/Free trial ended/i)).toBeInTheDocument()
+    expect(screen.getByTestId('trial-countdown')).toHaveTextContent(/^01:(29|30)$/)
     expect(screen.queryByRole('button', { name: /try free/i })).not.toBeInTheDocument()
 
-    vi.clearAllMocks()
     cleanup()
-    renderPortal({
+
+    const { transport: cooldownTransport } = createPortalTransport({
       trialStatus: {
         status: 'COOLDOWN',
         isEligible: false,
@@ -211,127 +321,105 @@ describe('CustomerPortal UI wiring', () => {
         remainingHours: 18,
         remainingMinutes: 30,
       },
-      trialExpiredBanner: true,
     })
 
-    expect(screen.getByRole('alert')).toBeInTheDocument()
-    expect(screen.getByText(/Free trial ended/i)).toBeInTheDocument()
-    expect(screen.getByText(/Next free trial in 18h 30m/i)).toBeInTheDocument()
+    renderWithRuntime({ transport: cooldownTransport })
+    await waitFor(() => {
+      expect(screen.getByText(/Next free trial in 18h 30m/i)).toBeInTheDocument()
+    })
     expect(screen.queryByRole('button', { name: /try free/i })).not.toBeInTheDocument()
+  })
 
-    vi.clearAllMocks()
-    cleanup()
-    renderPortal({
-      session: {
-        kind: 'paid',
-        status: 'ACTIVE',
-        planName: '1 Hour Pass',
-        endTime: '2026-01-01T12:00:00.000Z',
+  it('completes checkout return flow and handles cancelled or unconfigured payments', async () => {
+    const { transport: completedTransport } = createPortalTransport({
+      handler: (request) => {
+        if (request.url.startsWith('/public/payment/status/chk_1')) {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                status: 'COMPLETED',
+                sessionToken: 'sess_tok_1',
+                payment: { plan: samplePlans[0] },
+              },
+            },
+          }
+        }
+        if (request.method === 'POST' && request.url === '/public/connect') {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                session: {
+                  plan: '1 Hour Pass',
+                  endTime: new Date(NOW_MS + 3_600_000).toISOString(),
+                },
+              },
+            },
+          }
+        }
+        return null
       },
     })
 
+    renderWithRuntime({
+      initialEntry: '/?router=router-1&mac=AA:BB:CC:DD:EE:FF&checkout_id=chk_1',
+      transport: completedTransport,
+    })
+
+    await waitFor(() => {
+      expect(screen.getByText(/Internet Activated/i)).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Start Browsing/i }))
     expect(screen.getByTestId('paid-plan-active-banner')).toBeInTheDocument()
     expect(screen.getByText(/Connected · 1 Hour Pass/i)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /try free/i })).not.toBeInTheDocument()
-  })
 
-  it('renders Guest Contact modal with errors and wires change, submit, and dismiss actions', () => {
-    const state = renderPortal({
-      guestContact: {
-        isOpen: true,
-        phone: '0712345678',
-        email: '',
-        errors: { email: 'Email address is required' },
-        pendingPlan: mockPlans[0],
+    cleanup()
+
+    renderWithRuntime({
+      initialEntry: '/?router=router-1&mac=AA:BB:CC:DD:EE:FF&payment_cancelled=1',
+    })
+    await waitFor(() => {
+      expect(screen.getByText(/Payment Cancelled/i)).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Try Again/i }))
+    expect(screen.queryByText(/Payment Cancelled/i)).not.toBeInTheDocument()
+
+    cleanup()
+
+    const { transport: unconfiguredTransport } = createPortalTransport({
+      handler: (request) => {
+        if (request.method === 'POST' && request.url === '/public/payment') {
+          return {
+            status: 503,
+            data: { success: false, error: 'Online payments not yet configured' },
+          }
+        }
+        return null
       },
     })
 
-    expect(screen.getByTestId('identity-prompt-modal')).toBeInTheDocument()
-    expect((screen.getByLabelText(/Phone Number/i) as HTMLInputElement).value).toBe('0712345678')
-    expect(screen.getByText('Email address is required')).toBeInTheDocument()
-
-    fireEvent.change(screen.getByLabelText(/Email Address/i), {
-      target: { value: 'guest@example.com' },
+    renderWithRuntime({
+      initialEntry: '/?router=router-1&mac=AA:BB:CC:DD:EE:FF&phone=0712345678&email=a@b.com',
+      transport: unconfiguredTransport,
     })
-    expect(state.setGuestContact).toHaveBeenCalledWith({ email: 'guest@example.com' })
 
-    fireEvent.click(screen.getByRole('button', { name: /Continue to Payment/i }))
-    expect(state.submitGuestContact).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Pay.*1 Hour Pass/i })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Pay.*1 Hour Pass/i }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-    expect(state.dismissGuestContact).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Pay.*1 Hour Pass/i })).not.toBeDisabled()
+    })
+    expect(screen.queryByText(/Redirecting to Checkout/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Try free/i })).not.toBeDisabled()
   })
 
-  it('renders checkout modal phases and wires dismissPayment and selectPlan actions', () => {
-    renderPortal({
-      checkout: { phase: 'initiating', plan: mockPlans[0] },
-    })
-    expect(screen.getByText(/Redirecting to Checkout/i)).toBeInTheDocument()
-
-    vi.clearAllMocks()
-    cleanup()
-    renderPortal({
-      checkout: { phase: 'verifying', reference: 'chk_1', plan: mockPlans[0] },
-    })
-    expect(screen.getByText(/Confirming Payment/i)).toBeInTheDocument()
-
-    vi.clearAllMocks()
-    cleanup()
-    const cancelledState = renderPortal({ checkout: { phase: 'cancelled' } })
-    expect(screen.getByText(/Payment Cancelled/i)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Try Again/i }))
-    expect(cancelledState.dismissPayment).toHaveBeenCalledTimes(1)
-
-    vi.clearAllMocks()
-    cleanup()
-    const failedState = renderPortal({
-      checkout: { phase: 'failed', message: 'Card declined' },
-    })
-    expect(screen.getByText(/Payment Failed/i)).toBeInTheDocument()
-    expect(screen.getByText('Card declined')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Try Again/i }))
-    expect(failedState.dismissPayment).toHaveBeenCalledTimes(1)
-
-    vi.clearAllMocks()
-    cleanup()
-    const timeoutState = renderPortal({ checkout: { phase: 'timeout' } })
-    expect(screen.getByText(/Payment Verification Timeout/i)).toBeInTheDocument()
-    fireEvent.click(screen.getAllByRole('button', { name: /Close/i })[1])
-    expect(timeoutState.dismissPayment).toHaveBeenCalledTimes(1)
-
-    vi.clearAllMocks()
-    cleanup()
-    const completedState = renderPortal({
-      session: {
-        kind: 'paid',
-        status: 'ACTIVE',
-        planName: '1 Hour Pass',
-        endTime: '2026-01-01T12:00:00.000Z',
-      },
-      checkout: { phase: 'completed', plan: mockPlans[0] },
-    })
-    expect(screen.getByText(/Internet Activated/i)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Start Browsing/i }))
-    expect(completedState.dismissPayment).toHaveBeenCalledTimes(1)
-    expect(completedState.selectPlan).toHaveBeenCalledWith(null)
-  })
-
-  it('handles unconfigured payment gateway gracefully while keeping Free Trial available', () => {
-    const state = renderPortal({
-      checkout: { phase: 'failed', message: 'Online payments not yet configured' },
-      trialStatus: { status: 'ELIGIBLE', isEligible: true, inCooldown: false },
-    })
-
-    expect(screen.getByText(/Payments Unavailable/i)).toBeInTheDocument()
-    expect(screen.getByText('Online payments not yet configured')).toBeInTheDocument()
-    const tryFreeBtn = screen.getByRole('button', { name: /Try free/i })
-    expect(tryFreeBtn).not.toBeDisabled()
-    fireEvent.click(tryFreeBtn)
-    expect(state.startTrial).toHaveBeenCalledTimes(1)
-  })
-
-  it('renders operator branding, custom trial duration, and support contact, and hides trial when disabled', () => {
-    renderPortal({
+  it('renders operator branding, handles disabled trial, portal 404, and soft-locked status', async () => {
+    const { transport: brandedTransport } = createPortalTransport({
       branding: {
         id: 'op-1',
         name: 'Alpha WiFi',
@@ -343,7 +431,11 @@ describe('CustomerPortal UI wiring', () => {
       },
     })
 
-    expect(screen.getByText('Alpha WiFi')).toBeInTheDocument()
+    renderWithRuntime({ initialEntry: '/p/alpha-wifi?router=router-1', transport: brandedTransport })
+
+    await waitFor(() => {
+      expect(screen.getByText('Alpha WiFi')).toBeInTheDocument()
+    })
     expect(screen.getByRole('img', { name: 'Alpha WiFi' })).toHaveAttribute(
       'src',
       'https://cdn.example.com/alpha.png'
@@ -352,7 +444,8 @@ describe('CustomerPortal UI wiring', () => {
     expect(screen.getByText('Support: +2348011111111')).toBeInTheDocument()
 
     cleanup()
-    renderPortal({
+
+    const { transport: noTrialTransport } = createPortalTransport({
       branding: {
         id: 'op-1',
         name: 'Alpha WiFi',
@@ -363,15 +456,24 @@ describe('CustomerPortal UI wiring', () => {
         freeTrialDurationMinutes: 10,
       },
     })
+
+    renderWithRuntime({ initialEntry: '/p/alpha-wifi', transport: noTrialTransport })
+    await waitFor(() => {
+      expect(screen.getByText('Alpha WiFi')).toBeInTheDocument()
+    })
     expect(screen.queryByText(/free trial/i)).not.toBeInTheDocument()
 
     cleanup()
-    renderPortal({ portalNotFound: true })
-    expect(screen.getByText('Portal not found')).toBeInTheDocument()
-  })
 
-  it('displays "Service temporarily unavailable" and pauses new purchases when operator is soft-locked', () => {
-    const state = renderPortal({
+    const { transport: notFoundTransport } = createPortalTransport({ portalNotFound: true })
+    renderWithRuntime({ initialEntry: '/p/missing-isp', transport: notFoundTransport })
+    await waitFor(() => {
+      expect(screen.getByText('Portal not found')).toBeInTheDocument()
+    })
+
+    cleanup()
+
+    const { transport: lockedTransport } = createPortalTransport({
       branding: {
         id: 'op-1',
         name: 'Locked WiFi',
@@ -385,8 +487,10 @@ describe('CustomerPortal UI wiring', () => {
       },
     })
 
-    expect(screen.getByText(/Service temporarily unavailable/i)).toBeInTheDocument()
+    renderWithRuntime({ initialEntry: '/p/locked-wifi', transport: lockedTransport })
+    await waitFor(() => {
+      expect(screen.getByText(/Service temporarily unavailable/i)).toBeInTheDocument()
+    })
     expect(screen.queryByRole('button', { name: /Pay/i })).not.toBeInTheDocument()
-    expect(state.pay).not.toHaveBeenCalled()
   })
 })

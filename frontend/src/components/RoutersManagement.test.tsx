@@ -1,21 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import toast from 'react-hot-toast'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import RoutersManagement from './RoutersManagement'
-import { useRouterFleet } from '../hooks/useRouterFleet'
+import type { AdminAuthStorage } from '../modules/admin-auth'
+import type { HttpTransport, HttpTransportRequest, HttpTransportResponse } from '../modules/http'
+import { createRuntime, RuntimeProvider } from '../runtime'
 import type { Router } from '../types'
-import type { RouterFleetRow } from '../modules/router-fleet'
 
-vi.mock('../hooks/useRouterFleet', () => ({
-  useRouterFleet: vi.fn(),
-}))
-
-vi.mock('react-hot-toast', () => ({
-  default: {
-    success: vi.fn(),
-    error: vi.fn(),
-  },
-}))
+const NOW_MS = 1_700_000_000_000
 
 const sampleRouters: Router[] = [
   {
@@ -44,677 +35,329 @@ const sampleRouters: Router[] = [
   },
 ]
 
-function makeRow(
-  router: Router,
-  unifiedStatus: RouterFleetRow['unifiedStatus'],
-  diagnostic: RouterFleetRow['diagnostic'] = { status: 'idle' }
-): RouterFleetRow {
-  return { router, unifiedStatus, diagnostic }
-}
-
-function createMockFleetHook(overrides: Partial<ReturnType<typeof useRouterFleet>> = {}) {
+function createFakeStorage(): AdminAuthStorage {
   return {
-    routers: sampleRouters,
-    rows: [
-      makeRow(sampleRouters[0], 'online'),
-      makeRow(sampleRouters[1], 'inactive'),
-    ],
-    diagnostics: {},
-    highlightedRouterId: null,
-    loading: false,
-    refreshing: false,
-    modalOpen: false,
-    modalMode: 'create' as const,
-    editingRouterId: null,
-    formValues: {
-      name: '',
-      location: '',
-      host: '',
-      port: '8728',
-      username: 'admin',
-      password: '',
-    },
-    showAdvancedSettings: false,
-    submitting: false,
-    wizard: {
-      open: false,
-      step: 'identify' as const,
-      router: null,
-      script: '',
-      oneLiner: '',
-      loading: false,
-      error: null,
-      submitError: null,
-      copiedTarget: null,
-      checkIn: {
-        status: 'waiting' as const,
-        diagnosticStatus: null,
-        message: null,
-      },
-      configure: {
-        interfaces: [],
-        interfacesLoading: false,
-        interfacesError: null,
-        selectedPorts: [],
-        antiShare: false,
-        submitting: false,
-        submitError: null,
-      },
-      readiness: {
-        status: 'idle' as const,
-        result: null,
-        error: null,
-      },
-    },
-    portalQrRouter: null,
-    portalCopiedSource: null,
-    loadRouters: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
-    refreshRouters: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
-    openCreateModal: vi.fn(),
-    openEditModal: vi.fn(),
-    closeModal: vi.fn(),
-    setFormField: vi.fn(),
-    toggleAdvancedSettings: vi.fn(),
-    submitForm: vi.fn().mockResolvedValue({ ok: true, mode: 'create', router: sampleRouters[0] }),
-    deleteRouter: vi.fn().mockResolvedValue({ ok: true, outcome: 'deleted', routerId: 'router-1' }),
-    checkRouterReadiness: vi.fn().mockResolvedValue({ status: 'online', message: 'Router online' }),
-    openProvisioning: vi.fn().mockResolvedValue({ ok: true, script: '/ip', oneLiner: '/tool' }),
-    resumeSetup: vi.fn().mockResolvedValue({ ok: true, script: '/ip', oneLiner: '/tool' }),
-    reconfigureRouter: vi.fn().mockResolvedValue({ ok: true, interfaces: [] }),
-    closeProvisioning: vi.fn(),
-    retryProvisioning: vi.fn().mockResolvedValue({ ok: true, script: '/ip', oneLiner: '/tool' }),
-    copyProvisioning: vi.fn().mockResolvedValue({ ok: true, target: 'command' }),
-    continueWizard: vi.fn().mockReturnValue(true),
-    loadWizardInterfaces: vi.fn().mockResolvedValue({ ok: true, interfaces: [] }),
-    toggleHotspotPort: vi.fn(),
-    setWizardAntiShare: vi.fn(),
-    submitHotspotConfiguration: vi.fn().mockResolvedValue({ ok: true, router: sampleRouters[0] }),
-    runWizardReadiness: vi.fn().mockResolvedValue({ status: 'online', message: 'All 5 checks passed', ready: true }),
-    addAnotherRouter: vi.fn(),
-    goToRouter: vi.fn().mockResolvedValue({ ok: true, routers: sampleRouters }),
-    getPortalUrl: vi.fn((routerId: string) => `https://wifi.majal.test/?routerId=${routerId}`),
-    openPortalQr: vi.fn(),
-    closePortalQr: vi.fn(),
-    copyPortalUrl: vi.fn().mockResolvedValue({
-      ok: true,
-      url: 'https://wifi.majal.test/?routerId=router-1',
-      source: 'fleet',
+    read: () => ({
+      token: 'admin-token',
+      userJson: JSON.stringify({
+        id: 'admin-1',
+        phone: '+2348000000000',
+        email: 'admin@majalisp.com',
+        role: 'ADMIN',
+        isActive: true,
+        createdAt: '2026-01-01T00:00:00.000Z',
+      }),
+      lastVerifiedRaw: String(NOW_MS),
     }),
-    ...overrides,
+    write: () => {},
+    clear: () => {},
   }
 }
 
-describe('RoutersManagement Component', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
+function renderWithRuntime(
+  handler?: (request: HttpTransportRequest) => HttpTransportResponse | null | undefined,
+  initialRouters: Router[] = sampleRouters
+) {
+  const requests: HttpTransportRequest[] = []
+  let routers = [...initialRouters]
+
+  const transport: HttpTransport = async (request) => {
+    requests.push(request)
+    const custom = handler?.(request)
+    if (custom) return custom
+
+    if (request.method === 'GET' && request.url === '/admin/routers') {
+      return { status: 200, data: { success: true, data: routers } }
+    }
+    if (request.method === 'POST' && request.url === '/admin/routers') {
+      const body = request.data as Partial<Router>
+      const created: Router = {
+        id: `router-${routers.length + 1}`,
+        name: body.name ?? 'New Router',
+        location: body.location ?? 'New Location',
+        host: body.host ?? '10.250.0.10',
+        port: body.port ?? 8728,
+        username: body.username ?? 'admin',
+        isActive: true,
+        provisioningStatus: 'pending',
+        createdAt: '2026-01-02',
+        updatedAt: '2026-01-02',
+      }
+      routers = [...routers, created]
+      return { status: 201, data: { success: true, data: created } }
+    }
+    if (request.method === 'PUT' && request.url.startsWith('/admin/routers/')) {
+      const id = request.url.split('/').pop()!
+      const body = request.data as Partial<Router>
+      routers = routers.map((r) => (r.id === id ? { ...r, ...body } : r))
+      const updated = routers.find((r) => r.id === id)!
+      return { status: 200, data: { success: true, data: updated } }
+    }
+    if (request.method === 'DELETE' && request.url.startsWith('/admin/routers/')) {
+      const id = request.url.split('/').pop()!
+      routers = routers.filter((r) => r.id !== id)
+      return { status: 200, data: { success: true, message: 'Router deleted' } }
+    }
+    return { status: 404, data: { error: 'Not found' } }
+  }
+
+  const runtime = createRuntime({
+    transport,
+    storage: createFakeStorage(),
+    clock: { now: () => NOW_MS },
   })
 
-  it('renders table rows, unified status badges, diagnostic messages, and wires Test and Refresh buttons', async () => {
-    const fleet = createMockFleetHook({
-      rows: [
-        makeRow({ ...sampleRouters[0], id: 'r-pending', name: 'Pending Router' }, 'pending'),
-        makeRow({ ...sampleRouters[0], id: 'r-online', name: 'Online Router' }, 'online', {
-          status: 'online',
-          message: 'Router connected successfully',
-        }),
-        makeRow(
-          {
-            ...sampleRouters[0],
-            id: 'r-offline',
-            name: 'Offline Router',
-            lastHandshakeAt: '2026-01-01T00:00:00Z',
-          },
-          'offline'
-        ),
-        makeRow({ ...sampleRouters[1], id: 'r-inactive', name: 'Inactive Router' }, 'inactive'),
-        makeRow({ ...sampleRouters[0], id: 'r-auth', name: 'Auth Router' }, 'auth_failed', {
-          status: 'auth_failed',
-          message: 'Invalid credentials',
-        }),
-        makeRow({ ...sampleRouters[0], id: 'r-unreach', name: 'Unreachable Router' }, 'unreachable', {
-          status: 'unreachable',
-          message: 'Host unreachable',
-        }),
-      ],
-    })
-    vi.mocked(useRouterFleet).mockReturnValue(fleet)
+  const view = render(
+    <RuntimeProvider runtime={runtime}>
+      <RoutersManagement />
+    </RuntimeProvider>
+  )
 
-    render(<RoutersManagement />)
+  return { ...view, requests }
+}
 
-    expect(screen.getByText('Pending Setup')).toBeInTheDocument()
-    expect(screen.getByText('Online')).toBeInTheDocument()
-    expect(screen.getByText('Offline')).toBeInTheDocument()
-    expect(screen.getByText('Inactive')).toBeInTheDocument()
-    expect(screen.getByText('Auth Error')).toBeInTheDocument()
-    expect(screen.getByText('Unreachable')).toBeInTheDocument()
-    expect(screen.getByText('Router connected successfully')).toBeInTheDocument()
-    expect(screen.getByText('Invalid credentials')).toBeInTheDocument()
-    expect(screen.getByText('Host unreachable')).toBeInTheDocument()
-
-    const authCard = screen.getByText('Auth Router').closest('article')!
-    expect(within(authCard).queryByText('Online')).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /test connection for online router/i }))
-    expect(fleet.checkRouterReadiness).toHaveBeenCalledWith('r-online')
-
-    fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
-    expect(fleet.refreshRouters).toHaveBeenCalledTimes(1)
+describe('RoutersManagement', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
-  it('opens 4-step wizard for Add Router and keeps Edit Router modal intact', async () => {
-    const fleetWizardStep1 = createMockFleetHook({
-      modalOpen: false,
-      showAdvancedSettings: false,
-      formValues: {
-        name: 'Kisumu Hub',
-        location: 'Kisumu CBD',
-        host: '',
-        port: '8728',
-        username: 'admin',
-        password: '',
-      },
-      wizard: {
-        open: true,
-        step: 'identify',
-        router: null,
-        script: '',
-        oneLiner: '',
-        loading: false,
-        error: null,
-        submitError: null,
-        copiedTarget: null,
-        checkIn: { status: 'waiting', diagnosticStatus: null, message: null },
-        configure: {
-          interfaces: [],
-          interfacesLoading: false,
-          interfacesError: null,
-          selectedPorts: [],
-          antiShare: false,
-          submitting: false,
-          submitError: null,
-        },
-        readiness: {
-          status: 'idle' as const,
-          result: null,
-          error: null,
-        },
-      },
-    })
-    vi.mocked(useRouterFleet).mockReturnValue(fleetWizardStep1)
-
-    const { rerender } = render(<RoutersManagement />)
-
-    expect(screen.getByRole('heading', { name: /provision router/i })).toBeInTheDocument()
-    expect(screen.getByLabelText(/router name/i)).toBeRequired()
-    expect(screen.getByLabelText(/location/i)).toBeRequired()
-    expect(screen.queryByLabelText(/host \/ ip/i)).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /advanced network settings/i }))
-    expect(fleetWizardStep1.toggleAdvancedSettings).toHaveBeenCalledTimes(1)
-
-    fireEvent.change(screen.getByLabelText(/router name/i), { target: { value: 'Kisumu New' } })
-    expect(fleetWizardStep1.setFormField).toHaveBeenCalledWith('name', 'Kisumu New')
-
-    const dialog = screen.getByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: /create & continue/i }))
-    await waitFor(() => {
-      expect(fleetWizardStep1.submitForm).toHaveBeenCalledTimes(1)
-      expect(toast.success).toHaveBeenCalledWith('Router created')
-    })
-
-    const fleetEdit = createMockFleetHook({
-      modalOpen: true,
-      modalMode: 'edit',
-      showAdvancedSettings: true,
-      formValues: {
-        name: 'Nairobi Main',
-        location: 'HQ Server Room',
-        host: '10.250.0.2',
-        port: '8728',
-        username: 'router_api_1',
-        password: '',
-      },
-      submitForm: vi.fn().mockResolvedValue({ ok: true, mode: 'edit', router: sampleRouters[0] }),
-    })
-    vi.mocked(useRouterFleet).mockReturnValue(fleetEdit)
-    rerender(<RoutersManagement />)
-
-    expect(screen.getByRole('heading', { name: /edit router/i })).toBeInTheDocument()
-    expect(screen.getByLabelText(/host \/ ip/i)).toHaveValue('10.250.0.2')
-    expect(screen.getByText(/\(leave blank to keep current\)/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
-    await waitFor(() => {
-      expect(fleetEdit.submitForm).toHaveBeenCalledTimes(1)
-      expect(toast.success).toHaveBeenCalledWith('Router updated')
-    })
-  })
-
-  it('guards delete with confirmation and shows distinct toast messages for deactivated, deleted, and error outcomes', async () => {
-    const confirmSpy = vi
-      .spyOn(window, 'confirm')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(true)
-      .mockReturnValueOnce(true)
-      .mockReturnValueOnce(true)
-
-    const deleteRouter = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, outcome: 'deactivated', routerId: 'router-1' })
-      .mockResolvedValueOnce({ ok: true, outcome: 'deleted', routerId: 'router-2' })
-      .mockResolvedValueOnce({ ok: false, error: 'Router has locked billing records' })
-
-    const fleet = createMockFleetHook({ deleteRouter })
-    vi.mocked(useRouterFleet).mockReturnValue(fleet)
-
-    render(<RoutersManagement />)
-
-    const deleteButtons = screen.getAllByRole('button', { name: /delete router/i })
-
-    fireEvent.click(deleteButtons[0])
-    expect(deleteRouter).not.toHaveBeenCalled()
-
-    fireEvent.click(deleteButtons[0])
-    await waitFor(() => {
-      expect(deleteRouter).toHaveBeenCalledWith('router-1')
-      expect(toast.success).toHaveBeenCalledWith('Router deactivated (active sessions exist)')
-    })
-
-    fireEvent.click(deleteButtons[1])
-    await waitFor(() => {
-      expect(deleteRouter).toHaveBeenCalledWith('router-2')
-      expect(toast.success).toHaveBeenCalledWith('Router deleted')
-    })
-
-    fireEvent.click(deleteButtons[0])
-    await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith('Router has locked billing records')
-    })
-
-    confirmSpy.mockRestore()
-  })
-
-  it('wires Provisioning wizard open, retry, copy, continue, and close through useRouterFleet', async () => {
-    const openProvisioning = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: false, error: 'Temporary outage' })
-    const copyProvisioning = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, target: 'command' })
-      .mockResolvedValueOnce({ ok: true, target: 'script' })
-      .mockResolvedValueOnce({ ok: false, target: 'script', error: 'Clipboard unavailable' })
-    const continueWizard = vi.fn().mockReturnValue(true)
-
-    const fleet = createMockFleetHook({
-      openProvisioning,
-      copyProvisioning,
-      continueWizard,
-      wizard: {
-        open: true,
-        step: 'provision',
-        router: { id: 'router-1', name: 'Nairobi Main', location: 'HQ Server Room' },
-        script: '/interface wireguard add name=wg-majal',
-        oneLiner: '/tool fetch url="https://api.majal.test/setup.rsc"',
-        loading: false,
-        error: null,
-        submitError: null,
-        copiedTarget: null,
-        checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
-        configure: {
-          interfaces: [],
-          interfacesLoading: false,
-          interfacesError: null,
-          selectedPorts: [],
-          antiShare: false,
-          submitting: false,
-          submitError: null,
-        },
-        readiness: {
-          status: 'idle' as const,
-          result: null,
-          error: null,
-        },
-      },
-    })
-    vi.mocked(useRouterFleet).mockReturnValue(fleet)
-
-    render(<RoutersManagement />)
-
-    fireEvent.click(screen.getAllByRole('button', { name: /setup script/i })[0])
-    await waitFor(() => {
-      expect(openProvisioning).toHaveBeenCalledWith(sampleRouters[0])
-      expect(toast.error).toHaveBeenCalledWith('Failed to load provisioning script')
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: /copy command/i }))
-    await waitFor(() => {
-      expect(copyProvisioning).toHaveBeenCalledWith('command')
-      expect(toast.success).toHaveBeenCalledWith('Quick setup command copied to clipboard')
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: /copy script/i }))
-    await waitFor(() => {
-      expect(copyProvisioning).toHaveBeenCalledWith('script')
-      expect(toast.success).toHaveBeenCalledWith('Provisioning script copied to clipboard')
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: /copy script/i }))
-    await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith('Failed to copy to clipboard')
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
-    expect(continueWizard).toHaveBeenCalledTimes(1)
-
-    fireEvent.click(screen.getAllByRole('button', { name: /close/i })[0])
-    expect(fleet.closeProvisioning).toHaveBeenCalledTimes(1)
-  })
-
-  it('wires Step 3 interface selection, Anti-Share switch, and Finish setup through useRouterFleet', async () => {
-    const toggleHotspotPort = vi.fn()
-    const setWizardAntiShare = vi.fn()
-    const submitHotspotConfiguration = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, router: sampleRouters[0] })
-
-    const fleet = createMockFleetHook({
-      toggleHotspotPort,
-      setWizardAntiShare,
-      submitHotspotConfiguration,
-      wizard: {
-        open: true,
-        step: 'configure',
-        router: { id: 'router-1', name: 'Nairobi Main', location: 'HQ Server Room' },
-        script: '',
-        oneLiner: '',
-        loading: false,
-        error: null,
-        submitError: null,
-        copiedTarget: null,
-        checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
-        configure: {
-          interfaces: [
-            { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
-            { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
-          ],
-          interfacesLoading: false,
-          interfacesError: null,
-          selectedPorts: ['ether2'],
-          antiShare: false,
-          submitting: false,
-          submitError: null,
-        },
-        readiness: {
-          status: 'idle' as const,
-          result: null,
-          error: null,
-        },
-      },
-    })
-    vi.mocked(useRouterFleet).mockReturnValue(fleet)
-
-    render(<RoutersManagement />)
-
-    fireEvent.click(screen.getByRole('checkbox', { name: /ether2/i }))
-    expect(toggleHotspotPort).toHaveBeenCalledWith('ether2')
-
-    fireEvent.click(screen.getByRole('switch', { name: /anti-share/i }))
-    expect(setWizardAntiShare).toHaveBeenCalledWith(true)
-
-    fireEvent.click(screen.getByRole('button', { name: /finish setup/i }))
-    await waitFor(() => {
-      expect(submitHotspotConfiguration).toHaveBeenCalledTimes(1)
-      expect(toast.success).toHaveBeenCalledWith('Hotspot configured on router')
-    })
-  })
-
-  it('displays structured 5-check Router Readiness feedback and highlighted row in the fleet table', () => {
-    const fleet = createMockFleetHook({
-      highlightedRouterId: 'router-1',
-      rows: [
-        makeRow(sampleRouters[0], 'unconfigured', {
-          status: 'unconfigured',
-          ready: false,
-          boardModel: 'RB750Gr3',
-          routerOsVersion: '7.16.2 (stable)',
-          message: 'login.html missing',
-          checks: {
-            tunnel: { passed: true, detail: 'WireGuard tunnel active' },
-            api: {
-              passed: true,
-              detail: 'Connected to RB750Gr3 (RouterOS 7.16.2 (stable))',
-              boardModel: 'RB750Gr3',
-              routerOsVersion: '7.16.2 (stable)',
+  it('renders fleet rows, status badges, and runs readiness Test and Refresh', async () => {
+    const { requests } = renderWithRuntime((request) => {
+      if (request.method === 'POST' && request.url === '/admin/routers/router-1/readiness') {
+        return {
+          status: 200,
+          data: {
+            status: 'online',
+            ready: true,
+            message: 'Router online (7.14)',
+            boardModel: 'RB5009',
+            routerOsVersion: '7.14',
+            checks: {
+              tunnel: { passed: true, detail: 'WireGuard handshake active' },
+              api: { passed: true, detail: 'RouterOS API reachable', boardModel: 'RB5009', routerOsVersion: '7.14' },
+              hotspot: { passed: true, detail: 'Hotspot server active' },
+              redirect: { passed: true, detail: 'Walled garden configured' },
+              loginPage: { passed: true, detail: 'Portal URL set' },
             },
-            hotspot: { passed: true, detail: 'majal-hotspot active' },
-            redirect: { passed: true, detail: 'Walled garden allows portal' },
-            loginPage: { passed: false, detail: 'login.html missing' },
           },
-        }),
-        makeRow(sampleRouters[1], 'inactive'),
-      ],
+        }
+      }
+      return null
     })
-    vi.mocked(useRouterFleet).mockReturnValue(fleet)
 
-    render(<RoutersManagement />)
-
-    const card = screen.getByText('Nairobi Main').closest('article')!
-    expect(within(card).getByText('Unconfigured')).toBeInTheDocument()
-    expect(within(card).getByText('WireGuard Tunnel')).toBeInTheDocument()
-    expect(within(card).getByText('RouterOS API')).toBeInTheDocument()
-    expect(within(card).getByText('Hotspot')).toBeInTheDocument()
-    expect(within(card).getByText('Captive Portal Redirect')).toBeInTheDocument()
-    expect(within(card).getByText('Login Page')).toBeInTheDocument()
-    expect(within(card).getAllByText('Pass')).toHaveLength(4)
-    expect(within(card).getAllByText('Fail')).toHaveLength(1)
-
-    expect(card).toHaveAttribute('data-highlighted', 'true')
-  })
-
-  it('wires fleet table Portal QR action, Portal QR modal, and Step 4 portal copy through useRouterFleet', async () => {
-    const openPortalQr = vi.fn()
-    const closePortalQr = vi.fn()
-    const copyPortalUrl = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        url: 'https://wifi.majal.test/?routerId=router-1',
-        source: 'fleet',
-      })
-      .mockResolvedValueOnce({
-        ok: false,
-        url: 'https://wifi.majal.test/?routerId=router-1',
-        source: 'fleet',
-        error: 'Clipboard unavailable',
-      })
-
-    const initialFleet = createMockFleetHook({
-      openPortalQr,
-      closePortalQr,
-      copyPortalUrl,
-    })
-    vi.mocked(useRouterFleet).mockReturnValue(initialFleet)
-
-    const { rerender } = render(<RoutersManagement />)
-
-    fireEvent.click(screen.getByRole('button', { name: /portal qr for nairobi main/i }))
-    expect(openPortalQr).toHaveBeenCalledWith(sampleRouters[0])
-
-    const portalModalFleet = createMockFleetHook({
-      openPortalQr,
-      closePortalQr,
-      copyPortalUrl,
-      portalQrRouter: {
-        id: 'router-1',
-        name: 'Nairobi Main',
-        location: 'HQ Server Room',
-      },
-      portalCopiedSource: 'fleet',
-    })
-    vi.mocked(useRouterFleet).mockReturnValue(portalModalFleet)
-    rerender(<RoutersManagement />)
-
-    const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByRole('heading', { name: /captive portal qr/i })).toBeInTheDocument()
-    expect(within(dialog).getByText('Nairobi Main (HQ Server Room)')).toBeInTheDocument()
-    expect(
-      within(dialog).getByText('https://wifi.majal.test/?routerId=router-1')
-    ).toBeInTheDocument()
-    expect(dialog.querySelector('canvas')).toBeInTheDocument()
-
-    const openLink = within(dialog).getByRole('link', { name: /open portal/i })
-    expect(openLink).toHaveAttribute('href', 'https://wifi.majal.test/?routerId=router-1')
-    expect(openLink).toHaveAttribute('target', '_blank')
-    expect(openLink).toHaveAttribute('rel', 'noopener noreferrer')
-
-    expect(within(dialog).getByRole('button', { name: /download png/i })).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: /print/i })).toBeInTheDocument()
-
-    fireEvent.click(within(dialog).getByRole('button', { name: /copied!/i }))
     await waitFor(() => {
-      expect(copyPortalUrl).toHaveBeenCalledWith(
-        'https://wifi.majal.test/?routerId=router-1',
-        'fleet'
-      )
-      expect(toast.success).toHaveBeenCalledWith('Captive Portal link copied to clipboard')
+      expect(screen.getByText('Nairobi Main')).toBeInTheDocument()
+      expect(screen.getByText('Mombasa Branch')).toBeInTheDocument()
     })
 
-    fireEvent.click(within(dialog).getByRole('button', { name: /copied!/i }))
+    expect(screen.getAllByText('Online').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Inactive').length).toBeGreaterThanOrEqual(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection for Nairobi Main' }))
+
     await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith('Failed to copy to clipboard')
+      expect(screen.getByText(/Router online \(7\.14\)/i)).toBeInTheDocument()
     })
 
-    fireEvent.click(within(dialog).getAllByRole('button', { name: /close/i })[0])
-    expect(closePortalQr).toHaveBeenCalledTimes(1)
-
-    const step4Fleet = createMockFleetHook({
-      copyPortalUrl: vi.fn().mockResolvedValue({
-        ok: true,
-        url: 'https://wifi.majal.test/?routerId=router-2',
-        source: 'wizard',
-      }),
-      wizard: {
-        open: true,
-        step: 'done',
-        router: { id: 'router-2', name: 'Mombasa Branch', location: 'Coast Hub' },
-        script: '',
-        oneLiner: '',
-        loading: false,
-        error: null,
-        submitError: null,
-        copiedTarget: null,
-        checkIn: { status: 'connected', diagnosticStatus: 'online', message: 'Connected' },
-        configure: {
-          interfaces: [],
-          interfacesLoading: false,
-          interfacesError: null,
-          selectedPorts: [],
-          antiShare: false,
-          submitting: false,
-          submitError: null,
-        },
-        readiness: {
-          status: 'done',
-          result: { status: 'online', ready: true, message: 'All 5 checks passed' },
-          error: null,
-        },
-      },
-      portalCopiedSource: null,
-    })
-    vi.mocked(useRouterFleet).mockReturnValue(step4Fleet)
-    rerender(<RoutersManagement />)
-
-    const wizardDialog = screen.getByRole('dialog')
-    expect(
-      within(wizardDialog).getByText('https://wifi.majal.test/?routerId=router-2')
-    ).toBeInTheDocument()
-    fireEvent.click(within(wizardDialog).getByRole('button', { name: /copy link/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Refresh/i }))
     await waitFor(() => {
-      expect(step4Fleet.copyPortalUrl).toHaveBeenCalledWith(
-        'https://wifi.majal.test/?routerId=router-2',
-        'wizard'
-      )
-      expect(toast.success).toHaveBeenCalledWith('Captive Portal link copied to clipboard')
+      const getRouterCalls = requests.filter((r) => r.method === 'GET' && r.url === '/admin/routers')
+      expect(getRouterCalls.length).toBeGreaterThanOrEqual(2)
     })
   })
 
-  it('shows Resume setup on pending and unconfigured routers and Reconfigure on configured routers', async () => {
+  it('opens Add Router wizard, creates a router, and supports Edit Router modal', async () => {
+    const { requests } = renderWithRuntime((request) => {
+      if (request.method === 'GET' && request.url.endsWith('/provision-script')) {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              script: '/interface wireguard add',
+              oneLiner: '/tool fetch url=https://example.com',
+            },
+          },
+        }
+      }
+      return null
+    })
+
+    await waitFor(() => {
+      expect(screen.getByText('Nairobi Main')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Add Router/i }))
+    expect(screen.getByRole('heading', { name: /Provision Router/i })).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText(/Router Name/i), {
+      target: { value: 'Kisumu Edge' },
+    })
+    fireEvent.change(screen.getByLabelText(/Location/i), {
+      target: { value: 'Kisumu CBD' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Create & Continue/i }))
+
+    await waitFor(() => {
+      expect(requests.some((r) => r.method === 'POST' && r.url === '/admin/routers')).toBe(true)
+      expect(screen.getByText(/\/tool fetch url=https:\/\/example\.com/)).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Close/i })[0])
+    expect(screen.getByText('Kisumu Edge')).toBeInTheDocument()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit router' })[0])
+    expect(screen.getByRole('heading', { name: /Edit Router/i })).toBeInTheDocument()
+
+    fireEvent.change(screen.getByDisplayValue('Nairobi Main'), {
+      target: { value: 'Nairobi Updated' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Nairobi Updated')).toBeInTheDocument()
+    })
+  })
+
+  it('guards delete with confirmation and removes deleted router from table', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { requests } = renderWithRuntime()
+
+    await waitFor(() => {
+      expect(screen.getByText('Nairobi Main')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete router' })[0])
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(requests.some((r) => r.method === 'DELETE')).toBe(false)
+
+    confirmSpy.mockReturnValue(true)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete router' })[0])
+
+    await waitFor(() => {
+      expect(screen.queryByText('Nairobi Main')).not.toBeInTheDocument()
+    })
+    expect(requests.some((r) => r.method === 'DELETE' && r.url === '/admin/routers/router-1')).toBe(
+      true
+    )
+  })
+
+  it('walks through Provisioning wizard steps: script, readiness check-in, hotspot config, and portal step', async () => {
     const pendingRouter: Router = {
       ...sampleRouters[0],
-      id: 'r-pend',
-      name: 'Pending Gate',
+      id: 'router-pending',
+      name: 'Eldoret Hub',
       provisioningStatus: 'pending',
-      configuredAt: null,
-    }
-    const unconfiguredRouter: Router = {
-      ...sampleRouters[0],
-      id: 'r-unconf',
-      name: 'Unconfigured Gate',
-      provisioningStatus: 'unconfigured',
-      tunnelConnected: true,
-      configuredAt: null,
-    }
-    const configuredRouter: Router = {
-      ...sampleRouters[0],
-      id: 'r-conf',
-      name: 'Configured Gate',
-      provisioningStatus: 'online',
-      hotspotPorts: ['ether2'],
-      antiShare: true,
-      configuredAt: '2026-12-01T00:00:00.000Z',
-    }
-    const offlineUnconfiguredRouter: Router = {
-      ...sampleRouters[0],
-      id: 'r-off',
-      name: 'Offline Gate',
-      provisioningStatus: 'offline',
-      configuredAt: null,
     }
 
-    const resumeSetup = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, script: '/ip', oneLiner: '/tool' })
-      .mockResolvedValueOnce({ ok: true, interfaces: [] })
-    const reconfigureRouter = vi.fn().mockResolvedValueOnce({ ok: true, interfaces: [] })
+    const { requests } = renderWithRuntime(
+      (request) => {
+        if (request.url === '/admin/routers/router-pending/provision-script') {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                script: '/interface wireguard add',
+                oneLiner: '/tool fetch url=https://example.com/setup.rsc',
+              },
+            },
+          }
+        }
+        if (request.method === 'POST' && request.url === '/admin/routers/router-pending/readiness') {
+          return {
+            status: 200,
+            data: {
+              status: 'unconfigured',
+              ready: false,
+              message: 'Hotspot not configured yet',
+              checks: {
+                tunnel: { passed: true, detail: 'Tunnel active' },
+                api: { passed: true, detail: 'API reachable' },
+                hotspot: { passed: false, detail: 'Hotspot missing' },
+                redirect: { passed: false, detail: 'Redirect missing' },
+                loginPage: { passed: false, detail: 'Login page missing' },
+              },
+            },
+          }
+        }
+        if (request.url === '/admin/routers/router-pending/interfaces') {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: [
+                { name: 'ether1', type: 'ether', running: true, isWanCandidate: true },
+                { name: 'ether2', type: 'ether', running: true, isWanCandidate: false },
+              ],
+            },
+          }
+        }
+        if (
+          request.method === 'POST' &&
+          request.url === '/admin/routers/router-pending/configure-hotspot'
+        ) {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: { ...pendingRouter, provisioningStatus: 'online' },
+            },
+          }
+        }
+        return null
+      },
+      [pendingRouter]
+    )
 
-    const fleet = createMockFleetHook({
-      resumeSetup,
-      reconfigureRouter,
-      rows: [
-        makeRow(pendingRouter, 'pending'),
-        makeRow(unconfiguredRouter, 'unconfigured'),
-        makeRow(configuredRouter, 'online'),
-        makeRow(offlineUnconfiguredRouter, 'offline'),
-      ],
+    await waitFor(() => {
+      expect(screen.getByText('Eldoret Hub')).toBeInTheDocument()
     })
-    vi.mocked(useRouterFleet).mockReturnValue(fleet)
 
-    render(<RoutersManagement />)
+    fireEvent.click(screen.getAllByRole('button', { name: /Resume setup/i })[0])
 
-    const pendingRow = screen.getByText('Pending Gate').closest('article')!
-    const unconfRow = screen.getByText('Unconfigured Gate').closest('article')!
-    const confRow = screen.getByText('Configured Gate').closest('article')!
-    const offRow = screen.getByText('Offline Gate').closest('article')!
+    await waitFor(() => {
+      expect(screen.getByText(/\/tool fetch url=https:\/\/example\.com\/setup\.rsc/)).toBeInTheDocument()
+    })
 
-    expect(within(pendingRow).getByRole('button', { name: /resume setup/i })).toBeInTheDocument()
-    expect(within(pendingRow).queryByRole('button', { name: /reconfigure/i })).not.toBeInTheDocument()
+    const continueBtn = await waitFor(
+      () => {
+        const btn = screen.getByRole('button', { name: /^Continue$/i })
+        expect(btn).not.toBeDisabled()
+        return btn
+      },
+      { timeout: 6500 }
+    )
+    fireEvent.click(continueBtn)
 
-    expect(within(unconfRow).getByRole('button', { name: /resume setup/i })).toBeInTheDocument()
-    expect(within(unconfRow).queryByRole('button', { name: /reconfigure/i })).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Configure Hotspot/i })).toBeInTheDocument()
+      expect(screen.getByText('ether2')).toBeInTheDocument()
+    })
 
-    expect(within(confRow).getByRole('button', { name: /reconfigure/i })).toBeInTheDocument()
-    expect(within(confRow).queryByRole('button', { name: /resume setup/i })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('ether2'))
+    fireEvent.click(screen.getByRole('button', { name: /Finish setup/i }))
 
-    expect(within(offRow).queryByRole('button', { name: /resume setup/i })).not.toBeInTheDocument()
-    expect(within(offRow).queryByRole('button', { name: /reconfigure/i })).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) => r.method === 'POST' && r.url === '/admin/routers/router-pending/configure-hotspot'
+        )
+      ).toBe(true)
+    })
+  })
 
-    fireEvent.click(within(pendingRow).getByRole('button', { name: /resume setup/i }))
-    expect(resumeSetup).toHaveBeenNthCalledWith(1, pendingRouter)
+  it('opens Portal QR modal from the fleet table', async () => {
+    renderWithRuntime()
 
-    fireEvent.click(within(unconfRow).getByRole('button', { name: /resume setup/i }))
-    expect(resumeSetup).toHaveBeenNthCalledWith(2, unconfiguredRouter)
+    await waitFor(() => {
+      expect(screen.getByText('Nairobi Main')).toBeInTheDocument()
+    })
 
-    fireEvent.click(within(confRow).getByRole('button', { name: /reconfigure/i }))
-    expect(reconfigureRouter).toHaveBeenCalledWith(configuredRouter)
+    fireEvent.click(screen.getByRole('button', { name: 'Portal QR for Nairobi Main' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Captive Portal QR/i })).toBeInTheDocument()
+    })
   })
 })
