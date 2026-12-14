@@ -75,10 +75,5 @@ export function createBrowserRuntime(): FrontendRuntime {
   })
 }
 
-export const defaultRuntime = createBrowserRuntime()
-export const httpClient = defaultRuntime.httpClient
-export const adminAuth = defaultRuntime.adminAuth
-export const adminEndpoints = defaultRuntime.adminEndpoints
-
 export { RuntimeProvider, useRuntime } from './RuntimeProvider'
 export type { RuntimeProviderProps } from './RuntimeProvider'

@@ -1,8 +1,8 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { Settings, Wifi, CreditCard, Receipt } from 'lucide-react'
-import { adminEndpoints, httpClient } from '../runtime'
+import { useRuntime } from '../runtime'
 import type { AdminEndpoints } from '../modules/http'
 import {
   createHttpOperatorSettingsTransport,
@@ -37,8 +37,10 @@ export interface SettingsPageProps {
 
 const SettingsPage: React.FC<SettingsPageProps> = ({
   settingsModule,
-  endpoints = adminEndpoints,
+  endpoints,
 }) => {
+  const { adminEndpoints, httpClient } = useRuntime()
+  const resolvedEndpoints = endpoints ?? adminEndpoints
   const [searchParams, setSearchParams] = useSearchParams()
   const initialTabParam = searchParams.get('tab')
   const initialSection: SectionId =
@@ -75,17 +77,20 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
     })
   }
 
-  const createDefaultModule = () =>
-    createOperatorSettingsModule({
-      transport: createHttpOperatorSettingsTransport(httpClient),
-      notifier: (notice) => {
-        if (notice.level === 'success') {
-          toast.success(notice.message)
-          return
-        }
-        toast.error(notice.message)
-      },
-    })
+  const createDefaultModule = useCallback(
+    () =>
+      createOperatorSettingsModule({
+        transport: createHttpOperatorSettingsTransport(httpClient),
+        notifier: (notice) => {
+          if (notice.level === 'success') {
+            toast.success(notice.message)
+            return
+          }
+          toast.error(notice.message)
+        },
+      }),
+    [httpClient]
+  )
 
   const [internalModule, setInternalModule] = useState<OperatorSettingsModule | null>(() =>
     settingsModule ? null : createDefaultModule()
@@ -106,7 +111,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
         mod.dispose()
       }
     }
-  }, [mod, settingsModule])
+  }, [createDefaultModule, mod, settingsModule])
 
   const { settings, loading, saving, uploadingLogo, error, logoError } = useSyncExternalStore(
     mod.subscribe,
@@ -167,9 +172,9 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
             />
           )}
 
-          {active === 'payment-gateway' && <SettingsGatewayTab endpoints={endpoints} />}
+          {active === 'payment-gateway' && <SettingsGatewayTab endpoints={resolvedEndpoints} />}
 
-          {active === 'billing' && <SettingsBillingTab endpoints={endpoints} />}
+          {active === 'billing' && <SettingsBillingTab endpoints={resolvedEndpoints} />}
 
           {active === 'router' && <SettingsRoutersTab />}
         </div>

@@ -8,7 +8,7 @@ import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 import { AuthProvider, useAuth } from './hooks/useAuth'
 import type { AdminAuthModule } from './modules/admin-auth'
-import { defaultRuntime, RuntimeProvider } from './runtime'
+import { RuntimeProvider } from './runtime'
 import type { FrontendRuntime } from './runtime'
 
 function RootEntry() {
@@ -51,11 +51,11 @@ function AppRoutes() {
 }
 
 export interface AppProps {
-  runtime?: FrontendRuntime
+  runtime: FrontendRuntime
   authModule?: AdminAuthModule
 }
 
-function App({ runtime = defaultRuntime, authModule }: AppProps) {
+function App({ runtime, authModule }: AppProps) {
   return (
     <RuntimeProvider runtime={runtime}>
       <AuthProvider module={authModule ?? runtime.adminAuth}>
