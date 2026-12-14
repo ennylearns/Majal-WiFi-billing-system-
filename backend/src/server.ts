@@ -6,7 +6,8 @@ import rateLimit from 'express-rate-limit';
 import cron from 'node-cron';
 
 import authRoutes from './routes/auth';
-import adminRoutes from './routes/admin';
+import { createAdminRouter } from './routes/admin';
+import wireguardService from './services/wireguardService';
 import publicRoutes from './routes/public';
 import paymentRoutes from './routes/payments';
 import billingRoutes from './routes/billing';
@@ -44,7 +45,13 @@ app.use(express.json({
 app.use(express.urlencoded({ extended: true }));
 
 app.use('/api/auth', authRoutes);
-app.use('/api/admin', adminRoutes);
+app.use(
+  '/api/admin',
+  createAdminRouter({
+    wireguard: wireguardService,
+    bachsConfigured: Boolean(process.env.BACHS_API_KEY?.trim()),
+  })
+);
 app.use('/api/public', publicRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/billing', billingRoutes);
