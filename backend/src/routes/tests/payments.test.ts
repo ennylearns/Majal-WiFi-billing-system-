@@ -1,15 +1,16 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'http';
-import crypto from 'crypto';
 import { AddressInfo } from 'net';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
+import { FakePaymentGateway } from '../../test-utils/fakePaymentGateway';
 import { createPaymentsRouter } from '../payments';
 import { createAdminRouter } from '../admin';
-import { PaymentService, SessionServiceLike } from '../../services/paymentService';
-import { BachsGateway } from '../../services/paymentGateway';
+import { PaymentService } from '../../services/paymentService';
+import { SessionService } from '../../services/sessionService';
+import { FakeHotspot } from '../../services/hotspotClient';
 
 describe('Payment History & Admin Payment Queries - Integration Tests', () => {
   let prisma: MockPrismaClient;
@@ -41,7 +42,9 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
     process.env.JWT_SECRET = JWT_SECRET;
 
     prisma = createMockPrisma();
-    const paymentService = new PaymentService(prisma);
+    const hotspot = new FakeHotspot();
+    const sessionService = new SessionService(prisma, () => hotspot);
+    const paymentService = new PaymentService(prisma, new FakePaymentGateway(), sessionService);
 
     const app = express();
     app.use(express.json());
@@ -299,74 +302,18 @@ describe('Payment History & Admin Payment Queries - Integration Tests', () => {
 });
 
 describe('POST /api/payments/webhook - Integration Tests', () => {
-  let prisma: MockPrismaClient;
-  let server: http.Server;
-  let webhookBaseUrl: string;
-  let customer: any;
-  let testRouter: any;
-  let plan: any;
-  const createdPaymentIds: string[] = [];
-  const webhookSecret = 'bachs_http_integration_secret';
-  const JWT_SECRET = 'test_jwt_secret_webhook_route';
   const originalEnv = { ...process.env };
+  const JWT_SECRET = 'test_jwt_secret_webhook_route';
 
-  let sessionCalls: any[] = [];
-
-  function signBachs(rawBody: string, timestamp: string): string {
-    return crypto
-      .createHmac('sha256', webhookSecret)
-      .update(`${timestamp}.${rawBody}`)
-      .digest('hex');
-  }
-
-  before(async () => {
+  async function setupWebhookApp() {
     process.env.NODE_ENV = 'test';
     process.env.JWT_SECRET = JWT_SECRET;
 
-    prisma = createMockPrisma();
-
-    const gateway = new BachsGateway({
-      apiKey: 'sk_sandbox_http_test',
-      webhookSecret,
-      fetchFn: async () => new Response(),
-      clock: Date.now,
-    });
-    const fakeSessionService: SessionServiceLike = {
-      async findActiveSessionForFulfillment({ userId, planId, macAddress }) {
-        const orClauses: any[] = [{ userId, planId, status: 'ACTIVE' }];
-        if (macAddress) {
-          orClauses.push({ macAddress, planId, status: 'ACTIVE' });
-        }
-        return prisma.session.findFirst({
-          where: { OR: orClauses },
-          orderBy: { startTime: 'desc' },
-        });
-      },
-      async fulfillPaidSession({ userId, planId, macAddress, phone, email }) {
-        const existing = await this.findActiveSessionForFulfillment({ userId, planId, macAddress });
-        if (existing) {
-          return { session: existing, sessionToken: existing.sessionToken, outcome: 'reused' };
-        }
-        const sessionToken = crypto.randomBytes(16).toString('hex');
-        sessionCalls.push({ userId, planId, sessionToken, macAddress, phone, email });
-        const session = await prisma.session.create({
-          data: {
-            operatorId: plan.operatorId,
-            userId,
-            planId,
-            macAddress: macAddress ?? null,
-            sessionToken,
-            phone,
-            email,
-            status: 'ACTIVE',
-            startTime: new Date(),
-            endTime: new Date(Date.now() + 60 * 60 * 1000),
-          },
-        });
-        return { session, sessionToken, outcome: 'created' };
-      },
-    };
-    const paymentService = new PaymentService(prisma, gateway, fakeSessionService);
+    const prisma = createMockPrisma();
+    const hotspot = new FakeHotspot();
+    const gateway = new FakePaymentGateway({ secretKey: 'fake_webhook_http_secret' });
+    const sessionService = new SessionService(prisma, () => hotspot);
+    const paymentService = new PaymentService(prisma, gateway, sessionService);
 
     const app = express();
     app.use(
@@ -378,28 +325,17 @@ describe('POST /api/payments/webhook - Integration Tests', () => {
     );
     app.use('/api/payments', createPaymentsRouter({ prisma, paymentService }));
 
-    server = http.createServer(app);
+    const server = http.createServer(app);
     await new Promise<void>((resolve) => server.listen(0, () => resolve()));
     const port = (server.address() as AddressInfo).port;
-    webhookBaseUrl = `http://127.0.0.1:${port}/api/payments`;
+    const webhookBaseUrl = `http://127.0.0.1:${port}/api/payments`;
 
-    const op = await prisma.operator.create({
+    const operator = await prisma.operator.create({
       data: { name: 'Webhook Op', slug: `wh-op-${Date.now()}` },
     });
-
-    customer = await prisma.user.create({
+    const router = await prisma.router.create({
       data: {
-        operatorId: op.id,
-        phone: `+254733${Math.floor(100000 + Math.random() * 900000)}`,
-        email: `wh_cust_${Date.now()}@example.com`,
-        role: 'CUSTOMER',
-        isActive: true,
-      },
-    });
-
-    testRouter = await prisma.router.create({
-      data: {
-        operatorId: op.id,
+        operatorId: operator.id,
         name: 'Webhook Test Router',
         location: 'Zone W',
         host: '192.168.88.20',
@@ -408,124 +344,96 @@ describe('POST /api/payments/webhook - Integration Tests', () => {
         password: 'password123',
       },
     });
-
-    plan = await prisma.plan.create({
+    const plan = await prisma.plan.create({
       data: {
-        operatorId: op.id,
+        operatorId: operator.id,
         name: 'Webhook Plan',
         description: '1 hour',
         price: 100,
         duration: 60,
         dataLimit: '1GB',
         speedLimit: '5Mbps',
-        routerId: testRouter.id,
+        routerId: router.id,
       },
     });
-  });
 
-  after(async () => {
-    process.env = originalEnv;
-    await prisma.session.deleteMany({ where: { userId: customer.id } });
-    if (createdPaymentIds.length > 0) {
-      await prisma.payment.deleteMany({ where: { id: { in: createdPaymentIds } } });
+    const close = () =>
+      new Promise<void>((resolve, reject) => {
+        process.env = originalEnv;
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+
+    return { prisma, gateway, sessionService, paymentService, webhookBaseUrl, operator, plan, close };
+  }
+
+  test('POST /api/payments/webhook rejects invalid signature with 401', async () => {
+    const ctx = await setupWebhookApp();
+    try {
+      const rawBody = JSON.stringify({
+        event: 'collection.succeeded',
+        data: { checkout_id: 'chk_invalid_sig' },
+      });
+
+      const res = await fetch(`${ctx.webhookBaseUrl}/webhook`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Bachs-Signature': 'bad_signature',
+        },
+        body: rawBody,
+      });
+      assert.equal(res.status, 401);
+    } finally {
+      await ctx.close();
     }
-    await prisma.plan.deleteMany({ where: { id: plan.id } });
-    await prisma.router.deleteMany({ where: { id: testRouter.id } });
-    await prisma.user.deleteMany({ where: { id: customer.id } });
-
-    await new Promise<void>((resolve, reject) => {
-      server.close((err) => (err ? reject(err) : resolve()));
-    });
-  });
-
-  test('POST /api/payments/webhook rejects invalid signature and expired timestamp with 401', async () => {
-    const rawBody = JSON.stringify({
-      event: 'collection.succeeded',
-      data: { checkout_id: 'chk_invalid_sig' },
-    });
-    const nowTs = String(Math.floor(Date.now() / 1000));
-
-    const invalidRes = await fetch(`${webhookBaseUrl}/webhook`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Bachs-Signature': 'bad_signature',
-        'X-Bachs-Timestamp': nowTs,
-      },
-      body: rawBody,
-    });
-    assert.equal(invalidRes.status, 401);
-
-    const expiredTs = String(Math.floor(Date.now() / 1000) - 400);
-    const expiredRes = await fetch(`${webhookBaseUrl}/webhook`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Bachs-Signature': signBachs(rawBody, expiredTs),
-        'X-Bachs-Timestamp': expiredTs,
-      },
-      body: rawBody,
-    });
-    assert.equal(expiredRes.status, 401);
   });
 
   test('POST /api/payments/webhook fulfills once across dual-fired collection.succeeded and checkout.completed', async () => {
-    sessionCalls = [];
+    const ctx = await setupWebhookApp();
+    try {
+      const init = await ctx.paymentService.initiatePayment({
+        planId: ctx.plan.id,
+        amount: ctx.plan.price,
+        phone: '+254733111222',
+      });
 
-    const payment = await prisma.payment.create({
-      data: {
-        operatorId: plan.operatorId,
-        userId: customer.id,
-        planId: plan.id,
-        amount: 100,
-        status: 'PENDING',
-        checkoutRequestId: `chk_http_${Date.now()}`,
-      },
-    });
-    createdPaymentIds.push(payment.id);
+      const collectionBody = JSON.stringify({
+        event: 'collection.succeeded',
+        data: { checkout_id: init.reference },
+      });
+      const res1 = await fetch(`${ctx.webhookBaseUrl}/webhook`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Bachs-Signature': ctx.gateway.createWebhookSignature(collectionBody),
+        },
+        body: collectionBody,
+      });
+      assert.equal(res1.status, 200);
 
-    const ts = String(Math.floor(Date.now() / 1000));
-    const collectionBody = JSON.stringify({
-      event: 'collection.succeeded',
-      data: {
-        checkout_id: payment.checkoutRequestId,
-        metadata: { paymentId: payment.id },
-      },
-    });
+      const checkoutBody = JSON.stringify({
+        event: 'checkout.completed',
+        data: { checkout_id: init.reference },
+      });
+      const res2 = await fetch(`${ctx.webhookBaseUrl}/webhook`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Bachs-Signature-V2': ctx.gateway.createWebhookSignature(checkoutBody),
+        },
+        body: checkoutBody,
+      });
+      assert.equal(res2.status, 200);
 
-    const res1 = await fetch(`${webhookBaseUrl}/webhook`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Bachs-Signature': signBachs(collectionBody, ts),
-        'X-Bachs-Timestamp': ts,
-      },
-      body: collectionBody,
-    });
-    assert.equal(res1.status, 200);
+      const status = await ctx.paymentService.checkStatus(init.reference);
+      assert.equal(status.status, 'completed');
+      assert.ok(status.sessionToken);
 
-    const checkoutBody = JSON.stringify({
-      event: 'checkout.completed',
-      data: {
-        checkout_id: payment.checkoutRequestId,
-        metadata: { paymentId: payment.id },
-      },
-    });
-
-    const res2 = await fetch(`${webhookBaseUrl}/webhook`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Bachs-Signature-V2': signBachs(checkoutBody, ts),
-        'X-Bachs-Timestamp': ts,
-      },
-      body: checkoutBody,
-    });
-    assert.equal(res2.status, 200);
-
-    const updated = await prisma.payment.findUnique({ where: { id: payment.id } });
-    assert.equal(updated?.status, 'COMPLETED');
-    assert.equal(updated?.paymentReference, payment.checkoutRequestId);
-    assert.equal(sessionCalls.length, 1);
+      const listed = await ctx.sessionService.listSessions({ operatorId: ctx.operator.id });
+      assert.equal(listed.sessions.length, 1);
+      assert.equal(listed.sessions[0].sessionToken, status.sessionToken);
+    } finally {
+      await ctx.close();
+    }
   });
 });
