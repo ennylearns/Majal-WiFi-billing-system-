@@ -11,7 +11,8 @@ import defaultRouterService, {
   RouterService,
 } from '../services/routerService';
 import defaultPaymentService, { PaymentService } from '../services/paymentService';
-import defaultHealthService, { HealthService } from '../services/healthService';
+import wireguardService from '../services/wireguardService';
+import { WireguardClient } from '../services/wireguardClient';
 import defaultUserAuthService, {
   UserAuthService,
   UserNotFoundError,
@@ -36,7 +37,8 @@ export interface AdminRouterDeps {
   sessionService?: SessionService;
   routerService?: RouterService;
   paymentService?: PaymentService;
-  healthService?: HealthService;
+  wireguard?: WireguardClient;
+  bachsConfigured?: boolean;
   userAuthService?: UserAuthService;
   gatewayResolver?: GatewayResolver;
   logoStorage?: LogoStorage;
@@ -50,7 +52,8 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
     deps.sessionService ?? (deps.prisma ? new SessionService(prisma) : defaultSessionService);
   const routerService = deps.routerService ?? defaultRouterService;
   const paymentService = deps.paymentService ?? defaultPaymentService;
-  const healthService = deps.healthService ?? defaultHealthService;
+  const wireguard = deps.wireguard ?? wireguardService;
+  const bachsConfigured = deps.bachsConfigured ?? Boolean(process.env.BACHS_API_KEY?.trim());
   const userAuthService =
     deps.userAuthService ??
     (deps.prisma || deps.sessionService
@@ -122,10 +125,18 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
     }
   });
 
-router.get('/health', async (req: AuthRequest, res: Response) => {
+router.get('/health', async (_req: AuthRequest, res: Response) => {
   try {
-    const health = await healthService.checkHealth();
-    res.json(health);
+    const [postgres, wireguardHealth] = await Promise.all([
+      checkPostgresHealth(prisma),
+      checkWireguardHealth(wireguard),
+    ]);
+    const bachs = checkBachsHealth(bachsConfigured);
+    res.json({
+      postgres,
+      bachs,
+      wireguard: wireguardHealth,
+    });
   } catch (error: any) {
     res.status(500).json({
       postgres: { status: 'error', message: error?.message || 'Database check failed' },
@@ -1066,6 +1077,36 @@ router.post('/billing/checkout', async (req: AuthRequest, res: Response) => {
 });
 
   return router;
+}
+
+async function checkPostgresHealth(prisma: PrismaClient) {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    return { status: 'ok' as const, message: 'Connected' };
+  } catch (error: any) {
+    return {
+      status: 'error' as const,
+      message: error?.message || 'Database connection error',
+    };
+  }
+}
+
+async function checkWireguardHealth(wireguard: WireguardClient) {
+  try {
+    return await wireguard.checkHealth();
+  } catch (error: any) {
+    return {
+      status: 'error' as const,
+      message: error?.message || 'WireGuard check failed',
+    };
+  }
+}
+
+function checkBachsHealth(bachsConfigured: boolean) {
+  if (bachsConfigured) {
+    return { status: 'ok' as const, message: 'Configured' };
+  }
+  return { status: 'error' as const, message: 'BACHS_API_KEY is not set' };
 }
 
 export default createAdminRouter();
