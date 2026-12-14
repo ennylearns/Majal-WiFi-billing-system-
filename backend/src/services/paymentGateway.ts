@@ -93,20 +93,30 @@ export function createInitiatePaymentResult(
 }
 
 export interface BachsGatewayOptions {
-  apiKey?: string;
+  apiKey: string;
+  fetchFn: typeof fetch;
+  clock: () => number;
   webhookSecret?: string;
   baseURL?: string;
   paymentMethods?: string[];
+  frontendUrl?: string;
+  successUrl?: string;
+  cancelUrl?: string;
 }
 
 export class BachsGateway implements PaymentGateway {
   private readonly baseURL: string;
   private readonly apiKey: string;
-  private readonly configuredWebhookSecret?: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly clock: () => number;
+  private readonly configuredWebhookSecret: string;
   private readonly configuredPaymentMethods?: string[];
+  private readonly frontendUrl?: string;
+  private readonly successUrl?: string;
+  private readonly cancelUrl?: string;
 
-  constructor(options: BachsGatewayOptions = {}) {
-    const apiKey = options.apiKey ?? process.env.BACHS_API_KEY ?? '';
+  constructor(options: BachsGatewayOptions) {
+    const apiKey = (options?.apiKey ?? '').trim();
 
     if (!apiKey) {
       throw new Error('BACHS_API_KEY is required');
@@ -114,10 +124,21 @@ export class BachsGateway implements PaymentGateway {
     if (!apiKey.startsWith('sk_sandbox_') && !apiKey.startsWith('sk_live_')) {
       throw new Error('Invalid BACHS_API_KEY: must start with sk_sandbox_ or sk_live_');
     }
+    if (typeof options.fetchFn !== 'function') {
+      throw new Error('fetchFn is required');
+    }
+    if (typeof options.clock !== 'function') {
+      throw new Error('clock is required');
+    }
 
     this.apiKey = apiKey;
-    this.configuredWebhookSecret = options.webhookSecret;
+    this.fetchFn = options.fetchFn;
+    this.clock = options.clock;
+    this.configuredWebhookSecret = options.webhookSecret ?? '';
     this.configuredPaymentMethods = options.paymentMethods;
+    this.frontendUrl = options.frontendUrl;
+    this.successUrl = options.successUrl;
+    this.cancelUrl = options.cancelUrl;
 
     if (options.baseURL) {
       this.baseURL = options.baseURL;
@@ -133,11 +154,7 @@ export class BachsGateway implements PaymentGateway {
   }
 
   private get webhookSecret(): string {
-    return (
-      this.configuredWebhookSecret ??
-      process.env.BACHS_WEBHOOK_SECRET ??
-      ''
-    );
+    return this.configuredWebhookSecret;
   }
 
   createWebhookSignature(rawBody: string | Buffer | any, timestamp: string): string {
@@ -187,7 +204,7 @@ export class BachsGateway implements PaymentGateway {
       return false;
     }
 
-    if (Math.abs(Date.now() / 1000 - parsedTimestamp) > 300) {
+    if (Math.abs(this.clock() / 1000 - parsedTimestamp) > 300) {
       return false;
     }
 
@@ -220,13 +237,6 @@ export class BachsGateway implements PaymentGateway {
     if (this.configuredPaymentMethods && this.configuredPaymentMethods.length > 0) {
       return this.configuredPaymentMethods;
     }
-    const envMethods = process.env.BACHS_PAYMENT_METHODS;
-    if (envMethods) {
-      const parsed = envMethods.split(',').map((m) => m.trim()).filter(Boolean);
-      if (parsed.length > 0) {
-        return parsed;
-      }
-    }
     return ['NGN_CARD', 'NGN_BANK_TRANSFER'];
   }
 
@@ -247,16 +257,16 @@ export class BachsGateway implements PaymentGateway {
   }
 
   private getRedirectUrls(): { success_url?: string; cancel_url?: string } {
-    const frontendBase = this.isPublicUrl(process.env.FRONTEND_URL)
-      ? process.env.FRONTEND_URL.trim().replace(/\/+$/, '')
+    const frontendBase = this.isPublicUrl(this.frontendUrl)
+      ? this.frontendUrl.trim().replace(/\/+$/, '')
       : undefined;
 
-    const successUrl = this.isPublicUrl(process.env.BACHS_SUCCESS_URL)
-      ? process.env.BACHS_SUCCESS_URL.trim()
+    const successUrl = this.isPublicUrl(this.successUrl)
+      ? this.successUrl.trim()
       : frontendBase;
 
-    const cancelUrl = this.isPublicUrl(process.env.BACHS_CANCEL_URL)
-      ? process.env.BACHS_CANCEL_URL.trim()
+    const cancelUrl = this.isPublicUrl(this.cancelUrl)
+      ? this.cancelUrl.trim()
       : frontendBase
         ? `${frontendBase}?payment_cancelled=true`
         : undefined;
@@ -277,7 +287,7 @@ export class BachsGateway implements PaymentGateway {
     const params = parseInitiatePaymentParams(paramsOrEmail, amount, planId, paymentId, metadata);
     const redirectUrls = this.getRedirectUrls();
 
-    const response = await fetch(`${this.baseURL}/v1/checkout-sessions`, {
+    const response = await this.fetchFn(`${this.baseURL}/v1/checkout-sessions`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${this.apiKey}`,
@@ -325,7 +335,7 @@ export class BachsGateway implements PaymentGateway {
   }
 
   async verifyTransaction(reference: string): Promise<VerifyPaymentResult> {
-    const response = await fetch(
+    const response = await this.fetchFn(
       `${this.baseURL}/v1/checkout-sessions/${encodeURIComponent(reference)}`,
       {
         method: 'GET',
@@ -375,7 +385,7 @@ export class BachsGateway implements PaymentGateway {
 
   async testConnection(): Promise<GatewayConnectionResult> {
     try {
-      const response = await fetch(`${this.baseURL}/v1/checkout-sessions?limit=1`, {
+      const response = await this.fetchFn(`${this.baseURL}/v1/checkout-sessions?limit=1`, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${this.apiKey}`
@@ -400,7 +410,9 @@ export class BachsGateway implements PaymentGateway {
 }
 
 export interface PaystackGatewayOptions {
-  secretKey?: string;
+  secretKey: string;
+  fetchFn: typeof fetch;
+  clock: () => number;
   baseURL?: string;
   callbackUrl?: string;
 }
@@ -408,10 +420,12 @@ export interface PaystackGatewayOptions {
 export class PaystackGateway implements PaymentGateway {
   private readonly baseURL: string;
   private readonly secretKey: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly clock: () => number;
   private readonly callbackUrl?: string;
 
-  constructor(options: PaystackGatewayOptions = {}) {
-    const secretKey = (options.secretKey ?? process.env.PAYSTACK_SECRET_KEY ?? '').trim();
+  constructor(options: PaystackGatewayOptions) {
+    const secretKey = (options?.secretKey ?? '').trim();
 
     if (!secretKey) {
       throw new Error('Paystack secret key is required');
@@ -419,10 +433,18 @@ export class PaystackGateway implements PaymentGateway {
     if (!secretKey.startsWith('sk_test_') && !secretKey.startsWith('sk_live_')) {
       throw new Error('Invalid Paystack secret key: must start with sk_test_ or sk_live_');
     }
+    if (typeof options.fetchFn !== 'function') {
+      throw new Error('fetchFn is required');
+    }
+    if (typeof options.clock !== 'function') {
+      throw new Error('clock is required');
+    }
 
     this.secretKey = secretKey;
+    this.fetchFn = options.fetchFn;
+    this.clock = options.clock;
     this.baseURL = options.baseURL ?? 'https://api.paystack.co';
-    this.callbackUrl = options.callbackUrl;
+    this.callbackUrl = options.callbackUrl?.trim() || undefined;
   }
 
   getBaseURL(): string {
@@ -468,9 +490,9 @@ export class PaystackGateway implements PaymentGateway {
     metadata?: Record<string, any>
   ): Promise<InitiatePaymentResult> {
     const params = parseInitiatePaymentParams(paramsOrEmail, amount, planId, paymentId, metadata);
-    const callbackUrl = this.callbackUrl ?? (process.env.FRONTEND_URL ? process.env.FRONTEND_URL.trim() : undefined);
+    const callbackUrl = this.callbackUrl;
 
-    const response = await fetch(`${this.baseURL}/transaction/initialize`, {
+    const response = await this.fetchFn(`${this.baseURL}/transaction/initialize`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${this.secretKey}`,
@@ -512,7 +534,7 @@ export class PaystackGateway implements PaymentGateway {
   }
 
   async verifyTransaction(reference: string): Promise<VerifyPaymentResult> {
-    const response = await fetch(
+    const response = await this.fetchFn(
       `${this.baseURL}/transaction/verify/${encodeURIComponent(reference)}`,
       {
         method: 'GET',
@@ -548,7 +570,7 @@ export class PaystackGateway implements PaymentGateway {
 
   async testConnection(): Promise<GatewayConnectionResult> {
     try {
-      const response = await fetch(`${this.baseURL}/bank?perPage=1`, {
+      const response = await this.fetchFn(`${this.baseURL}/bank?perPage=1`, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${this.secretKey}`
