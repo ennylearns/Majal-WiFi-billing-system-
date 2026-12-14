@@ -569,7 +569,7 @@ describe('SessionService.cleanupExpiredSessions', () => {
   });
 });
 
-describe('SessionService - UserSessionCollaborator methods', () => {
+describe('SessionService - user session methods', () => {
   test('listUserSessions returns all user sessions ordered by startTime desc with plan and router', async () => {
     const mockPrisma = createMockPrisma();
     const user = await mockPrisma.user.create({

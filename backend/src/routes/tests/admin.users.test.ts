@@ -7,10 +7,11 @@ import jwt from 'jsonwebtoken';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
 import { createAdminRouter } from '../admin';
 import { SessionService } from '../../services/sessionService';
-import { UserAuthService, UserSessionCollaborator } from '../../services/userAuthService';
+import { FakeHotspot } from '../../services/hotspotClient';
 
 describe('Admin User Action Endpoints - Integration Tests', () => {
   let prisma: MockPrismaClient;
+  let fakeHotspot: FakeHotspot;
   let server: http.Server;
   let baseUrl: string;
   let adminToken: string;
@@ -21,19 +22,26 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
   const originalEnv = { ...process.env };
   const JWT_SECRET = 'test_jwt_secret_for_user_tests';
 
+  function setup() {
+    const mockPrisma = createMockPrisma();
+    const hotspot = new FakeHotspot();
+    const sessionService = new SessionService(mockPrisma, () => hotspot);
+    const app = express();
+    app.use(express.json());
+    app.use(express.urlencoded({ extended: true }));
+    app.use('/api/admin', createAdminRouter({ prisma: mockPrisma, sessionService }));
+    return { prisma: mockPrisma, fakeHotspot: hotspot, app };
+  }
+
   before(async () => {
     process.env.NODE_ENV = 'development';
     process.env.JWT_SECRET = JWT_SECRET;
 
-    prisma = createMockPrisma();
-    const sessionService = new SessionService(prisma);
+    const ctx = setup();
+    prisma = ctx.prisma;
+    fakeHotspot = ctx.fakeHotspot;
 
-    const app = express();
-    app.use(express.json());
-    app.use(express.urlencoded({ extended: true }));
-    app.use('/api/admin', createAdminRouter({ prisma, sessionService }));
-
-    server = http.createServer(app);
+    server = http.createServer(ctx.app);
     await new Promise<void>((resolve) => {
       server.listen(0, () => resolve());
     });
@@ -127,29 +135,48 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
   });
 
   test('POST /api/admin/users/:id/terminate-sessions sets all ACTIVE sessions to TERMINATED and returns count', async () => {
+    const opId = (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!;
+    const router = await prisma.router.create({
+      data: {
+        operatorId: opId,
+        name: 'Terminate Test Router',
+        location: 'Hall B',
+        host: '10.250.0.31',
+        username: 'admin',
+        password: 'pw',
+      },
+    });
+    const tok1 = `token_active_1_${Date.now()}`;
+    const tok2 = `token_active_2_${Date.now()}`;
+    const tokExp = `token_expired_${Date.now()}`;
+    await fakeHotspot.createHotspotUser(tok1, tok1, 'plan_1');
+    await fakeHotspot.createHotspotUser(tok2, tok2, 'plan_1');
+
     await prisma.session.create({
       data: {
-        operatorId: (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!,
+        operatorId: opId,
         userId: targetUserId,
-        sessionToken: `token_active_1_${Date.now()}`,
+        routerId: router.id,
+        sessionToken: tok1,
         status: 'ACTIVE',
         macAddress: 'aa:bb:cc:dd:ee:01',
       },
     });
     await prisma.session.create({
       data: {
-        operatorId: (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!,
+        operatorId: opId,
         userId: targetUserId,
-        sessionToken: `token_active_2_${Date.now()}`,
+        routerId: router.id,
+        sessionToken: tok2,
         status: 'ACTIVE',
         macAddress: 'aa:bb:cc:dd:ee:02',
       },
     });
     await prisma.session.create({
       data: {
-        operatorId: (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!,
+        operatorId: opId,
         userId: targetUserId,
-        sessionToken: `token_expired_${Date.now()}`,
+        sessionToken: tokExp,
         status: 'EXPIRED',
         macAddress: 'aa:bb:cc:dd:ee:03',
       },
@@ -164,16 +191,17 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     const body = (await res.json()) as any;
     assert.equal(body.success, true);
     assert.equal(body.terminatedCount, 2);
+    assert.equal(fakeHotspot.users.has(tok1), false);
+    assert.equal(fakeHotspot.users.has(tok2), false);
 
-    const activeRemaining = await prisma.session.count({
-      where: { userId: targetUserId, status: 'ACTIVE' },
+    const sessionsRes = await fetch(`${baseUrl}/users/${targetUserId}/sessions`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
     });
-    assert.equal(activeRemaining, 0);
-
-    const terminatedCount = await prisma.session.count({
-      where: { userId: targetUserId, status: 'TERMINATED' },
-    });
-    assert.equal(terminatedCount, 2);
+    assert.equal(sessionsRes.status, 200);
+    const sessionsBody = (await sessionsRes.json()) as any;
+    assert.equal(sessionsBody.data.find((s: any) => s.sessionToken === tok1)?.status, 'TERMINATED');
+    assert.equal(sessionsBody.data.find((s: any) => s.sessionToken === tok2)?.status, 'TERMINATED');
+    assert.equal(sessionsBody.data.find((s: any) => s.sessionToken === tokExp)?.status, 'EXPIRED');
   });
 
   test('POST /api/admin/users/:id/toggle-active flips isActive from true to false and vice versa', async () => {
@@ -335,45 +363,6 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     assert.equal(body.data[0].routerId, 'router-beta');
   });
 
-  test('createAdminRouter delegates /users/:id/mac-bindings to injected userAuthService', async () => {
-    const customUserAuthService = new UserAuthService(prisma, undefined, { jwtSecret: JWT_SECRET });
-    let calledWithUserId: string | null = null;
-    customUserAuthService.getUserMacBindings = async (userId: string) => {
-      calledWithUserId = userId;
-      return [
-        {
-          macAddress: '12:34:56:78:9a:bc',
-          lastSeen: new Date('2026-06-01T00:00:00Z'),
-          ipAddress: '10.20.30.40',
-          routerId: 'router-injected',
-        },
-      ];
-    };
-
-    const customApp = express();
-    customApp.use(express.json());
-    customApp.use('/api/admin', createAdminRouter({ prisma, userAuthService: customUserAuthService }));
-
-    const customServer = http.createServer(customApp);
-    await new Promise<void>((resolve) => customServer.listen(0, () => resolve()));
-    const port = (customServer.address() as AddressInfo).port;
-
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/api/admin/users/${targetUserId}/mac-bindings`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      assert.equal(res.status, 200);
-      const body = (await res.json()) as any;
-      assert.equal(calledWithUserId, targetUserId);
-      assert.equal(body.success, true);
-      assert.equal(body.data.length, 1);
-      assert.equal(body.data[0].macAddress, '12:34:56:78:9a:bc');
-      assert.equal(body.data[0].routerId, 'router-injected');
-    } finally {
-      await new Promise<void>((resolve) => customServer.close(() => resolve()));
-    }
-  });
-
   test('GET /api/admin/users?page=1&limit=10 returns 200 and user list when user has active session', async () => {
     await prisma.session.create({
       data: {
@@ -480,6 +469,16 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
 
   test('POST /api/admin/users/:id/toggle-active kill-switch terminates active sessions on deactivation and preserves history on reactivation', async () => {
     const opId = (await prisma.user.findUnique({ where: { id: targetUserId } }))!.operatorId!;
+    const router = await prisma.router.create({
+      data: {
+        operatorId: opId,
+        name: 'Killswitch Router',
+        location: 'Hall C',
+        host: '10.250.0.32',
+        username: 'admin',
+        password: 'pw',
+      },
+    });
     const user = await prisma.user.create({
       data: {
         operatorId: opId,
@@ -488,19 +487,23 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
         isActive: true,
       },
     });
-    const activeSession = await prisma.session.create({
+    const activeToken = `killswitch_active_${Date.now()}`;
+    const expiredToken = `killswitch_expired_${Date.now()}`;
+    await fakeHotspot.createHotspotUser(activeToken, activeToken, 'plan_1');
+    await prisma.session.create({
       data: {
         operatorId: opId,
         userId: user.id,
-        sessionToken: `killswitch_active_${Date.now()}`,
+        routerId: router.id,
+        sessionToken: activeToken,
         status: 'ACTIVE',
       },
     });
-    const expiredSession = await prisma.session.create({
+    await prisma.session.create({
       data: {
         operatorId: opId,
         userId: user.id,
-        sessionToken: `killswitch_expired_${Date.now()}`,
+        sessionToken: expiredToken,
         status: 'EXPIRED',
       },
     });
@@ -514,11 +517,14 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     assert.equal(deactivateBody.success, true);
     assert.equal(deactivateBody.isActive, false);
     assert.equal(deactivateBody.data.isActive, false);
+    assert.equal(fakeHotspot.users.has(activeToken), false);
 
-    const activeAfterDeactivate = await prisma.session.findUnique({ where: { id: activeSession.id } });
-    const expiredAfterDeactivate = await prisma.session.findUnique({ where: { id: expiredSession.id } });
-    assert.equal(activeAfterDeactivate?.status, 'TERMINATED');
-    assert.equal(expiredAfterDeactivate?.status, 'EXPIRED');
+    const afterDeactivateRes = await fetch(`${baseUrl}/users/${user.id}/sessions`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const afterDeactivateBody = (await afterDeactivateRes.json()) as any;
+    assert.equal(afterDeactivateBody.data.find((s: any) => s.sessionToken === activeToken)?.status, 'TERMINATED');
+    assert.equal(afterDeactivateBody.data.find((s: any) => s.sessionToken === expiredToken)?.status, 'EXPIRED');
 
     const reactivateRes = await fetch(`${baseUrl}/users/${user.id}/toggle-active`, {
       method: 'POST',
@@ -529,81 +535,11 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     assert.equal(reactivateBody.success, true);
     assert.equal(reactivateBody.isActive, true);
 
-    const terminatedAfterReactivate = await prisma.session.findUnique({ where: { id: activeSession.id } });
-    const expiredAfterReactivate = await prisma.session.findUnique({ where: { id: expiredSession.id } });
-    assert.equal(terminatedAfterReactivate?.status, 'TERMINATED');
-    assert.equal(expiredAfterReactivate?.status, 'EXPIRED');
-  });
-
-  test('createAdminRouter delegates user session operations through injected userAuthService collaborator', async () => {
-    const localPrisma = createMockPrisma();
-    const localOp = await localPrisma.operator.create({
-      data: { name: 'Local Op', slug: `local-op-${Date.now()}` },
+    const afterReactivateRes = await fetch(`${baseUrl}/users/${user.id}/sessions`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
     });
-    const admin = await localPrisma.user.create({
-      data: { operatorId: localOp.id, phone: '+254700999001', role: 'OPERATOR', isActive: true },
-    });
-    const customer = await localPrisma.user.create({
-      data: { operatorId: localOp.id, phone: '+254700999002', role: 'CUSTOMER', isActive: true },
-    });
-    const collaboratorCalls: string[] = [];
-    const collaborator: UserSessionCollaborator = {
-      listUserSessions: async (uid: string) => {
-        collaboratorCalls.push(`list:${uid}`);
-        return [{ id: 'delegated-sess', userId: uid, status: 'ACTIVE' }];
-      },
-      terminateActiveSessions: async (uid: string) => {
-        collaboratorCalls.push(`terminate:${uid}`);
-        return 4;
-      },
-    };
-    const customUserAuthService = new UserAuthService(localPrisma, collaborator, {
-      jwtSecret: JWT_SECRET,
-    });
-    const localApp = express();
-    localApp.use(express.json());
-    localApp.use('/api/admin', createAdminRouter({ prisma: localPrisma, userAuthService: customUserAuthService }));
-
-    const localServer = http.createServer(localApp);
-    await new Promise<void>((resolve) => {
-      localServer.listen(0, () => resolve());
-    });
-    const localPort = (localServer.address() as AddressInfo).port;
-    const localBaseUrl = `http://127.0.0.1:${localPort}/api/admin`;
-    const localToken = jwt.sign({ userId: admin.id }, JWT_SECRET);
-
-    try {
-      const sessionsRes = await fetch(`${localBaseUrl}/users/${customer.id}/sessions`, {
-        headers: { Authorization: `Bearer ${localToken}` },
-      });
-      assert.equal(sessionsRes.status, 200);
-      const sessionsBody = (await sessionsRes.json()) as any;
-      assert.equal(sessionsBody.data[0].id, 'delegated-sess');
-
-      const terminateRes = await fetch(`${localBaseUrl}/users/${customer.id}/terminate-sessions`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${localToken}` },
-      });
-      assert.equal(terminateRes.status, 200);
-      const terminateBody = (await terminateRes.json()) as any;
-      assert.equal(terminateBody.terminatedCount, 4);
-
-      const toggleRes = await fetch(`${localBaseUrl}/users/${customer.id}/toggle-active`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${localToken}` },
-      });
-      assert.equal(toggleRes.status, 200);
-
-      assert.deepEqual(collaboratorCalls, [
-        `list:${customer.id}`,
-        `terminate:${customer.id}`,
-        `terminate:${customer.id}`,
-      ]);
-    } finally {
-      await new Promise<void>((resolve) => {
-        localServer.close(() => resolve());
-      });
-      await localPrisma.$disconnect();
-    }
+    const afterReactivateBody = (await afterReactivateRes.json()) as any;
+    assert.equal(afterReactivateBody.data.find((s: any) => s.sessionToken === activeToken)?.status, 'TERMINATED');
+    assert.equal(afterReactivateBody.data.find((s: any) => s.sessionToken === expiredToken)?.status, 'EXPIRED');
   });
 });
