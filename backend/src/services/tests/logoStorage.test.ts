@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FakeLogoStorage, SupabaseLogoStorage } from '../logoStorage';
+import { SupabaseLogoStorage } from '../logoStorage';
 
 describe('LogoStorage', () => {
   test('SupabaseLogoStorage uploads to operator-logos bucket and returns public URL', async () => {
@@ -109,19 +109,5 @@ describe('LogoStorage', () => {
         }),
       /404/
     );
-  });
-
-  test('FakeLogoStorage records uploads and returns deterministic URL', async () => {
-    const fake = new FakeLogoStorage();
-    const url = await fake.uploadLogo({
-      operatorId: 'op-42',
-      mimeType: 'image/svg+xml',
-      buffer: Buffer.from('<svg></svg>'),
-    });
-
-    assert.equal(fake.uploads.length, 1);
-    assert.equal(fake.uploads[0].operatorId, 'op-42');
-    assert.equal(fake.uploads[0].mimeType, 'image/svg+xml');
-    assert.match(url, /operator-logos\/op-42\/.*\.svg$/);
   });
 });

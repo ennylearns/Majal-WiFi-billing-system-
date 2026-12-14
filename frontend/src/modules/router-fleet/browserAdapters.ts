@@ -1,5 +1,14 @@
 import type { RouterFleetClipboard, RouterFleetClock } from './types'
 
+export interface PortalBaseUrlOptions {
+  portalDomain?: string
+  location?: { origin?: string } | null
+}
+
+export interface BrowserClipboardOptions {
+  clipboard?: RouterFleetClipboard | null
+}
+
 export function normalizePortalBaseUrl(raw?: string): string {
   const trimmed = raw?.trim() ?? ''
   if (!trimmed) {
@@ -12,36 +21,52 @@ export function normalizePortalBaseUrl(raw?: string): string {
   return `https://${withoutTrailingSlash}`
 }
 
-export function resolvePortalBaseUrl(): string {
+export function resolvePortalBaseUrl(options?: PortalBaseUrlOptions): string {
   const configured =
-    typeof import.meta !== 'undefined' ? import.meta.env?.VITE_PORTAL_DOMAIN : undefined
+    options && 'portalDomain' in options
+      ? options.portalDomain
+      : typeof import.meta !== 'undefined'
+        ? import.meta.env?.VITE_PORTAL_DOMAIN
+        : undefined
   const normalizedConfigured = normalizePortalBaseUrl(configured)
   if (normalizedConfigured) {
     return normalizedConfigured
   }
-  if (
-    typeof window !== 'undefined' &&
-    window.location?.origin &&
-    window.location.origin !== 'null'
-  ) {
-    return normalizePortalBaseUrl(window.location.origin)
+  const location =
+    options && 'location' in options
+      ? options.location
+      : typeof window !== 'undefined'
+        ? window.location
+        : undefined
+  if (location?.origin && location.origin !== 'null') {
+    return normalizePortalBaseUrl(location.origin)
   }
   return ''
 }
 
-export function buildCaptivePortalUrl(routerId: string, portalBaseUrl?: string): string {
-  const resolvedBase = normalizePortalBaseUrl(portalBaseUrl ?? resolvePortalBaseUrl())
+export function buildCaptivePortalUrl(
+  routerId: string,
+  portalBaseUrl?: string,
+  options?: PortalBaseUrlOptions
+): string {
+  const resolvedBase = normalizePortalBaseUrl(portalBaseUrl ?? resolvePortalBaseUrl(options))
   const encodedId = encodeURIComponent(routerId)
   return resolvedBase ? `${resolvedBase}/?routerId=${encodedId}` : `/?routerId=${encodedId}`
 }
 
-export function createBrowserClipboard(): RouterFleetClipboard {
+export function createBrowserClipboard(options?: BrowserClipboardOptions): RouterFleetClipboard {
   return {
     async writeText(text) {
-      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      const target =
+        options && 'clipboard' in options
+          ? options.clipboard
+          : typeof navigator !== 'undefined'
+            ? navigator.clipboard
+            : undefined
+      if (!target?.writeText) {
         throw new Error('Clipboard unavailable')
       }
-      await navigator.clipboard.writeText(text)
+      await target.writeText(text)
     },
   }
 }
