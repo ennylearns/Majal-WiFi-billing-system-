@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import http from 'http';
 import { AddressInfo } from 'net';
 import express from 'express';
-import { RouterOSAPI } from 'node-routeros';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
 import { FakePaymentGateway } from '../../test-utils/fakePaymentGateway';
 import { createPublicRouter } from '../public';
 import { SessionService } from '../../services/sessionService';
 import { PaymentService } from '../../services/paymentService';
+import { FakeHotspot } from '../../services/hotspotClient';
 
 describe('Public Payment Routes - POST /api/public/payment', () => {
   let prisma: MockPrismaClient;
@@ -18,40 +18,17 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
   let testPlanId: string;
   let testOperatorId: string;
   const originalEnv = { ...process.env };
-  let origConnect: any;
-  let origClose: any;
-  let origWrite: any;
 
-  before(async () => {
-    process.env.NODE_ENV = 'development';
-    process.env.MOCK_MIKROTIK = 'true';
-    process.env.BACHS_WEBHOOK_SECRET = 'bachs_public_test_secret';
-
-    origConnect = RouterOSAPI.prototype.connect;
-    origClose = RouterOSAPI.prototype.close;
-    origWrite = RouterOSAPI.prototype.write;
-    (RouterOSAPI.prototype as any).connect = async function () {
-      return this;
-    };
-    (RouterOSAPI.prototype as any).close = async function () {
-      return this;
-    };
-    (RouterOSAPI.prototype as any).write = async function (command: string, args?: string[]) {
-      if (command === '/ip/hotspot/user/print') {
-        return [{ '.id': '*test-user-id', name: args?.[0]?.replace('?name=', '') || 'user' }];
-      }
-      return [];
-    };
-
-    prisma = createMockPrisma();
-    fakeGateway = new FakePaymentGateway({
+  function setup() {
+    const mockPrisma = createMockPrisma();
+    const hotspot = new FakeHotspot();
+    const gateway = new FakePaymentGateway({
       secretKey: 'bachs_public_test_secret',
       referencePrefix: 'chk_mock_',
       defaultStatus: 'pending',
     });
-    const sessionService = new SessionService(prisma);
-    const paymentService = new PaymentService(prisma, fakeGateway, sessionService);
-
+    const sessionService = new SessionService(mockPrisma, () => hotspot);
+    const paymentService = new PaymentService(mockPrisma, gateway, sessionService);
     const app = express();
     app.use(express.json({
       verify: (req: any, _res, buf) => {
@@ -59,9 +36,19 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
       }
     }));
     app.use(express.urlencoded({ extended: true }));
-    app.use('/api/public', createPublicRouter({ prisma, sessionService, paymentService }));
+    app.use('/api/public', createPublicRouter({ prisma: mockPrisma, sessionService, paymentService }));
+    return { prisma: mockPrisma, fakeGateway: gateway, fakeHotspot: hotspot, app };
+  }
 
-    server = http.createServer(app);
+  before(async () => {
+    process.env.NODE_ENV = 'development';
+    process.env.BACHS_WEBHOOK_SECRET = 'bachs_public_test_secret';
+
+    const ctx = setup();
+    prisma = ctx.prisma;
+    fakeGateway = ctx.fakeGateway;
+
+    server = http.createServer(ctx.app);
     await new Promise<void>((resolve) => {
       server.listen(0, () => resolve());
     });
@@ -102,9 +89,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
 
   after(async () => {
     process.env = originalEnv;
-    (RouterOSAPI.prototype as any).connect = origConnect;
-    (RouterOSAPI.prototype as any).close = origClose;
-    (RouterOSAPI.prototype as any).write = origWrite;
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
@@ -134,12 +118,10 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     assert.ok(accessCode, 'Expected access_code in response');
     assert.match(reference, /^chk_mock_/);
 
-    const payment = await prisma.payment.findFirst({
-      where: { checkoutRequestId: reference }
-    });
-
-    assert.ok(payment, 'Expected payment record with checkoutRequestId = reference');
-    assert.equal(payment.status, 'PENDING');
+    const statusRes = await fetch(`${baseUrl}/payment/status/${reference}`);
+    assert.equal(statusRes.status, 200);
+    const statusBody = await statusRes.json() as any;
+    assert.equal(statusBody.data.status, 'pending');
   });
 
   test('POST /api/public/payment/webhook updates payment and creates session on valid collection.succeeded', async () => {
@@ -193,20 +175,21 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
 
     assert.equal(res.status, 200);
 
-    const updatedPayment = await prisma.payment.findUnique({
-      where: { id: payment.id }
-    });
-    assert.equal(updatedPayment?.status, 'COMPLETED');
-    assert.equal(updatedPayment?.paymentReference, testReference);
+    const statusRes = await fetch(`${baseUrl}/payment/status/${testReference}`);
+    assert.equal(statusRes.status, 200);
+    const statusBody = await statusRes.json() as any;
+    assert.equal(statusBody.data.status, 'completed');
+    assert.ok(statusBody.data.sessionToken, 'Expected active sessionToken to be returned');
 
-    const session = await prisma.session.findFirst({
-      where: {
-        userId: user.id,
-        planId: testPlanId,
-        status: 'ACTIVE'
-      }
+    const connectRes = await fetch(`${baseUrl}/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: statusBody.data.sessionToken })
     });
-    assert.ok(session, 'Expected active session to be created');
+    assert.equal(connectRes.status, 200);
+    const connectBody = await connectRes.json() as any;
+    assert.equal(connectBody.success, true);
+    assert.equal(connectBody.data.session.plan, 'Public Test Plan');
   });
 
   test('GET /api/public/payment/status/:checkoutRequestId returns pending status for pending payment', async () => {
@@ -335,8 +318,6 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     const statusPendingBody = await statusPendingRes.json() as any;
     assert.equal(statusPendingBody.data.status, 'pending');
 
-    const payment = await prisma.payment.findFirst({ where: { checkoutRequestId: reference } });
-    assert.ok(payment);
     const timestamp = String(Math.floor(Date.now() / 1000));
     const webhookPayload = {
       event: 'collection.succeeded',
@@ -345,8 +326,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
         status: 'PAID',
         amount: '50.00',
         metadata: {
-          planId: testPlanId,
-          paymentId: payment.id
+          planId: testPlanId
         }
       }
     };

@@ -248,10 +248,16 @@ describe('Admin Session Endpoints - Integration Tests', () => {
   });
 
   test('POST /api/admin/sessions/:id/terminate returns 500 on unexpected service failure', async () => {
-    const failingSessionService = new SessionService(prisma, () => fakeHotspot);
-    failingSessionService.terminateSession = async () => {
-      throw new Error('Unexpected database error');
-    };
+    const failingPrisma = {
+      ...prisma,
+      session: {
+        ...prisma.session,
+        findUnique: async () => {
+          throw new Error('Unexpected database error');
+        },
+      },
+    } as unknown as MockPrismaClient;
+    const failingSessionService = new SessionService(failingPrisma, () => fakeHotspot);
 
     const customApp = express();
     customApp.use(express.json());
