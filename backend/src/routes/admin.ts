@@ -60,22 +60,39 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
   const sessionService =
     deps.sessionService ??
     (deps.prisma ? new SessionService(prisma) : defaultSessionService);
-  const routerService = deps.routerService ?? defaultRouterService;
-  const paymentService = deps.paymentService ?? defaultPaymentService;
   const wireguard = deps.wireguard ?? wireguardService;
+  const routerService =
+    deps.routerService ??
+    (deps.prisma || deps.wireguard
+      ? new RouterService(prisma, wireguard)
+      : defaultRouterService);
+  const subscriptionService =
+    deps.subscriptionService ??
+    (deps.prisma
+      ? new SubscriptionService(prisma)
+      : defaultSubscriptionService);
+  const gatewayResolver = deps.gatewayResolver;
+  const paymentService =
+    deps.paymentService ??
+    (deps.prisma ||
+    deps.sessionService ||
+    deps.gatewayResolver ||
+    deps.subscriptionService
+      ? new PaymentService(
+          prisma,
+          undefined,
+          sessionService,
+          gatewayResolver,
+          subscriptionService
+        )
+      : defaultPaymentService);
   const bachsConfigured = deps.bachsConfigured ?? false;
   const userAuthService =
     deps.userAuthService ??
     (deps.prisma || deps.sessionService
       ? new UserAuthService(prisma, sessionService)
       : defaultUserAuthService);
-  const gatewayResolver = deps.gatewayResolver;
   const logoStorage = deps.logoStorage ?? defaultLogoStorage;
-  const subscriptionService =
-    deps.subscriptionService ??
-    (deps.prisma
-      ? new SubscriptionService(prisma)
-      : defaultSubscriptionService);
   const authenticate =
     deps.authenticateToken ?? createAuthenticateToken(userAuthService);
 

@@ -16,6 +16,7 @@ import { createPlatformRouter } from "./routes/platform";
 import { prisma } from "./database/db";
 import { errorHandler } from "./middleware/errorHandler";
 import sessionService from "./services/sessionService";
+import routerService from "./services/routerService";
 import { BachsGateway } from "./services/paymentGateway";
 import { GatewayResolver } from "./services/gatewayResolver";
 import { PaymentService } from "./services/paymentService";
@@ -105,6 +106,7 @@ app.use(
   createAdminRouter({
     prisma,
     sessionService,
+    routerService,
     paymentService,
     wireguard: wireguardService,
     bachsConfigured: Boolean(process.env.BACHS_API_KEY?.trim()),
