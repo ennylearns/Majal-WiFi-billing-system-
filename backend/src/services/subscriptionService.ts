@@ -1,6 +1,6 @@
 import { Operator, PrismaClient } from '@prisma/client';
 import { prisma as defaultPrisma } from '../database/db';
-import { BachsGateway, PaymentGateway } from './paymentGateway';
+import { PaymentGateway } from './paymentGateway';
 import defaultEmailSender, { EmailSender } from './emailSender';
 
 export const SUBSCRIPTION_PRICE_NGN = 8000;
@@ -96,10 +96,7 @@ export class SubscriptionService {
 
   private get platformGateway(): PaymentGateway {
     if (!this.platformGatewayInstance) {
-      this.platformGatewayInstance = new BachsGateway({
-        apiKey: process.env.PLATFORM_BACHS_API_KEY || process.env.BACHS_API_KEY,
-        webhookSecret: process.env.PLATFORM_BACHS_WEBHOOK_SECRET || process.env.BACHS_WEBHOOK_SECRET,
-      });
+      throw new Error('Platform payment gateway is not configured');
     }
     return this.platformGatewayInstance;
   }

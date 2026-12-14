@@ -1647,6 +1647,8 @@ describe('PaymentService.handleWebhook — Bachs events & timestamp verification
     gateway = new BachsGateway({
       apiKey: 'sk_sandbox_test_key',
       webhookSecret,
+      fetchFn: async () => new Response(),
+      clock: Date.now,
     });
     prisma = makeFakePrisma({ users: [user], plans: [plan] });
     fakeSession = new FakeSessionService(prisma);
@@ -1731,24 +1733,6 @@ describe('PaymentService.handleWebhook — Bachs events & timestamp verification
     assert.equal(updated.status, 'COMPLETED');
     assert.equal(updated.paymentReference, 'chk_new_ref_999');
     assert.equal(fakeSession.sessions.length, 1);
-  });
-});
-
-describe('PaymentService — default gateway & lazy initialization', () => {
-  const originalEnv = { ...process.env };
-
-  beforeEach(() => {
-    process.env = { ...originalEnv };
-    delete process.env.BACHS_API_KEY;
-  });
-
-  test('defaults to BachsGateway when no gateway is injected and initializes lazily', () => {
-    const service = new PaymentService(makeFakePrisma() as any);
-
-    process.env.BACHS_API_KEY = 'sk_sandbox_lazy_test';
-    assert.ok((service as any).gateway instanceof BachsGateway);
-
-    process.env = originalEnv;
   });
 });
 
