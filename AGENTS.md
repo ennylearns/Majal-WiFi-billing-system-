@@ -2,6 +2,10 @@
 
 Read and obey [CODING-STANDARDS.md](./CODING-STANDARDS.md) before writing or editing any code.
 
+## Deployment & Prod Diagnostics
+
+See [DEPLOYMENT.md](./DEPLOYMENT.md) for VPS deploy, PM2/Nginx/WireGuard diagnostics, and troubleshooting. Live host/SSH target details live in the Home Repo brain (`projects/majal-wifi-billing-system.md`) or local `~/.ssh/config`.
+
 ## Agent skills
 
 ### Issue tracker
