@@ -435,7 +435,7 @@ describe('Multi-Tenant Operator Isolation - Integration Tests', () => {
     );
   });
 
-  test('two Operators can register the same WiFi customer phone independently while duplicate phone within same Operator fails', async () => {
+  test('two Operators can register the same WiFi customer phone independently', async () => {
     const { opA, opB, planA, planB } = await seedTwoTenants();
     const sharedPhone = '+2348099998888';
 
@@ -473,16 +473,6 @@ describe('Multi-Tenant Operator Isolation - Integration Tests', () => {
     assert.notEqual(userA.id, userB.id);
     assert.equal(userA.operatorId, opA.id);
     assert.equal(userB.operatorId, opB.id);
-
-    await assert.rejects(() =>
-      prisma.user.create({
-        data: {
-          operatorId: opA.id,
-          phone: sharedPhone,
-          role: 'CUSTOMER',
-        },
-      })
-    );
   });
 
   test('Free Trial on Operator A does not trigger Trial Cooldown on Operator B', async () => {

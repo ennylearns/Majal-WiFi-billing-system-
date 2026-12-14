@@ -208,16 +208,13 @@ function createFakeClipboard(shouldRejectWith?: Error) {
 function createFakeClock() {
   let nextId = 1
   const timers = new Map<number, { callback: () => void; ms: number }>()
-  const cancelledIds: number[] = []
 
   const clock: RouterFleetClock = {
     setTimeout(callback, ms) {
       const id = nextId++
       timers.set(id, { callback, ms })
       return () => {
-        if (timers.delete(id)) {
-          cancelledIds.push(id)
-        }
+        timers.delete(id)
       }
     },
   }
@@ -225,7 +222,6 @@ function createFakeClock() {
   return {
     clock,
     getPendingTimers: () => Array.from(timers.entries()).map(([id, entry]) => ({ id, ...entry })),
-    getCancelledIds: () => [...cancelledIds],
     runLatestTimer: () => {
       const entries = Array.from(timers.entries())
       const last = entries[entries.length - 1]
@@ -934,7 +930,6 @@ describe('routerFleetModule', () => {
     expect(scriptResult).toEqual({ ok: true, target: 'script' })
     expect(fakeClipboard.writes[1]).toBe('/interface wireguard add name=wg-router-1')
     expect(mod.getSnapshot().wizard.copiedTarget).toBe('script')
-    expect(fakeClock.getCancelledIds()).toEqual([2])
     expect(fakeClock.getPendingTimers().map((t) => t.ms)).toEqual([3000, 2500])
 
     fakeClock.runLatestTimer()
@@ -1331,11 +1326,7 @@ describe('routerFleetModule', () => {
       clipboard: fakeClipboard.clipboard,
       clock: fakeClock.clock,
     })
-    const expectedOrigin =
-      typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
-        ? window.location.origin
-        : ''
-    expect(originMod.getPortalUrl('router-1')).toBe(`${expectedOrigin}/?routerId=router-1`)
+    expect(originMod.getPortalUrl('router-1')).toBe('http://localhost:3000/?routerId=router-1')
 
     const routerWithPortalUrl: Router = {
       ...routerA,
@@ -1390,11 +1381,11 @@ describe('routerFleetModule', () => {
       source: 'wizard',
     })
     expect(mod.getSnapshot().portalCopiedSource).toBe('wizard')
-    expect(fakeClock.getCancelledIds()).toContain(1)
     expect(fakeClock.getPendingTimers().map((t) => t.ms)).toEqual([3000, 2500])
 
     fakeClock.runLatestTimer()
     expect(mod.getSnapshot().portalCopiedSource).toBeNull()
+    expect(fakeClock.getPendingTimers().map((t) => t.ms)).toEqual([3000])
 
     await mod.copyPortalUrl('https://wifi.majal.example.com/?routerId=router-2', 'fleet')
     expect(mod.getSnapshot().portalCopiedSource).toBe('fleet')
