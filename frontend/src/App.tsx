@@ -8,6 +8,8 @@ import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 import { AuthProvider, useAuth } from './hooks/useAuth'
 import type { AdminAuthModule } from './modules/admin-auth'
+import { RuntimeProvider } from './runtime'
+import type { FrontendRuntime } from './runtime'
 
 function RootEntry() {
   const [searchParams] = useSearchParams()
@@ -49,14 +51,17 @@ function AppRoutes() {
 }
 
 export interface AppProps {
+  runtime: FrontendRuntime
   authModule?: AdminAuthModule
 }
 
-function App({ authModule }: AppProps) {
+function App({ runtime, authModule }: AppProps) {
   return (
-    <AuthProvider module={authModule}>
-      <AppRoutes />
-    </AuthProvider>
+    <RuntimeProvider runtime={runtime}>
+      <AuthProvider module={authModule ?? runtime.adminAuth}>
+        <AppRoutes />
+      </AuthProvider>
+    </RuntimeProvider>
   )
 }
 

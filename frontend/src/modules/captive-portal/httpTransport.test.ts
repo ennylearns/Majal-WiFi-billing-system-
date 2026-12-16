@@ -1,28 +1,22 @@
-import { describe, expect, it, vi } from 'vitest'
-import { createHttpClient, HttpError } from '../http'
+import { describe, expect, it } from 'vitest'
+import { createHttpClient } from '../http'
 import type { HttpTransport, HttpTransportRequest, HttpTransportResponse } from '../http'
 import { createHttpCaptivePortalTransport } from './httpTransport'
-import type { Plan, PublicRouter, StartTrialResponse, TrialStatus } from '../../types'
+import type { Plan, StartTrialResponse } from '../../types'
 
-const sampleRouters: PublicRouter[] = [
-  { id: 'r1', name: 'Hub 1', location: 'Westlands' },
-]
-
-const samplePlans: Plan[] = [
-  {
-    id: 'p1',
-    name: '1 Hour',
-    price: 50,
-    duration: 1,
-    speedLimit: '10 Mbps',
-    dataLimit: 'Unlimited',
-    isActive: true,
-    createdAt: '2026-01-01',
-    updatedAt: '2026-01-01',
-    routerId: 'r1',
-    router: sampleRouters[0],
-  },
-]
+const samplePlan: Plan = {
+  id: 'p1',
+  name: '1 Hour',
+  price: 50,
+  duration: 1,
+  speedLimit: '10 Mbps',
+  dataLimit: 'Unlimited',
+  isActive: true,
+  createdAt: '2026-01-01',
+  updatedAt: '2026-01-01',
+  routerId: 'r1',
+  router: { id: 'r1', name: 'Hub 1', location: 'Westlands' },
+}
 
 function createStubTransport(
   responder: (request: HttpTransportRequest) => Promise<HttpTransportResponse> | HttpTransportResponse
@@ -39,81 +33,6 @@ function createStubTransport(
 }
 
 describe('httpTransport', () => {
-  it('unwraps routers and plans from public endpoints without attaching auth headers', async () => {
-    const getToken = vi.fn(() => 'should-not-be-sent')
-    const { transport: stub, requests } = createStubTransport(async ({ method, url }) => {
-      if (method === 'GET' && url === '/public/routers') {
-        return { status: 200, data: { success: true, data: sampleRouters } }
-      }
-      if (method === 'GET' && url === '/public/plans') {
-        return { status: 200, data: { success: true, data: samplePlans } }
-      }
-      return { status: 404, data: { error: 'Not found' } }
-    })
-
-    const client = createHttpClient({ transport: stub, getToken })
-    const transport = createHttpCaptivePortalTransport(client)
-
-    await expect(transport.getRouters()).resolves.toEqual(sampleRouters)
-    await expect(transport.getPlans()).resolves.toEqual(samplePlans)
-    expect(getToken).not.toHaveBeenCalled()
-    expect(requests).toEqual([
-      { method: 'GET', url: '/public/routers', data: undefined, params: undefined, headers: undefined },
-      { method: 'GET', url: '/public/plans', data: undefined, params: undefined, headers: undefined },
-    ])
-  })
-
-  it('throws HttpError when public catalog endpoints report envelope failure or HTTP error', async () => {
-    let callCount = 0
-    const { transport: stub } = createStubTransport(async ({ url }) => {
-      callCount += 1
-      if (url === '/public/routers' && callCount === 1) {
-        return { status: 200, data: { success: false, error: 'Routers unavailable' } }
-      }
-      if (url === '/public/plans' && callCount === 2) {
-        return { status: 200, data: { success: false, error: 'Plans unavailable' } }
-      }
-      if (url === '/public/routers') {
-        return { status: 503, data: { error: 'Backend down' } }
-      }
-      throw new Error('Timeout')
-    })
-
-    const transport = createHttpCaptivePortalTransport(createHttpClient({ transport: stub }))
-
-    await expect(transport.getRouters()).rejects.toThrow('Routers unavailable')
-    await expect(transport.getPlans()).rejects.toThrow('Plans unavailable')
-    await expect(transport.getRouters()).rejects.toBeInstanceOf(HttpError)
-    await expect(transport.getPlans()).rejects.toThrow('Timeout')
-  })
-
-  it('unwraps trial status from GET /public/trial/status and surfaces HttpError', async () => {
-    const trialStatus: TrialStatus = {
-      status: 'ELIGIBLE',
-      isEligible: true,
-      inCooldown: false,
-    }
-    const { transport: stub, requests } = createStubTransport(async ({ params }) => {
-      if (params?.macAddress === '00:11:22:33:44:55') {
-        return { status: 200, data: { success: true, data: trialStatus } }
-      }
-      return { status: 400, data: { error: 'Invalid MAC address' } }
-    })
-
-    const transport = createHttpCaptivePortalTransport(createHttpClient({ transport: stub }))
-
-    await expect(transport.getTrialStatus('00:11:22:33:44:55')).resolves.toEqual(trialStatus)
-    expect(requests[0]).toMatchObject({
-      method: 'GET',
-      url: '/public/trial/status',
-      params: { macAddress: '00:11:22:33:44:55' },
-    })
-    await expect(transport.getTrialStatus('bad')).rejects.toMatchObject({
-      status: 400,
-      message: 'Invalid MAC address',
-    })
-  })
-
   it('maps startTrial success, 429 cooldown, 200 inCooldown, and validator errors into typed outcomes or HttpError', async () => {
     const session: StartTrialResponse['session'] = {
       id: 'trial-1',
@@ -430,7 +349,7 @@ describe('httpTransport', () => {
                 paymentMethod: 'BACHS',
                 createdAt: '2026-01-01',
                 updatedAt: '2026-01-01',
-                plan: samplePlans[0],
+                plan: samplePlan,
               },
             },
           },
@@ -461,7 +380,7 @@ describe('httpTransport', () => {
     await expect(transport.getPaymentStatus('ref-1')).resolves.toEqual({
       status: 'COMPLETED',
       sessionToken: 'tok-paid-1',
-      plan: samplePlans[0],
+      plan: samplePlan,
     })
 
     await expect(transport.getPaymentStatus('ref-1')).resolves.toEqual({

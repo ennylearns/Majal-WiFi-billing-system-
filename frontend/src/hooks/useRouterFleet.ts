@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { httpClient } from '../runtime'
+import { useRuntime } from '../runtime'
 import {
   createBrowserClipboard,
   createBrowserClock,
@@ -24,6 +24,7 @@ export interface UseRouterFleetOptions {
 }
 
 export function useRouterFleet(options?: UseRouterFleetOptions) {
+  const { httpClient } = useRuntime()
   const onLoadErrorRef = useRef(options?.onLoadError)
   onLoadErrorRef.current = options?.onLoadError
 

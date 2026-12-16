@@ -6,20 +6,29 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import { createMockPrisma, MockPrismaClient } from '../../test-utils/mockPrisma';
 import { createAdminRouter } from '../admin';
-import { ListSessionsParams, SessionService } from '../../services/sessionService';
+import { SessionService } from '../../services/sessionService';
 import { FakeHotspot } from '../../services/hotspotClient';
 
 describe('Admin Session Endpoints - Integration Tests', () => {
   const JWT_SECRET = 'test_jwt_secret_for_admin_sessions';
   let prisma: MockPrismaClient;
   let fakeHotspot: FakeHotspot;
-  let sessionService: SessionService;
   let server: http.Server;
   let baseUrl: string;
   let adminToken: string;
   let nonAdminToken: string;
   let testOperatorId: string;
   const originalEnv = { ...process.env };
+
+  function setup() {
+    const mockPrisma = createMockPrisma();
+    const hotspot = new FakeHotspot();
+    const svc = new SessionService(mockPrisma, () => hotspot);
+    const app = express();
+    app.use(express.json());
+    app.use('/api/admin', createAdminRouter({ prisma: mockPrisma, sessionService: svc }));
+    return { prisma: mockPrisma, fakeHotspot: hotspot, sessionService: svc, app };
+  }
 
   async function seedAuthUsers() {
     const operator = await prisma.operator.create({
@@ -51,15 +60,11 @@ describe('Admin Session Endpoints - Integration Tests', () => {
     process.env.NODE_ENV = 'development';
     process.env.JWT_SECRET = JWT_SECRET;
 
-    prisma = createMockPrisma();
-    fakeHotspot = new FakeHotspot();
-    sessionService = new SessionService(prisma, () => fakeHotspot);
+    const ctx = setup();
+    prisma = ctx.prisma;
+    fakeHotspot = ctx.fakeHotspot;
 
-    const app = express();
-    app.use(express.json());
-    app.use('/api/admin', createAdminRouter({ prisma, sessionService }));
-
-    server = http.createServer(app);
+    server = http.createServer(ctx.app);
     await new Promise<void>((resolve) => {
       server.listen(0, () => resolve());
     });
@@ -187,44 +192,6 @@ describe('Admin Session Endpoints - Integration Tests', () => {
     });
   });
 
-  test('GET /api/admin/sessions delegates query params to injected sessionService.listSessions', async () => {
-    let capturedParams: ListSessionsParams | undefined;
-    const customSessionService = new SessionService(prisma, () => fakeHotspot);
-    customSessionService.listSessions = async (params?: ListSessionsParams) => {
-      capturedParams = params;
-      return {
-        sessions: [],
-        pagination: { page: 3, limit: 5, total: 0, pages: 0 },
-      };
-    };
-
-    const customApp = express();
-    customApp.use(express.json());
-    customApp.use('/api/admin', createAdminRouter({ prisma, sessionService: customSessionService }));
-
-    const customServer = http.createServer(customApp);
-    await new Promise<void>((resolve) => customServer.listen(0, () => resolve()));
-    const customPort = (customServer.address() as AddressInfo).port;
-
-    try {
-      const res = await fetch(`http://127.0.0.1:${customPort}/api/admin/sessions?page=3&limit=5&status=EXPIRED`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      assert.equal(res.status, 200);
-      const body = (await res.json()) as any;
-      assert.deepEqual(capturedParams, { page: 3, limit: 5, status: 'EXPIRED', operatorId: testOperatorId });
-      assert.deepEqual(body, {
-        success: true,
-        data: {
-          sessions: [],
-          pagination: { page: 3, limit: 5, total: 0, pages: 0 },
-        },
-      });
-    } finally {
-      await new Promise<void>((resolve) => customServer.close(() => resolve()));
-    }
-  });
-
   test('POST /api/admin/sessions/:id/terminate returns 200, marks session TERMINATED, and cleans up hotspot user', async () => {
     const routerRecord = await prisma.router.create({
       data: {
@@ -258,9 +225,13 @@ describe('Admin Session Endpoints - Integration Tests', () => {
       message: 'Session terminated successfully',
     });
 
-    const updated = await prisma.session.findUnique({ where: { id: session.id } });
-    assert.equal(updated?.status, 'TERMINATED');
     assert.equal(fakeHotspot.users.has('term-tok-1'), false);
+    const listRes = await fetch(`${baseUrl}/sessions?status=TERMINATED`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(listRes.status, 200);
+    const listBody = (await listRes.json()) as any;
+    assert.equal(listBody.data.sessions.find((s: any) => s.id === session.id)?.status, 'TERMINATED');
   });
 
   test('POST /api/admin/sessions/:id/terminate returns 404 when session is missing', async () => {
@@ -277,10 +248,16 @@ describe('Admin Session Endpoints - Integration Tests', () => {
   });
 
   test('POST /api/admin/sessions/:id/terminate returns 500 on unexpected service failure', async () => {
-    const failingSessionService = new SessionService(prisma, () => fakeHotspot);
-    failingSessionService.terminateSession = async () => {
-      throw new Error('Unexpected database error');
-    };
+    const failingPrisma = {
+      ...prisma,
+      session: {
+        ...prisma.session,
+        findUnique: async () => {
+          throw new Error('Unexpected database error');
+        },
+      },
+    } as unknown as MockPrismaClient;
+    const failingSessionService = new SessionService(failingPrisma, () => fakeHotspot);
 
     const customApp = express();
     customApp.use(express.json());

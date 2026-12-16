@@ -6,7 +6,7 @@ import {
   X,
 } from 'lucide-react'
 import { getErrorMessage } from '../modules/http'
-import { adminEndpoints } from '../runtime'
+import { useRuntime } from '../runtime'
 import toast from 'react-hot-toast'
 import type { Session } from '../types'
 
@@ -68,6 +68,7 @@ function StatusDot({ status }: { status: Session['status'] }) {
 }
 
 const SessionsManagement: React.FC = () => {
+  const { adminEndpoints } = useRuntime()
   const [sessions, setSessions] = useState<Session[]>([])
   const [loading, setLoading] = useState(true)
   const [currentPage, setCurrentPage] = useState(1)
@@ -91,7 +92,7 @@ const SessionsManagement: React.FC = () => {
     } finally {
       setLoading(false)
     }
-  }, [currentPage, statusFilter])
+  }, [adminEndpoints, currentPage, statusFilter])
 
   useEffect(() => {
     fetchSessions()

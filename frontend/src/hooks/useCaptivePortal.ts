@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { httpClient } from '../runtime'
+import { useRuntime } from '../runtime'
 import {
   createBrowserClock,
   createBrowserNavigation,
@@ -54,6 +54,7 @@ function readQueryFromSearchParams(
 }
 
 export function useCaptivePortal(overrides?: UseCaptivePortalOptions) {
+  const { httpClient } = useRuntime()
   const { slug } = useParams<{ slug?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const setSearchParamsRef = useRef(setSearchParams)

@@ -12,7 +12,7 @@ import type {
   AdminLoginOutcome,
   OperatorSignupInput,
 } from '../modules/admin-auth'
-import { adminAuth } from '../runtime'
+import { useRuntime } from '../runtime'
 import type { User } from '../types'
 
 interface AuthContextType {
@@ -36,41 +36,44 @@ export interface AuthProviderProps {
 
 export const AuthProvider: React.FC<AuthProviderProps> = ({
   children,
-  module: authModule = adminAuth,
+  module: authModule,
 }) => {
+  const { adminAuth } = useRuntime()
+  const resolvedAuthModule = authModule ?? adminAuth
+
   const snapshot = useSyncExternalStore(
-    authModule.subscribe,
-    authModule.getSnapshot,
-    authModule.getSnapshot
+    resolvedAuthModule.subscribe,
+    resolvedAuthModule.getSnapshot,
+    resolvedAuthModule.getSnapshot
   )
 
   useEffect(() => {
-    void authModule.initialize()
-  }, [authModule])
+    void resolvedAuthModule.initialize()
+  }, [resolvedAuthModule])
 
   const login = useCallback(
-    (email: string, password: string) => authModule.login(email, password),
-    [authModule]
+    (email: string, password: string) => resolvedAuthModule.login(email, password),
+    [resolvedAuthModule]
   )
 
   const signup = useCallback(
-    (input: OperatorSignupInput) => authModule.signup(input),
-    [authModule]
+    (input: OperatorSignupInput) => resolvedAuthModule.signup(input),
+    [resolvedAuthModule]
   )
 
   const forgotPassword = useCallback(
-    (email: string) => authModule.forgotPassword(email),
-    [authModule]
+    (email: string) => resolvedAuthModule.forgotPassword(email),
+    [resolvedAuthModule]
   )
 
   const resetPassword = useCallback(
-    (token: string, password: string) => authModule.resetPassword(token, password),
-    [authModule]
+    (token: string, password: string) => resolvedAuthModule.resetPassword(token, password),
+    [resolvedAuthModule]
   )
 
   const logout = useCallback(() => {
-    authModule.logout()
-  }, [authModule])
+    resolvedAuthModule.logout()
+  }, [resolvedAuthModule])
 
   const value = useMemo<AuthContextType>(
     () => ({

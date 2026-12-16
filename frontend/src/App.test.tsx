@@ -4,49 +4,18 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import toast from 'react-hot-toast'
 import App from './App'
 import { useAuth } from './hooks/useAuth'
-import {
-  createAdminAuthModule,
-  createHttpAdminAuthTransport,
-} from './modules/admin-auth'
+import { createRuntime } from './runtime'
 import type {
-  AdminAuthModule,
   AdminAuthStorage,
   AdminAuthStorageRecord,
   AdminAuthStorageWriteInput,
 } from './modules/admin-auth'
-import { createAdminEndpoints, createHttpClient } from './modules/http'
 import type {
-  AdminEndpoints,
   HttpTransport,
   HttpTransportRequest,
   HttpTransportResponse,
 } from './modules/http'
 import type { User } from './types'
-
-let activeAdminEndpoints: AdminEndpoints | null = null
-
-vi.mock('./runtime', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./runtime')>()
-  return {
-    ...actual,
-    adminEndpoints: new Proxy({} as AdminEndpoints, {
-      get(_target, prop) {
-        if (typeof prop === 'symbol' || prop === 'then') {
-          return undefined
-        }
-        return (...args: unknown[]) => {
-          if (!activeAdminEndpoints) {
-            throw new Error(`adminEndpoints.${prop} called without active test harness`)
-          }
-          const fn = activeAdminEndpoints[prop as keyof AdminEndpoints] as (
-            ...fnArgs: unknown[]
-          ) => unknown
-          return fn(...args)
-        }
-      },
-    }),
-  }
-})
 
 vi.mock('react-hot-toast', () => ({
   default: {
@@ -158,32 +127,23 @@ function createAppHarness(options: {
     return defaultResponder(request)
   }
 
-  const authModuleRef: { current?: AdminAuthModule } = {}
-  const httpClient = createHttpClient({
+  const runtime = createRuntime({
     transport,
-    getToken: () => authModuleRef.current!.getToken(),
-    onUnauthorized: () => authModuleRef.current!.handleUnauthorized(),
-  })
-  const authModule = createAdminAuthModule({
-    transport: createHttpAdminAuthTransport(httpClient),
     storage,
     clock: { now: () => NOW_MS },
   })
-  authModuleRef.current = authModule
-  activeAdminEndpoints = createAdminEndpoints(httpClient)
 
-  return { authModule, storage, requests, defaultResponder }
+  return { runtime, storage, requests, defaultResponder }
 }
 
 describe('Admin Auth App Integration', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    activeAdminEndpoints = null
   })
 
   it('transitions from login to admin dashboard without infinite redirect loop', async () => {
     const adminUser = makeUser()
-    const { authModule, storage, requests, defaultResponder } = createAppHarness({
+    const { runtime, storage, requests, defaultResponder } = createAppHarness({
       responder: async (request) => {
         if (request.method === 'POST' && request.url === '/auth/admin/login') {
           return {
@@ -197,7 +157,7 @@ describe('Admin Auth App Integration', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin/login']}>
-        <App authModule={authModule} />
+        <App runtime={runtime} />
       </MemoryRouter>
     )
 
@@ -220,7 +180,7 @@ describe('Admin Auth App Integration', () => {
   })
 
   it('displays backend error inline without reloading when login fails with 401', async () => {
-    const { authModule } = createAppHarness({
+    const { runtime } = createAppHarness({
       responder: async (request) => {
         if (request.method === 'POST' && request.url === '/auth/admin/login') {
           return {
@@ -234,7 +194,7 @@ describe('Admin Auth App Integration', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin/login']}>
-        <App authModule={authModule} />
+        <App runtime={runtime} />
       </MemoryRouter>
     )
 
@@ -255,7 +215,7 @@ describe('Admin Auth App Integration', () => {
 
   it('signs out from admin dashboard, clears storage, and navigates to /admin/login', async () => {
     const adminUser = makeUser()
-    const { authModule, storage } = createAppHarness({
+    const { runtime, storage } = createAppHarness({
       initialStorage: {
         token: 'existing-token',
         userJson: JSON.stringify(adminUser),
@@ -265,7 +225,7 @@ describe('Admin Auth App Integration', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin']}>
-        <App authModule={authModule} />
+        <App runtime={runtime} />
       </MemoryRouter>
     )
 
@@ -286,11 +246,11 @@ describe('Admin Auth App Integration', () => {
   })
 
   it('redirects unauthenticated user accessing /admin to /admin/login', async () => {
-    const { authModule } = createAppHarness()
+    const { runtime } = createAppHarness()
 
     render(
       <MemoryRouter initialEntries={['/admin']}>
-        <App authModule={authModule} />
+        <App runtime={runtime} />
       </MemoryRouter>
     )
 
@@ -300,7 +260,7 @@ describe('Admin Auth App Integration', () => {
   })
 
   it('clears auth storage and redirects to /admin/login when stale profile check returns 401', async () => {
-    const { authModule, storage } = createAppHarness({
+    const { runtime, storage } = createAppHarness({
       initialStorage: {
         token: 'expired-token',
         userJson: JSON.stringify(makeUser()),
@@ -319,7 +279,7 @@ describe('Admin Auth App Integration', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin']}>
-        <App authModule={authModule} />
+        <App runtime={runtime} />
       </MemoryRouter>
     )
 
@@ -335,7 +295,7 @@ describe('Admin Auth App Integration', () => {
 
   it('clears auth storage and redirects reactively to /admin/login without page reload when a protected admin call returns 401', async () => {
     const initialHref = window.location.href
-    const { authModule, storage } = createAppHarness({
+    const { runtime, storage } = createAppHarness({
       initialStorage: {
         token: 'revoked-token',
         userJson: JSON.stringify(makeUser()),
@@ -354,7 +314,7 @@ describe('Admin Auth App Integration', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin']}>
-        <App authModule={authModule} />
+        <App runtime={runtime} />
       </MemoryRouter>
     )
 
@@ -370,7 +330,7 @@ describe('Admin Auth App Integration', () => {
   })
 
   it('redirects authenticated admin accessing /admin/login to /admin', async () => {
-    const { authModule } = createAppHarness({
+    const { runtime } = createAppHarness({
       initialStorage: {
         token: 'existing-token',
         userJson: JSON.stringify(makeUser({ role: 'SUPER_ADMIN' })),
@@ -380,7 +340,7 @@ describe('Admin Auth App Integration', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin/login']}>
-        <App authModule={authModule} />
+        <App runtime={runtime} />
       </MemoryRouter>
     )
 
@@ -402,7 +362,7 @@ describe('Admin Auth App Integration', () => {
 
     const { unmount } = render(
       <MemoryRouter initialEntries={['/admin/login']}>
-        <App authModule={loginHarness.authModule} />
+        <App runtime={loginHarness.runtime} />
       </MemoryRouter>
     )
 
@@ -423,7 +383,7 @@ describe('Admin Auth App Integration', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin']}>
-        <App authModule={adminHarness.authModule} />
+        <App runtime={adminHarness.runtime} />
       </MemoryRouter>
     )
 
@@ -434,7 +394,7 @@ describe('Admin Auth App Integration', () => {
   })
 
   it('surfaces HttpError.message in toast when loading dashboard stats fails', async () => {
-    const { authModule } = createAppHarness({
+    const { runtime } = createAppHarness({
       initialStorage: {
         token: 'existing-token',
         userJson: JSON.stringify(makeUser()),
@@ -472,7 +432,7 @@ describe('Admin Auth App Integration', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin']}>
-        <App authModule={authModule} />
+        <App runtime={runtime} />
       </MemoryRouter>
     )
 
@@ -500,7 +460,7 @@ describe('Admin Auth App Integration', () => {
 
   it('intercepts HTTP 402 SUBSCRIPTION_LOCKED on AdminDashboard and routes directly to Settings Billing tab', async () => {
     const adminUser = makeUser({ role: 'OPERATOR', operatorId: 'op-1' })
-    const { authModule, defaultResponder } = createAppHarness({
+    const { runtime, defaultResponder } = createAppHarness({
       initialStorage: {
         token: 'locked-token',
         userJson: JSON.stringify(adminUser),
@@ -555,7 +515,7 @@ describe('Admin Auth App Integration', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin']}>
-        <App authModule={authModule} />
+        <App runtime={runtime} />
       </MemoryRouter>
     )
 
@@ -571,7 +531,7 @@ describe('Admin Auth App Integration', () => {
       operatorId: 'op-1',
       subscriptionStatus: 'SOFT_LOCKED',
     })
-    const { authModule, defaultResponder } = createAppHarness({
+    const { runtime, defaultResponder } = createAppHarness({
       initialStorage: {
         token: 'locked-token',
         userJson: JSON.stringify(lockedUser),
@@ -616,7 +576,7 @@ describe('Admin Auth App Integration', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin/settings']}>
-        <App authModule={authModule} />
+        <App runtime={runtime} />
       </MemoryRouter>
     )
 
@@ -638,7 +598,7 @@ describe('Admin Auth App Integration', () => {
 
     const { unmount } = render(
       <MemoryRouter initialEntries={['/admin']}>
-        <App authModule={operatorHarness.authModule} />
+        <App runtime={operatorHarness.runtime} />
       </MemoryRouter>
     )
 
@@ -689,7 +649,7 @@ describe('Admin Auth App Integration', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin/operators']}>
-        <App authModule={platformHarness.authModule} />
+        <App runtime={platformHarness.runtime} />
       </MemoryRouter>
     )
 

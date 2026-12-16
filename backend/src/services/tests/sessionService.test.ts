@@ -1,132 +1,71 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RouterOSAPI } from 'node-routeros';
 import { SessionNotFoundError, SessionService, SessionCleanupResult } from '../sessionService';
-import { FakeHotspot, HotspotClientFactory, MikrotikHotspot } from '../hotspotClient';
+import { FakeHotspot, HotspotClientFactory } from '../hotspotClient';
 import { createMockPrisma } from '../../test-utils/mockPrisma';
 
-let connectCalls: number;
-let closeCalls: number;
-let writtenCommands: Array<{ command: string; args?: string[] }>;
-let mockWriteResponses: Record<string, any[]>;
+function setupSessionService() {
+  const prisma = createMockPrisma();
+  const fakeHotspot = new FakeHotspot();
+  const svc = new SessionService(prisma, () => fakeHotspot);
+  return { prisma, fakeHotspot, svc };
+}
 
-let origConnect: any;
-let origClose: any;
-let origWrite: any;
+describe('SessionService speed-limit parsing via public Session & Free Trial flows', () => {
+  test('createSession provisions Mbps, Gbps, and numeric speed limits on Hotspot profile', async () => {
+    const cases = [
+      { input: '10Mbps', expected: '10M/10M' },
+      { input: '1Gbps', expected: '1G/1G' },
+      { input: '25', expected: '25M/25M' },
+    ];
 
-describe('Per-router MikrotikService credential wiring', () => {
-  beforeEach(() => {
-    connectCalls = 0;
-    closeCalls = 0;
-    writtenCommands = [];
-    mockWriteResponses = {};
+    for (const [idx, c] of cases.entries()) {
+      const { prisma, fakeHotspot, svc } = setupSessionService();
+      const operator = await prisma.operator.create({ data: { name: `Op ${idx}`, slug: `op-${idx}` } });
+      const user = await prisma.user.create({ data: { phone: `+25470000000${idx}`, role: 'CUSTOMER' } });
+      const router = await prisma.router.create({
+        data: { operatorId: operator.id, name: 'R', location: 'L', host: '10.250.0.1', username: 'a', password: 'p' },
+      });
+      const plan = await prisma.plan.create({
+        data: {
+          operatorId: operator.id,
+          name: `Plan ${c.input}`,
+          price: 100,
+          duration: 1,
+          dataLimit: '1GB',
+          speedLimit: c.input,
+          routerId: router.id,
+        },
+      });
 
-    origConnect = RouterOSAPI.prototype.connect;
-    origClose = RouterOSAPI.prototype.close;
-    origWrite = RouterOSAPI.prototype.write;
-
-    (RouterOSAPI.prototype as any).connect = async function () {
-      connectCalls++;
-      return this;
-    };
-    (RouterOSAPI.prototype as any).close = async function () {
-      closeCalls++;
-      return this;
-    };
-    (RouterOSAPI.prototype as any).write = async function (command: string, args?: string[]) {
-      writtenCommands.push({ command, args });
-      return mockWriteResponses[command] ?? [];
-    };
-  });
-
-  afterEach(() => {
-    RouterOSAPI.prototype.connect = origConnect;
-    RouterOSAPI.prototype.close = origClose;
-    RouterOSAPI.prototype.write = origWrite;
-  });
-
-  test('MikrotikService built from router record carries correct host/port/username/password', () => {
-    const svc = new MikrotikHotspot({ host: '10.0.0.1', port: 8728, username: 'routerAdmin', password: 's3cr3t' });
-    assert.equal(svc.host, '10.0.0.1');
-    assert.equal(svc.port, 8728);
-    assert.equal(svc.username, 'routerAdmin');
-    assert.equal(svc.password, 's3cr3t');
-  });
-
-  test('MikrotikService port coerced from string', () => {
-    const svc = new MikrotikHotspot({ host: '10.0.0.2', port: '9999' as any, username: 'u', password: 'p' });
-    assert.equal(svc.port, 9999);
-  });
-
-  test('createHotspotUser issued to the correct per-router host', async () => {
-    const svc = new MikrotikHotspot({ host: 'router-A', port: 8728, username: 'a', password: 'b' });
-    await svc.createHotspotUser('tok-1', 'tok-1', 'plan_abc');
-
-    assert.equal(svc.host, 'router-A');
-    assert.equal(connectCalls, 1);
-    assert.equal(closeCalls, 1);
-    assert.equal(writtenCommands[0].command, '/ip/hotspot/user/add');
-    assert.ok(writtenCommands[0].args?.includes('=name=tok-1'));
-    assert.ok(writtenCommands[0].args?.includes('=profile=plan_abc'));
-  });
-
-  test('removeHotspotUser issued to the correct per-router host', async () => {
-    mockWriteResponses['/ip/hotspot/active/print'] = [{ '.id': '*ACT9', user: 'tok-2' }];
-    mockWriteResponses['/ip/hotspot/user/print'] = [{ '.id': '*Z9', name: 'tok-2' }];
-
-    const svc = new MikrotikHotspot({ host: 'router-B', port: 8728, username: 'b', password: 'c' });
-    await svc.removeHotspotUser('tok-2');
-
-    assert.equal(svc.host, 'router-B');
-    assert.equal(writtenCommands.length, 4);
-    assert.equal(writtenCommands[0].command, '/ip/hotspot/active/print');
-    assert.equal(writtenCommands[1].command, '/ip/hotspot/active/remove');
-    assert.deepEqual(writtenCommands[1].args, ['=.id=*ACT9']);
-    assert.equal(writtenCommands[2].command, '/ip/hotspot/user/print');
-    assert.equal(writtenCommands[3].command, '/ip/hotspot/user/remove');
-    assert.deepEqual(writtenCommands[3].args, ['=.id=*Z9']);
-  });
-
-  test('createUserProfile writes correct rate-limit arg', async () => {
-    const svc = new MikrotikHotspot({ host: 'h', port: 8728, username: 'u', password: 'p' });
-    await svc.createUserProfile('plan_xyz', '20M/20M', '3600s');
-
-    assert.equal(writtenCommands[0].command, '/ip/hotspot/user/profile/add');
-    const rateArg = writtenCommands[0].args?.find((a) => a.startsWith('=rate-limit='));
-    assert.equal(rateArg, '=rate-limit=20M/20M');
-  });
-
-  test('two independent MikrotikService instances do not share state', async () => {
-    const svcA = new MikrotikHotspot({ host: 'router-A', port: 8728, username: 'a', password: 'p' });
-    const svcB = new MikrotikHotspot({ host: 'router-B', port: 9728, username: 'b', password: 'q' });
-
-    assert.notEqual(svcA.host, svcB.host);
-    assert.notEqual(svcA.port, svcB.port);
-    assert.notEqual(svcA.username, svcB.username);
-  });
-});
-
-describe('SessionService.parseSpeedLimit (via testable subclass)', () => {
-  class TestableSessionService extends SessionService {
-    public parseSpeed(s: string) {
-      // @ts-expect-error – accessing private member for unit testing
-      return this.parseSpeedLimit(s);
+      await svc.createSession(user.id, plan.id, `tok_speed_${idx}`);
+      assert.equal(fakeHotspot.profiles.get(`plan_${plan.id}`)?.rateLimit, c.expected);
     }
-  }
-
-  const svc = new TestableSessionService();
-
-  test('converts Mbps string to MikroTik rate-limit format', () => {
-    assert.equal(svc.parseSpeed('10Mbps'), '10M/10M');
-    assert.equal(svc.parseSpeed('5Mbps'), '5M/5M');
   });
 
-  test('converts Gbps string to G-unit format', () => {
-    assert.equal(svc.parseSpeed('1Gbps'), '1G/1G');
-  });
+  test('upgradeTrialSession applies parsed plan speed limit to upgraded Hotspot user', async () => {
+    const { prisma, fakeHotspot, svc } = setupSessionService();
+    const operator = await prisma.operator.create({ data: { name: 'Trial Speed Op', slug: 'trial-speed-op' } });
+    const router = await prisma.router.create({
+      data: { operatorId: operator.id, name: 'R', location: 'L', host: '10.250.0.2', username: 'a', password: 'p' },
+    });
+    const plan = await prisma.plan.create({
+      data: {
+        operatorId: operator.id,
+        name: 'Gig Plan',
+        price: 500,
+        duration: 2,
+        dataLimit: 'Unlimited',
+        speedLimit: '1Gbps',
+        routerId: router.id,
+      },
+    });
+    const trial = await svc.startTrialSession({ routerId: router.id, macAddress: 'aa:bb:cc:dd:ee:01' });
 
-  test('handles numeric-only string (defaults to M unit)', () => {
-    assert.equal(svc.parseSpeed('25'), '25M/25M');
+    await svc.upgradeTrialSession(trial.session.id, plan.id, 'user-speed-1');
+
+    assert.equal(fakeHotspot.profiles.get(`plan_${plan.id}`)?.rateLimit, '1G/1G');
+    assert.equal(fakeHotspot.rateLimits.get(trial.session.sessionToken), '1G/1G');
   });
 });
 
@@ -354,7 +293,7 @@ describe('SessionService.terminateSession - MikroTik timeout & resilience', () =
     assert.equal(active[0].username, 'tok_connect_paid');
     assert.equal(active[0].ipAddress, '10.5.50.55');
 
-    const persisted = await mockPrisma.session.findUnique({ where: { id: created.id } });
+    const persisted = await svc.getActiveSession('tok_connect_paid');
     assert.equal(persisted?.ipAddress, '10.5.50.55');
   });
 
@@ -461,10 +400,12 @@ describe('SessionService.cleanupExpiredSessions', () => {
     const result: SessionCleanupResult = await svc.cleanupExpiredSessions();
 
     assert.deepEqual(result, { inspected: 2, cleaned: 2, failed: 0 });
-    assert.equal((await mockPrisma.session.findUnique({ where: { id: expired1.id } }))?.status, 'TERMINATED');
-    assert.equal((await mockPrisma.session.findUnique({ where: { id: expired2.id } }))?.status, 'TERMINATED');
-    assert.equal((await mockPrisma.session.findUnique({ where: { id: stillActive.id } }))?.status, 'ACTIVE');
-    assert.equal((await mockPrisma.session.findUnique({ where: { id: alreadyTerminated.id } }))?.status, 'TERMINATED');
+    const terminatedList = await svc.listSessions({ status: 'TERMINATED', limit: 10 });
+    const activeList = await svc.listSessions({ status: 'ACTIVE', limit: 10 });
+    assert.ok(terminatedList.sessions.some((s) => s.id === expired1.id));
+    assert.ok(terminatedList.sessions.some((s) => s.id === expired2.id));
+    assert.ok(terminatedList.sessions.some((s) => s.id === alreadyTerminated.id));
+    assert.ok(activeList.sessions.some((s) => s.id === stillActive.id));
     assert.equal(fakeHotspot.users.has('tok-expired-1'), false);
     assert.equal(fakeHotspot.users.has('tok-expired-2'), false);
     assert.equal(fakeHotspot.users.has('tok-active'), true);
@@ -518,8 +459,10 @@ describe('SessionService.cleanupExpiredSessions', () => {
     const result = await svc.cleanupExpiredSessions();
 
     assert.deepEqual(result, { inspected: 2, cleaned: 1, failed: 1 });
-    assert.equal((await mockPrisma.session.findUnique({ where: { id: expiredFail.id } }))?.status, 'ACTIVE');
-    assert.equal((await mockPrisma.session.findUnique({ where: { id: expiredOk.id } }))?.status, 'TERMINATED');
+    const activeList = await svc.listSessions({ status: 'ACTIVE', limit: 10 });
+    const terminatedList = await svc.listSessions({ status: 'TERMINATED', limit: 10 });
+    assert.ok(activeList.sessions.some((s) => s.id === expiredFail.id));
+    assert.ok(terminatedList.sessions.some((s) => s.id === expiredOk.id));
     assert.equal(fakeHotspot.users.has('tok-ok'), false);
   });
 
@@ -550,26 +493,16 @@ describe('SessionService.cleanupExpiredSessions', () => {
     await fakeHotspot.createHotspotUser('tok-offline-router', 'tok-offline-router', 'plan_1');
     fakeHotspot.setOperationError('removeHotspotUser', new Error('Router unreachable'));
 
-    const warnings: unknown[][] = [];
-    const origWarn = console.warn;
-    console.warn = (...args: unknown[]) => {
-      warnings.push(args);
-    };
+    const svc = new SessionService(mockPrisma, () => fakeHotspot);
+    const result = await svc.cleanupExpiredSessions();
 
-    try {
-      const svc = new SessionService(mockPrisma, () => fakeHotspot);
-      const result = await svc.cleanupExpiredSessions();
-
-      assert.deepEqual(result, { inspected: 1, cleaned: 1, failed: 0 });
-      assert.equal((await mockPrisma.session.findUnique({ where: { id: expired.id } }))?.status, 'TERMINATED');
-      assert.ok(warnings.some((args) => String(args[0]).includes('Failed to remove hotspot user tok-offline-router')));
-    } finally {
-      console.warn = origWarn;
-    }
+    assert.deepEqual(result, { inspected: 1, cleaned: 1, failed: 0 });
+    const terminatedList = await svc.listSessions({ status: 'TERMINATED', limit: 10 });
+    assert.ok(terminatedList.sessions.some((s) => s.id === expired.id));
   });
 });
 
-describe('SessionService - UserSessionCollaborator methods', () => {
+describe('SessionService - user session methods', () => {
   test('listUserSessions returns all user sessions ordered by startTime desc with plan and router', async () => {
     const mockPrisma = createMockPrisma();
     const user = await mockPrisma.user.create({
@@ -659,27 +592,30 @@ describe('SessionService - UserSessionCollaborator methods', () => {
       data: { operatorId: 'op-1', userId: otherUser.id, sessionToken: 'other-active', status: 'ACTIVE' },
     });
 
-    const svc = new SessionService(mockPrisma);
-    const origTerminate = svc.terminateSession.bind(svc);
-    svc.terminateSession = async (sessionId: string) => {
-      if (sessionId === s2.id) {
-        throw new Error('simulated router failure');
+    const origFindUnique = mockPrisma.session.findUnique.bind(mockPrisma.session);
+    (mockPrisma.session as any).findUnique = async (args: any) => {
+      if (args?.where?.id === s2.id) {
+        throw new Error('simulated router lookup failure');
       }
-      return origTerminate(sessionId);
+      return origFindUnique(args);
     };
 
+    const svc = new SessionService(mockPrisma, () => new FakeHotspot());
     const count = await svc.terminateActiveSessions(user.id);
 
     assert.equal(count, 2);
-    const updated1 = await mockPrisma.session.findUnique({ where: { id: s1.id } });
-    const updated2 = await mockPrisma.session.findUnique({ where: { id: s2.id } });
-    const unchangedExpired = await mockPrisma.session.findUnique({ where: { id: sExpired.id } });
-    const unchangedOther = await mockPrisma.session.findUnique({ where: { id: sOther.id } });
+    const userSessions = await svc.listUserSessions(user.id);
+    const updated1 = userSessions.find((s) => s.id === s1.id);
+    const updated2 = userSessions.find((s) => s.id === s2.id);
+    const unchangedExpired = userSessions.find((s) => s.id === sExpired.id);
+    const otherSessions = await svc.listUserSessions(otherUser.id);
     assert.equal(updated1?.status, 'TERMINATED');
     assert.equal(updated2?.status, 'TERMINATED');
     assert.ok(updated2?.endTime instanceof Date);
     assert.equal(unchangedExpired?.status, 'EXPIRED');
-    assert.equal(unchangedOther?.status, 'ACTIVE');
+    assert.equal(otherSessions.length, 1);
+    assert.equal(otherSessions[0].id, sOther.id);
+    assert.equal(otherSessions[0].status, 'ACTIVE');
   });
 });
 

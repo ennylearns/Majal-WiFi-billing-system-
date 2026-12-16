@@ -4,11 +4,20 @@ import {
   createBrowserAdminAuthStorage,
   createHttpAdminAuthTransport,
 } from '../modules/admin-auth'
-import type { AdminAuthModule } from '../modules/admin-auth'
+import type {
+  AdminAuthClock,
+  AdminAuthModule,
+  AdminAuthStorage,
+} from '../modules/admin-auth'
 import {
   createAdminEndpoints,
   createAxiosTransport,
   createHttpClient,
+} from '../modules/http'
+import type {
+  AdminEndpoints,
+  HttpClient,
+  HttpTransport,
 } from '../modules/http'
 
 const API_BASE_URL =
@@ -16,20 +25,55 @@ const API_BASE_URL =
     ? import.meta.env.VITE_API_URL
     : '/api'
 
-const adminAuthRef: { current?: AdminAuthModule } = {}
+export interface CreateRuntimeOptions {
+  transport: HttpTransport
+  storage: AdminAuthStorage
+  clock: AdminAuthClock
+}
 
-export const httpClient = createHttpClient({
-  transport: createAxiosTransport(API_BASE_URL),
-  getToken: () => adminAuthRef.current?.getToken() ?? null,
-  onUnauthorized: () => adminAuthRef.current?.handleUnauthorized(),
-})
+export interface FrontendRuntime {
+  httpClient: HttpClient
+  adminAuth: AdminAuthModule
+  adminEndpoints: AdminEndpoints
+}
 
-export const adminAuth: AdminAuthModule = createAdminAuthModule({
-  transport: createHttpAdminAuthTransport(httpClient),
-  storage: createBrowserAdminAuthStorage(),
-  clock: createBrowserAdminAuthClock(),
-})
+export function createRuntime({
+  transport,
+  storage,
+  clock,
+}: CreateRuntimeOptions): FrontendRuntime {
+  const adminAuthRef: { current?: AdminAuthModule } = {}
 
-adminAuthRef.current = adminAuth
+  const httpClient = createHttpClient({
+    transport,
+    getToken: () => adminAuthRef.current?.getToken() ?? null,
+    onUnauthorized: () => adminAuthRef.current?.handleUnauthorized(),
+  })
 
-export const adminEndpoints = createAdminEndpoints(httpClient)
+  const adminAuth = createAdminAuthModule({
+    transport: createHttpAdminAuthTransport(httpClient),
+    storage,
+    clock,
+  })
+
+  adminAuthRef.current = adminAuth
+
+  const adminEndpoints = createAdminEndpoints(httpClient)
+
+  return {
+    httpClient,
+    adminAuth,
+    adminEndpoints,
+  }
+}
+
+export function createBrowserRuntime(): FrontendRuntime {
+  return createRuntime({
+    transport: createAxiosTransport(API_BASE_URL),
+    storage: createBrowserAdminAuthStorage(),
+    clock: createBrowserAdminAuthClock(),
+  })
+}
+
+export { RuntimeProvider, useRuntime } from './RuntimeProvider'
+export type { RuntimeProviderProps } from './RuntimeProvider'

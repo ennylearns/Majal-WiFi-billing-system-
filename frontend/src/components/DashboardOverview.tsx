@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { formatCurrency } from '../utils/formatters'
 import { getErrorMessage } from '../modules/http'
-import { adminEndpoints } from '../runtime'
+import { useRuntime } from '../runtime'
 import type { DashboardStats, Payment, HealthCheckResponse } from '../types'
 
 interface DashboardOverviewProps {
@@ -107,6 +107,7 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   refreshing = false,
 }) => {
   const navigate = useNavigate()
+  const { adminEndpoints } = useRuntime()
 
   const [payments, setPayments] = useState<Payment[]>([])
   const [paymentsLoading, setPaymentsLoading] = useState(true)
@@ -131,7 +132,7 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         })
       })
       .finally(() => setHealthLoading(false))
-  }, [])
+  }, [adminEndpoints])
 
   const fetchPayments = useCallback(() => {
     setPaymentsLoading(true)
@@ -146,7 +147,7 @@ const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         setPaymentsError(true)
       })
       .finally(() => setPaymentsLoading(false))
-  }, [])
+  }, [adminEndpoints])
 
   useEffect(() => {
     fetchHealth()

@@ -1,139 +1,172 @@
 import { render, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import toast from 'react-hot-toast'
+import { describe, expect, it } from 'vitest'
 import { useCaptivePortal } from './useCaptivePortal'
-import { createHttpCaptivePortalTransport } from '../modules/captive-portal'
-import { createHttpClient } from '../modules/http'
+import type { AdminAuthStorage } from '../modules/admin-auth'
+import type { CaptivePortalNotifier } from '../modules/captive-portal'
+import type { HttpTransport, HttpTransportRequest } from '../modules/http'
+import { createRuntime, RuntimeProvider } from '../runtime'
 
-vi.mock('react-hot-toast', () => ({
-  default: {
-    success: vi.fn(),
-    error: vi.fn(),
-  },
-}))
+function createFakeStorage(): AdminAuthStorage {
+  return {
+    read: () => ({ token: null, userJson: null, lastVerifiedRaw: null }),
+    write: () => {},
+    clear: () => {},
+  }
+}
+
+type CaptivePortalNotice = Parameters<CaptivePortalNotifier>[0]
 
 function TestHost({
-  overrides,
+  notifier,
   onSnapshot,
 }: {
-  overrides?: Parameters<typeof useCaptivePortal>[0]
+  notifier: (notice: CaptivePortalNotice) => void
   onSnapshot: (snap: ReturnType<typeof useCaptivePortal>) => void
 }) {
-  const snap = useCaptivePortal(overrides)
+  const snap = useCaptivePortal({ notifier })
   onSnapshot(snap)
   return null
 }
 
-describe('useCaptivePortal', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
+function renderHookWithRuntime({
+  initialEntry,
+  transport,
+}: {
+  initialEntry: string
+  transport: HttpTransport
+}) {
+  const notices: CaptivePortalNotice[] = []
+  let latest: ReturnType<typeof useCaptivePortal> | null = null
+  const runtime = createRuntime({
+    transport,
+    storage: createFakeStorage(),
+    clock: { now: () => 1_700_000_000_000 },
   })
 
-  it('syncs search params into the module and disposes on unmount', async () => {
-    let latest: ReturnType<typeof useCaptivePortal> | null = null
-    const readLatest = () => latest
-    const disposeSpy = vi.fn()
-    const baseSnapshot = {
-      branding: null,
-      portalNotFound: false,
-      routers: [],
-      plans: [],
-      displayedPlans: [],
-      selectedRouter: null,
-      selectedPlan: null,
-      isChangingLocation: false,
-      unrecognizedRouterParam: null,
-      loadingData: false,
-      session: null,
-      checkout: { phase: 'idle' as const },
-      trialStatus: null,
-      trialCountdown: { display: '', remainingSeconds: 0, isExpired: false, isWarning: false },
-      trialLoading: false,
-      trialExpiredBanner: false,
-      guestContact: { isOpen: false, phone: '', email: '', errors: {}, pendingPlan: null },
-    }
-    const syncQuery = vi.fn().mockResolvedValue(undefined)
-    const customModule = {
-      getSnapshot: () => baseSnapshot,
-      subscribe: () => () => {},
-      syncQuery,
-      selectRouter: vi.fn(),
-      setChangingLocation: vi.fn(),
-      selectPlan: vi.fn(),
-      pay: vi.fn().mockResolvedValue(undefined),
-      setGuestContact: vi.fn(),
-      submitGuestContact: vi.fn().mockResolvedValue(undefined),
-      dismissGuestContact: vi.fn(),
-      startTrial: vi.fn().mockResolvedValue(undefined),
-      dismissPayment: vi.fn(),
-      dispose: disposeSpy,
-    }
-
-    const { unmount } = render(
-      <MemoryRouter initialEntries={['/?routerId=router-1&mac=00:11&ip=10.0.0.1&phone=0712&email=a@b.com']}>
+  const view = render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <RuntimeProvider runtime={runtime}>
         <TestHost
-          overrides={{ module: customModule }}
+          notifier={(notice) => notices.push(notice)}
           onSnapshot={(snap) => {
             latest = snap
           }}
         />
-      </MemoryRouter>
-    )
+      </RuntimeProvider>
+    </MemoryRouter>
+  )
 
-    await waitFor(() => {
-      expect(syncQuery).toHaveBeenCalledWith(
-        expect.objectContaining({
-          routerId: 'router-1',
-          mac: '00:11',
-          ip: '10.0.0.1',
-          phone: '0712',
-          email: 'a@b.com',
-        })
-      )
-    })
+  return {
+    ...view,
+    notices,
+    getLatest: () => latest,
+  }
+}
 
-    const resolved = readLatest()
-    expect(resolved).not.toBeNull()
-    expect(typeof resolved?.pay).toBe('function')
-    expect(typeof resolved?.setGuestContact).toBe('function')
-    expect(typeof resolved?.submitGuestContact).toBe('function')
-    expect(typeof resolved?.dismissGuestContact).toBe('function')
-    expect(typeof resolved?.dismissPayment).toBe('function')
-    unmount()
-    expect(disposeSpy).toHaveBeenCalledTimes(1)
-  })
-
-  it('routes transport errors through react-hot-toast notifier', async () => {
-    const client = createHttpClient({
-      transport: async ({ url }) => {
-        if (url === '/public/routers') {
+describe('useCaptivePortal', () => {
+  it('syncs search params through RuntimeProvider into real captivePortalModule', async () => {
+    const requests: HttpTransportRequest[] = []
+    const { getLatest } = renderHookWithRuntime({
+      initialEntry: '/?routerId=router-1&mac=00:11&ip=10.0.0.1&phone=0712&email=a@b.com',
+      transport: async (request) => {
+        requests.push(request)
+        if (request.url === '/public/portal' || request.url === '/public/routers') {
           return {
             status: 200,
             data: {
               success: true,
-              data: [{ id: 'router-1', name: 'Hub 1', location: 'Westlands' }],
+              data:
+                request.url === '/public/portal'
+                  ? {
+                      operator: null,
+                      routers: [{ id: 'router-1', name: 'Hub 1', location: 'Westlands' }],
+                      plans: [
+                        {
+                          id: 'plan-1',
+                          name: '1 Hour Pass',
+                          price: 50,
+                          duration: 1,
+                          speedLimit: '15 Mbps',
+                          dataLimit: 'Unlimited',
+                          routerId: 'router-1',
+                          isActive: true,
+                          createdAt: '2026-01-01',
+                          updatedAt: '2026-01-01',
+                        },
+                      ],
+                    }
+                  : [{ id: 'router-1', name: 'Hub 1', location: 'Westlands' }],
             },
           }
         }
-        return {
-          status: 500,
-          data: { success: false, error: 'Catalog load failed' },
+        if (request.url.startsWith('/public/plans')) {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: [
+                {
+                  id: 'plan-1',
+                  name: '1 Hour Pass',
+                  price: 50,
+                  duration: 1,
+                  speedLimit: '15 Mbps',
+                  dataLimit: 'Unlimited',
+                  routerId: 'router-1',
+                  isActive: true,
+                  createdAt: '2026-01-01',
+                  updatedAt: '2026-01-01',
+                },
+              ],
+            },
+          }
         }
+        if (request.url.startsWith('/public/trial/status')) {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: { status: 'ELIGIBLE', isEligible: true, inCooldown: false },
+            },
+          }
+        }
+        return { status: 404, data: { error: 'Not found' } }
       },
     })
 
-    render(
-      <MemoryRouter initialEntries={['/?routerId=router-1']}>
-        <TestHost
-          overrides={{ transport: createHttpCaptivePortalTransport(client) }}
-          onSnapshot={() => {}}
-        />
-      </MemoryRouter>
-    )
+    await waitFor(() => {
+      expect(getLatest()?.selectedRouter?.id).toBe('router-1')
+      expect(getLatest()?.displayedPlans).toHaveLength(1)
+    })
+
+    expect(
+      requests.some((r) => r.url === '/public/portal' && r.params?.routerId === 'router-1')
+    ).toBe(true)
+    expect(
+      requests.some(
+        (r) =>
+          r.url === '/public/trial/status' &&
+          r.params?.macAddress === '00:11' &&
+          r.params?.routerId === 'router-1'
+      )
+    ).toBe(true)
+  })
+
+  it('routes transport errors through the injected notifier', async () => {
+    const { notices } = renderHookWithRuntime({
+      initialEntry: '/?routerId=router-1',
+      transport: async () => ({
+        status: 500,
+        data: { success: false, error: 'Catalog load failed' },
+      }),
+    })
 
     await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith('Catalog load failed')
+      expect(notices).toContainEqual({
+        level: 'error',
+        message: 'Catalog load failed',
+      })
     })
   })
 })

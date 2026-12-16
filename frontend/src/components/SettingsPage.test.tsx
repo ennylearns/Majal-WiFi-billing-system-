@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi } from 'vitest'
 import SettingsPage from './SettingsPage'
+import { createRuntime, RuntimeProvider } from '../runtime'
 import { resolveWebhookUrl } from '../utils/webhookUrl'
 import type { PaymentGatewaySettings } from '../types'
 import { createOperatorSettingsModule } from '../modules/operator-settings'
@@ -102,14 +103,36 @@ function createFakeSettingsModule(overrides?: Partial<OperatorSettings>) {
   return { mod, transport }
 }
 
+function createTestRuntime() {
+  return createRuntime({
+    transport: async () => ({ status: 200, data: { success: true, data: {} } }),
+    storage: {
+      read: () => ({ token: null, userJson: null, lastVerifiedRaw: null }),
+      write: () => {},
+      clear: () => {},
+    },
+    clock: { now: () => 1_700_000_000_000 },
+  })
+}
+
+function renderSettingsPage(
+  ui: React.ReactElement,
+  initialEntries?: string[],
+  strict = false
+) {
+  const runtime = createTestRuntime()
+  const content = (
+    <RuntimeProvider runtime={runtime}>
+      <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
+    </RuntimeProvider>
+  )
+  return render(strict ? <React.StrictMode>{content}</React.StrictMode> : content)
+}
+
 describe('SettingsPage Component', () => {
   it('renders live General / Branding form, portal URL, and saves changes', async () => {
     const { mod, transport } = createFakeSettingsModule()
-    render(
-      <MemoryRouter>
-        <SettingsPage settingsModule={mod} endpoints={createFakeEndpoints()} />
-      </MemoryRouter>
-    )
+    renderSettingsPage(<SettingsPage settingsModule={mod} endpoints={createFakeEndpoints()} />)
 
     const nameInput = await screen.findByLabelText(/business name/i)
     expect(nameInput).toHaveValue('Alpha WiFi')
@@ -136,11 +159,7 @@ describe('SettingsPage Component', () => {
 
   it('uploads operator logo and renders preview', async () => {
     const { mod, transport } = createFakeSettingsModule()
-    render(
-      <MemoryRouter>
-        <SettingsPage settingsModule={mod} />
-      </MemoryRouter>
-    )
+    renderSettingsPage(<SettingsPage settingsModule={mod} />)
 
     await screen.findByLabelText(/business name/i)
     const fileInput = screen.getByLabelText(/upload logo/i)
@@ -157,11 +176,7 @@ describe('SettingsPage Component', () => {
   it('renders Payment Gateway tab with Paystack/Bachs toggle, masked last-4, Test Connection, and tenant webhook URL', async () => {
     const { mod } = createFakeSettingsModule()
     const endpoints = createFakeEndpoints()
-    render(
-      <MemoryRouter>
-        <SettingsPage settingsModule={mod} endpoints={endpoints} />
-      </MemoryRouter>
-    )
+    renderSettingsPage(<SettingsPage settingsModule={mod} endpoints={endpoints} />)
 
     fireEvent.click(screen.getByRole('button', { name: /payment gateway/i }))
 
@@ -206,11 +221,7 @@ describe('SettingsPage Component', () => {
       },
     })
 
-    render(
-      <MemoryRouter>
-        <SettingsPage settingsModule={mod} endpoints={endpoints} />
-      </MemoryRouter>
-    )
+    renderSettingsPage(<SettingsPage settingsModule={mod} endpoints={endpoints} />)
 
     fireEvent.click(screen.getByRole('button', { name: /payment gateway/i }))
     await waitFor(() => {
@@ -238,11 +249,7 @@ describe('SettingsPage Component', () => {
 
   it('renders Router section linking to /admin/routers with no form or Test Connection button', () => {
     const { mod } = createFakeSettingsModule()
-    render(
-      <MemoryRouter>
-        <SettingsPage settingsModule={mod} endpoints={createFakeEndpoints()} />
-      </MemoryRouter>
-    )
+    renderSettingsPage(<SettingsPage settingsModule={mod} endpoints={createFakeEndpoints()} />)
 
     fireEvent.click(screen.getByRole('button', { name: /routers/i }))
 
@@ -256,11 +263,7 @@ describe('SettingsPage Component', () => {
   })
   it('does not render Security or Database section entries or panels', () => {
     const { mod } = createFakeSettingsModule()
-    render(
-      <MemoryRouter>
-        <SettingsPage settingsModule={mod} endpoints={createFakeEndpoints()} />
-      </MemoryRouter>
-    )
+    renderSettingsPage(<SettingsPage settingsModule={mod} endpoints={createFakeEndpoints()} />)
 
     expect(screen.queryByRole('button', { name: /security/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /database/i })).not.toBeInTheDocument()
@@ -296,10 +299,9 @@ describe('SettingsPage Component', () => {
 
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
 
-    render(
-      <MemoryRouter initialEntries={['/admin/settings?tab=billing']}>
-        <SettingsPage settingsModule={mod} endpoints={endpoints} />
-      </MemoryRouter>
+    renderSettingsPage(
+      <SettingsPage settingsModule={mod} endpoints={endpoints} />,
+      ['/admin/settings?tab=billing']
     )
 
     expect(await screen.findByText('SOFT_LOCKED')).toBeInTheDocument()
@@ -324,12 +326,10 @@ describe('SettingsPage Component', () => {
   it('loads Payment Gateway tab cleanly under React.StrictMode without getting stuck loading', async () => {
     const { mod } = createFakeSettingsModule()
     const endpoints = createFakeEndpoints()
-    render(
-      <React.StrictMode>
-        <MemoryRouter initialEntries={['/admin/settings?tab=payment-gateway']}>
-          <SettingsPage settingsModule={mod} endpoints={endpoints} />
-        </MemoryRouter>
-      </React.StrictMode>
+    renderSettingsPage(
+      <SettingsPage settingsModule={mod} endpoints={endpoints} />,
+      ['/admin/settings?tab=payment-gateway'],
+      true
     )
 
     expect(await screen.findByText('Configured')).toBeInTheDocument()

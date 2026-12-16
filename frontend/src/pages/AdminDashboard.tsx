@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
 import { getErrorMessage, isHttpError } from '../modules/http'
-import { adminEndpoints } from '../runtime'
+import { useRuntime } from '../runtime'
 import toast from 'react-hot-toast'
 import type { DashboardStats, OnboardingStatus } from '../types'
 
@@ -73,6 +73,7 @@ const AdminDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const { user, loading: authLoading, logout } = useAuth()
+  const { adminEndpoints } = useRuntime()
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -111,7 +112,7 @@ const AdminDashboard: React.FC = () => {
       setLoading(false)
       if (showRefreshing) setRefreshing(false)
     }
-  }, [navigate])
+  }, [adminEndpoints, navigate])
 
   useEffect(() => {
     if (!authLoading && user) {

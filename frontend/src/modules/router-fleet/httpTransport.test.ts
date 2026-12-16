@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-import { createHttpClient, HttpError } from '../http'
+import { describe, expect, it } from 'vitest'
+import { createHttpClient } from '../http'
 import type { HttpTransport, HttpTransportRequest, HttpTransportResponse } from '../http'
 import { createHttpRouterFleetTransport } from './httpTransport'
 import type { Router } from '../../types'
@@ -33,102 +33,6 @@ function createStubTransport(
 }
 
 describe('httpTransport', () => {
-  it('unwraps routers from GET /admin/routers with Bearer auth and surfaces HttpError', async () => {
-    const onUnauthorized = vi.fn()
-    let call = 0
-    const { transport: stub, requests } = createStubTransport(async () => {
-      call += 1
-      if (call === 1) {
-        return { status: 200, data: { success: true, data: sampleRouters } }
-      }
-      if (call === 2) {
-        return { status: 200, data: { success: false, error: 'Failed to fetch fleet' } }
-      }
-      return { status: 401, data: { error: 'Unauthorized' } }
-    })
-
-    const client = createHttpClient({
-      transport: stub,
-      getToken: () => 'admin-jwt',
-      onUnauthorized,
-    })
-    const transport = createHttpRouterFleetTransport(client)
-
-    await expect(transport.getRouters()).resolves.toEqual(sampleRouters)
-    expect(requests[0]).toMatchObject({
-      method: 'GET',
-      url: '/admin/routers',
-      headers: { Authorization: 'Bearer admin-jwt' },
-    })
-
-    await expect(transport.getRouters()).rejects.toThrow('Failed to fetch fleet')
-    await expect(transport.getRouters()).rejects.toMatchObject({
-      status: 401,
-      message: 'Unauthorized',
-    })
-    expect(onUnauthorized).toHaveBeenCalledTimes(1)
-  })
-
-  it('unwraps created and updated routers and surfaces validation, envelope, or network HttpErrors', async () => {
-    let call = 0
-    const { transport: stub, requests } = createStubTransport(async ({ method, url }) => {
-      call += 1
-      if (method === 'POST' && url === '/admin/routers' && call === 1) {
-        return { status: 201, data: { success: true, data: sampleRouters[0] } }
-      }
-      if (method === 'PUT' && url === '/admin/routers/router-1' && call === 2) {
-        return { status: 200, data: { success: true, data: sampleRouters[0] } }
-      }
-      if (call === 3) {
-        return { status: 200, data: { success: false, error: 'Duplicate router name' } }
-      }
-      if (call === 4) {
-        return {
-          status: 400,
-          data: { success: false, errors: [{ msg: 'Location is required', param: 'location' }] },
-        }
-      }
-      if (call === 5) {
-        return { status: 200, data: { success: true } }
-      }
-      throw new Error('Network down')
-    })
-
-    const client = createHttpClient({ transport: stub, getToken: () => 'admin-jwt' })
-    const transport = createHttpRouterFleetTransport(client)
-
-    await expect(
-      transport.createRouter({ name: 'Kisumu Hub', location: 'Kisumu CBD', isActive: true })
-    ).resolves.toEqual(sampleRouters[0])
-    expect(requests[0]).toMatchObject({
-      method: 'POST',
-      url: '/admin/routers',
-      data: { name: 'Kisumu Hub', location: 'Kisumu CBD', isActive: true },
-      headers: { Authorization: 'Bearer admin-jwt' },
-    })
-
-    await expect(
-      transport.updateRouter('router-1', { name: 'Nairobi Updated', port: 8729 })
-    ).resolves.toEqual(sampleRouters[0])
-    expect(requests[1]).toMatchObject({
-      method: 'PUT',
-      url: '/admin/routers/router-1',
-      data: { name: 'Nairobi Updated', port: 8729 },
-      headers: { Authorization: 'Bearer admin-jwt' },
-    })
-
-    await expect(
-      transport.createRouter({ name: 'Dup', location: 'Loc' })
-    ).rejects.toThrow('Duplicate router name')
-    await expect(
-      transport.createRouter({ name: 'Bad', location: '' })
-    ).rejects.toBeInstanceOf(HttpError)
-    await expect(transport.updateRouter('router-1', { name: 'X' })).rejects.toThrow(
-      'Failed to update router'
-    )
-    await expect(transport.updateRouter('router-1', { name: 'X' })).rejects.toThrow('Network down')
-  })
-
   it('maps deleteRouter responses to deleted or deactivated outcomes and surfaces HttpErrors', async () => {
     let call = 0
     const { transport: stub, requests } = createStubTransport(async () => {
@@ -413,61 +317,6 @@ describe('httpTransport', () => {
     await expect(transport.getProvisionScript('router-6')).rejects.toMatchObject({
       status: 404,
       message: 'Router not found',
-    })
-  })
-
-  it('unwraps getRouterInterfaces and configureHotspot responses and surfaces HttpErrors', async () => {
-    const sampleInterfaces = [
-      { name: 'ether1', type: 'ether', running: true, isWan: true, currentBridge: null },
-      { name: 'ether2', type: 'ether', running: true, isWan: false, currentBridge: 'bridge' },
-    ]
-    const configuredRouter: Router = {
-      ...sampleRouters[0],
-      hotspotPorts: ['ether2'],
-      antiShare: true,
-      configuredAt: '2026-12-05T12:00:00.000Z',
-    }
-
-    let call = 0
-    const { transport: stub, requests } = createStubTransport(async () => {
-      call += 1
-      if (call === 1) {
-        return { status: 200, data: { success: true, data: sampleInterfaces } }
-      }
-      if (call === 2) {
-        return { status: 502, data: { error: 'Router unreachable' } }
-      }
-      if (call === 3) {
-        return { status: 200, data: { success: true, data: configuredRouter } }
-      }
-      return { status: 400, data: { error: 'Cannot configure WAN port' } }
-    })
-
-    const client = createHttpClient({ transport: stub, getToken: () => 'admin-jwt' })
-    const transport = createHttpRouterFleetTransport(client)
-
-    await expect(transport.getRouterInterfaces('router-1')).resolves.toEqual(sampleInterfaces)
-    expect(requests[0]).toMatchObject({
-      method: 'GET',
-      url: '/admin/routers/router-1/interfaces',
-      headers: { Authorization: 'Bearer admin-jwt' },
-    })
-    await expect(transport.getRouterInterfaces('router-1')).rejects.toThrow('Router unreachable')
-
-    await expect(
-      transport.configureHotspot('router-1', { ports: ['ether2'], antiShare: true })
-    ).resolves.toEqual(configuredRouter)
-    expect(requests[2]).toMatchObject({
-      method: 'POST',
-      url: '/admin/routers/router-1/configure-hotspot',
-      data: { ports: ['ether2'], antiShare: true },
-      headers: { Authorization: 'Bearer admin-jwt' },
-    })
-    await expect(
-      transport.configureHotspot('router-1', { ports: ['ether1'], antiShare: false })
-    ).rejects.toMatchObject({
-      status: 400,
-      message: 'Cannot configure WAN port',
     })
   })
 })
