@@ -163,6 +163,7 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
   let lastMatchedRouterParam: string | null | undefined = undefined
   let lastBootstrapKey: string | null = null
   let lastHydratedMac: string | null = null
+  let lastResumedKey: string | null = null
   let trialHydrationGeneration = 0
   let cancelCountdownTimer: (() => void) | null = null
   let trialExpiryFired = false
@@ -410,6 +411,68 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
     })()
 
     await loadPromise
+  }
+
+  async function tryResumeSession(
+    macAddress: string,
+    routerId: string,
+    ipAddress?: string
+  ): Promise<boolean> {
+    if (!deps.transport.resumeSession) {
+      return false
+    }
+    try {
+      const result = await deps.transport.resumeSession({
+        macAddress,
+        routerId,
+        ipAddress,
+      })
+      if (disposed) {
+        return true
+      }
+      if (!result.active) {
+        return false
+      }
+      if (result.session.kind === 'paid') {
+        stopCountdownTimer()
+        trialExpiryFired = false
+        commit({
+          session: {
+            kind: 'paid',
+            status: 'ACTIVE',
+            planName: result.session.planName,
+            endTime: result.session.endTime,
+          },
+          trialStatus: null,
+          trialCountdown: EMPTY_TRIAL_COUNTDOWN,
+          trialExpiredBanner: false,
+        })
+        return true
+      }
+      const durationMinutes =
+        snapshot.branding?.freeTrialDurationMinutes ?? DEFAULT_TRIAL_DURATION_MINUTES
+      activateTrialSession(
+        {
+          status: 'ACTIVE',
+          isEligible: false,
+          inCooldown: false,
+          durationMinutes,
+          session: {
+            id: result.session.id,
+            sessionToken: '',
+            startTime: result.session.startTime,
+            endTime: result.session.endTime,
+            routerId: result.session.routerId,
+          },
+        },
+        result.session.planName,
+        result.session.endTime,
+        { showActivationModal: false }
+      )
+      return true
+    } catch {
+      return false
+    }
   }
 
   async function hydrateTrialStatus(macAddress: string, routerId?: string) {
@@ -673,10 +736,28 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         return
       }
 
+      const activeRouterId = snapshot.selectedRouter?.id ?? nextRouterParam ?? undefined
+      const nextResumeKey = nextMac && activeRouterId ? `${nextMac}|${activeRouterId}` : null
+      let resumedActiveSession = false
+
+      if (nextResumeKey && nextResumeKey !== lastResumedKey) {
+        lastResumedKey = nextResumeKey
+        resumedActiveSession = await tryResumeSession(
+          nextMac!,
+          activeRouterId!,
+          readIpParam(query) ?? undefined
+        )
+      } else if (!nextResumeKey) {
+        lastResumedKey = null
+      }
+
+      if (disposed) {
+        return
+      }
+
       if (nextMac !== lastHydratedMac) {
         lastHydratedMac = nextMac
-        if (nextMac) {
-          const activeRouterId = snapshot.selectedRouter?.id ?? nextRouterParam ?? undefined
+        if (nextMac && !resumedActiveSession) {
           await hydrateTrialStatus(nextMac, activeRouterId)
         }
       }

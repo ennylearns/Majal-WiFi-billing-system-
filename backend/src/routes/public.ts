@@ -354,6 +354,38 @@ router.post('/connect', [
   }
 });
 
+router.post('/session/resume', [
+  body('routerId').notEmpty().withMessage('routerId is required'),
+  body('macAddress').notEmpty().withMessage('macAddress is required'),
+], async (req: Request, res: Response) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ success: false, errors: errors.array() });
+    }
+
+    const { routerId, macAddress, ipAddress } = req.body;
+
+    if (!isValidMac(macAddress)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Valid macAddress is required',
+      });
+    }
+
+    const result = await sessionService.resumeSession({
+      routerId,
+      macAddress,
+      ipAddress,
+    });
+
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    console.error('Session resume error:', error);
+    return res.status(500).json({ success: false, error: 'Failed to resume session' });
+  }
+});
+
 router.get('/trial/status', async (req: Request, res: Response) => {
   try {
     const rawMac = (req.query.macAddress || req.query.mac) as string | undefined;

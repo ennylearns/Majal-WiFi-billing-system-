@@ -397,4 +397,74 @@ describe('httpTransport', () => {
 
     await expect(transport.getPaymentStatus('missing')).rejects.toThrow('Payment not found')
   })
+
+  it('posts /public/session/resume and unwraps active and inactive session responses', async () => {
+    let call = 0
+    const { transport: stub, requests } = createStubTransport(async () => {
+      call += 1
+      if (call === 1) {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              active: true,
+              session: {
+                id: 'sess-1',
+                kind: 'paid',
+                planName: '2 Hour Pass',
+                startTime: '2026-01-01T10:00:00.000Z',
+                endTime: '2026-01-01T12:00:00.000Z',
+                routerId: 'r1',
+              },
+            },
+          },
+        }
+      }
+      return {
+        status: 200,
+        data: { success: true, data: { active: false } },
+      }
+    })
+
+    const transport = createHttpCaptivePortalTransport(createHttpClient({ transport: stub }))
+
+    await expect(
+      transport.resumeSession?.({
+        macAddress: 'aa:bb:cc:dd:ee:ff',
+        routerId: 'r1',
+        ipAddress: '10.5.50.10',
+      })
+    ).resolves.toEqual({
+      active: true,
+      session: {
+        id: 'sess-1',
+        kind: 'paid',
+        planName: '2 Hour Pass',
+        startTime: '2026-01-01T10:00:00.000Z',
+        endTime: '2026-01-01T12:00:00.000Z',
+        routerId: 'r1',
+      },
+    })
+    expect(requests[0]).toMatchObject({
+      method: 'POST',
+      url: '/public/session/resume',
+      data: {
+        macAddress: 'aa:bb:cc:dd:ee:ff',
+        routerId: 'r1',
+        ipAddress: '10.5.50.10',
+      },
+    })
+
+    await expect(
+      transport.resumeSession?.({
+        macAddress: 'aa:bb:cc:dd:ee:ff',
+        routerId: 'r1',
+      })
+    ).resolves.toEqual({ active: false })
+    expect(requests[1].data).toEqual({
+      macAddress: 'aa:bb:cc:dd:ee:ff',
+      routerId: 'r1',
+    })
+  })
 })

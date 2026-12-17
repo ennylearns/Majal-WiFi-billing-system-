@@ -1424,4 +1424,113 @@ describe('captivePortalModule', () => {
     expect(portal.getSnapshot().portalNotFound).toBe(true)
     expect(portal.getSnapshot().branding).toBeNull()
   })
+
+  it('auto-resumes active paid and trial sessions on syncQuery and falls through to trial status when inactive', async () => {
+    const resumeCalls: Array<{ macAddress: string; routerId: string; ipAddress?: string }> = []
+    let trialStatusCalls = 0
+    const { clock } = createFakeClock(1_700_000_000_000)
+
+    const createPortalWithResume = (
+      resumeResult: { active: false } | {
+        active: true
+        session: {
+          id: string
+          kind: 'trial' | 'paid'
+          planName: string
+          startTime: string
+          endTime: string
+          routerId: string
+        }
+      }
+    ) =>
+      createCaptivePortalModule({
+        transport: {
+          getRouters: async () => [routerA],
+          getPlans: async () => [planA],
+          getTrialStatus: async () => {
+            trialStatusCalls += 1
+            return { status: 'ELIGIBLE', isEligible: true, inCooldown: false }
+          },
+          startTrial: async () => ({
+            kind: 'started',
+            session: {
+              id: 't-1',
+              sessionToken: 'tok-1',
+              startTime: '2026-01-01T00:00:00.000Z',
+              endTime: '2026-01-01T00:10:00.000Z',
+              durationMinutes: 10,
+            },
+          }),
+          initiatePayment: async () => ({ kind: 'poll', reference: 'ref-1' }),
+          getPaymentStatus: async () => ({ status: 'PENDING' }),
+          connect: async () => ({}),
+          resumeSession: async (req) => {
+            resumeCalls.push(req)
+            return resumeResult
+          },
+        },
+        navigation: { setRouterId: () => {}, redirectTo: () => {} },
+        clock,
+        notifier: () => {},
+      })
+
+    const paidPortal = createPortalWithResume({
+      active: true,
+      session: {
+        id: 'sess-paid',
+        kind: 'paid',
+        planName: '1 Hour Pass',
+        startTime: new Date(1_700_000_000_000 - 60_000).toISOString(),
+        endTime: new Date(1_700_000_000_000 + 3_540_000).toISOString(),
+        routerId: 'router-1',
+      },
+    })
+
+    await paidPortal.syncQuery({
+      routerId: 'router-1',
+      mac: 'aa:bb:cc:dd:ee:ff',
+      ip: '10.5.50.10',
+    })
+
+    expect(resumeCalls).toEqual([
+      { macAddress: 'aa:bb:cc:dd:ee:ff', routerId: 'router-1', ipAddress: '10.5.50.10' },
+    ])
+    expect(paidPortal.getSnapshot().session).toEqual({
+      kind: 'paid',
+      status: 'ACTIVE',
+      planName: '1 Hour Pass',
+      endTime: new Date(1_700_000_000_000 + 3_540_000).toISOString(),
+    })
+    expect(trialStatusCalls).toBe(0)
+
+    const trialPortal = createPortalWithResume({
+      active: true,
+      session: {
+        id: 'sess-trial',
+        kind: 'trial',
+        planName: '10-Minute Free Trial',
+        startTime: new Date(1_700_000_000_000).toISOString(),
+        endTime: new Date(1_700_000_000_000 + 600_000).toISOString(),
+        routerId: 'router-1',
+      },
+    })
+
+    await trialPortal.syncQuery({
+      routerId: 'router-1',
+      macAddress: '11:22:33:44:55:66',
+    })
+
+    expect(trialPortal.getSnapshot().session?.kind).toBe('trial')
+    expect(trialPortal.getSnapshot().trialCountdown.display).toBe('10:00')
+    expect(trialStatusCalls).toBe(0)
+
+    const fallbackPortal = createPortalWithResume({ active: false })
+    await fallbackPortal.syncQuery({
+      routerId: 'router-1',
+      mac: '22:33:44:55:66:77',
+    })
+
+    expect(fallbackPortal.getSnapshot().session).toBeNull()
+    expect(trialStatusCalls).toBe(1)
+  })
 })

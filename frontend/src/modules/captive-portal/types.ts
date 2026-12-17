@@ -111,6 +111,25 @@ export type PortalBootstrapResult = {
   plans: Plan[]
 }
 
+export type ResumeSessionRequest = {
+  macAddress: string
+  routerId: string
+  ipAddress?: string
+}
+
+export type ResumedSession = {
+  id: string
+  kind: 'trial' | 'paid'
+  planName: string
+  startTime: string
+  endTime: string
+  routerId: string
+}
+
+export type ResumeSessionResult =
+  | { active: false }
+  | { active: true; session: ResumedSession }
+
 export interface CaptivePortalTransport {
   getPortalBootstrap?(params: {
     slug?: string
@@ -126,6 +145,7 @@ export interface CaptivePortalTransport {
     contact?: { phone?: string; email?: string }
   ): Promise<NormalizedPaymentStatus>
   connect(sessionToken: string, context?: ConnectContext): Promise<ConnectResult>
+  resumeSession?(request: ResumeSessionRequest): Promise<ResumeSessionResult>
 }
 
 export interface CaptivePortalNavigation {
