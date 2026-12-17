@@ -408,6 +408,11 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
         .trim()
         .notEmpty()
         .withMessage("macAddress is required"),
+      body("ipAddress")
+        .optional({ values: "null" })
+        .isString()
+        .withMessage("IP address must be a string")
+        .trim(),
     ],
     async (req: Request, res: Response) => {
       try {

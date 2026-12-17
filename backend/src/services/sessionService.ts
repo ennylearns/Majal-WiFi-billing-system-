@@ -1001,12 +1001,41 @@ export class SessionService {
           session.sessionToken,
           effectiveMac
         );
-        await hotspot.loginHotspotUser(
-          hotspotCredentials.username,
-          hotspotCredentials.password,
-          effectiveIp,
-          effectiveMac
-        );
+        if (!session.macAddress && normalizedMac) {
+          if (session.plan) {
+            await hotspot.provisionHotspotSession({
+              profileName: `plan_${session.plan.id}`,
+              rateLimit: this.parseSpeedLimit(session.plan.speedLimit),
+              sessionTimeout: hotspot.formatSessionTimeout(
+                session.plan.duration
+              ),
+              username: hotspotCredentials.username,
+              password: hotspotCredentials.password,
+              ipAddress: effectiveIp,
+              macAddress: effectiveMac,
+            });
+          } else {
+            await hotspot.createHotspotUser(
+              hotspotCredentials.username,
+              hotspotCredentials.password,
+              "default"
+            );
+            await hotspot.loginHotspotUser(
+              hotspotCredentials.username,
+              hotspotCredentials.password,
+              effectiveIp,
+              effectiveMac
+            );
+          }
+          await hotspot.removeHotspotUser(session.sessionToken);
+        } else {
+          await hotspot.loginHotspotUser(
+            hotspotCredentials.username,
+            hotspotCredentials.password,
+            effectiveIp,
+            effectiveMac
+          );
+        }
       }
 
       const updateData: Record<string, string> = {};

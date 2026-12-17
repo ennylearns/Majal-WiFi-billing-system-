@@ -369,4 +369,18 @@ describe("Public Session Resume Route - POST /api/public/session/resume", () => 
     assert.equal(body.data.active, true);
     assert.equal(body.data.session.id, session.id);
   });
+
+  test("returns 400 when ipAddress is not a string", async () => {
+    const res = await fetch(`${baseUrl}/session/resume`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        macAddress: "aa:bb:cc:dd:ee:ff",
+        routerId,
+        ipAddress: 12345,
+      }),
+    });
+
+    assert.equal(res.status, 400);
+  });
 });

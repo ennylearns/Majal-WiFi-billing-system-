@@ -465,6 +465,18 @@ export function createCaptivePortalModule(
         return false;
       }
       if (!result.active) {
+        if (snapshot.session?.kind === "trial") {
+          stopCountdownTimer();
+          trialExpiryFired = false;
+        }
+        if (snapshot.session !== null) {
+          commit({
+            session: null,
+            ...(snapshot.session.kind === "trial"
+              ? { trialCountdown: EMPTY_TRIAL_COUNTDOWN }
+              : {}),
+          });
+        }
         return false;
       }
       if (result.session.kind === "paid") {
@@ -894,6 +906,12 @@ export function createCaptivePortalModule(
       if (!chosen) {
         return;
       }
+      const routerChanged = chosen.id !== snapshot.selectedRouter?.id;
+      if (routerChanged) {
+        stopCountdownTimer();
+        trialExpiryFired = false;
+        lastHydratedMac = null;
+      }
       lastMatchedRouterParam = chosen.id;
       const nextSelectedPlan =
         snapshot.selectedPlan &&
@@ -906,6 +924,14 @@ export function createCaptivePortalModule(
         selectedPlan: nextSelectedPlan,
         unrecognizedRouterParam: null,
         isChangingLocation: false,
+        ...(routerChanged
+          ? {
+              session: null,
+              trialStatus: null,
+              trialCountdown: EMPTY_TRIAL_COUNTDOWN,
+              trialExpiredBanner: false,
+            }
+          : {}),
       });
       deps.navigation.setRouterId(chosen.id);
     },
