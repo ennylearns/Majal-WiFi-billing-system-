@@ -65,7 +65,7 @@ describe('SessionService speed-limit parsing via public Session & Free Trial flo
     await svc.upgradeTrialSession(trial.session.id, plan.id, 'user-speed-1');
 
     assert.equal(fakeHotspot.profiles.get(`plan_${plan.id}`)?.rateLimit, '1G/1G');
-    assert.equal(fakeHotspot.rateLimits.get(trial.session.sessionToken), '1G/1G');
+    assert.equal(fakeHotspot.rateLimits.get('AA:BB:CC:DD:EE:01'), '1G/1G');
   });
 });
 
@@ -232,9 +232,15 @@ describe('SessionService.terminateSession - MikroTik timeout & resilience', () =
     );
 
     assert.equal(session.ipAddress, '10.5.50.44');
+    assert.deepEqual(fakeHotspot.users.get('AA:BB:CC:DD:EE:44'), {
+      username: 'AA:BB:CC:DD:EE:44',
+      password: '',
+      profile: 'plan_plan-2h',
+      disabled: false,
+    });
     const active = await fakeHotspot.getActiveUsers();
     assert.equal(active.length, 1);
-    assert.equal(active[0].username, 'tok_paid_ip');
+    assert.equal(active[0].username, 'AA:BB:CC:DD:EE:44');
     assert.equal(active[0].ipAddress, '10.5.50.44');
     assert.equal(active[0].macAddress, 'aa:bb:cc:dd:ee:44');
   });
@@ -290,11 +296,63 @@ describe('SessionService.terminateSession - MikroTik timeout & resilience', () =
 
     const active = await fakeHotspot.getActiveUsers();
     assert.equal(active.length, 1);
-    assert.equal(active[0].username, 'tok_connect_paid');
+    assert.equal(active[0].username, 'AA:BB:CC:DD:EE:55');
     assert.equal(active[0].ipAddress, '10.5.50.55');
 
     const persisted = await svc.getActiveSession('tok_connect_paid');
     assert.equal(persisted?.ipAddress, '10.5.50.55');
+  });
+
+  test('connectSession falls back to sessionToken when macAddress is absent', async () => {
+    const mockPrisma = createMockPrisma();
+    const operator = await mockPrisma.operator.create({
+      data: { name: 'Connect Fallback Op', slug: 'connect-fallback-op' },
+    });
+    const router = await mockPrisma.router.create({
+      data: {
+        operatorId: operator.id,
+        name: 'Connect Fallback Router',
+        location: 'Zone C',
+        host: '10.250.0.23',
+        port: 8728,
+        username: 'admin',
+        password: 'pw',
+        isActive: true,
+      },
+    });
+    const plan = await mockPrisma.plan.create({
+      data: {
+        operatorId: operator.id,
+        name: '1 Hour',
+        price: 500,
+        duration: 1,
+        dataLimit: 'Unlimited',
+        speedLimit: '10Mbps',
+        routerId: router.id,
+        isActive: true,
+      },
+    });
+    await mockPrisma.session.create({
+      data: {
+        operatorId: operator.id,
+        planId: plan.id,
+        routerId: router.id,
+        sessionToken: 'tok_connect_nomac',
+        macAddress: null,
+        ipAddress: null,
+        endTime: new Date(Date.now() + 3600_000),
+        status: 'ACTIVE',
+      },
+    });
+
+    const fakeHotspot = new FakeHotspot();
+    const svc = new SessionService(mockPrisma, () => fakeHotspot);
+
+    await svc.connectSession('tok_connect_nomac', '10.5.50.56');
+    const active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].username, 'tok_connect_nomac');
+    assert.equal(active[0].ipAddress, '10.5.50.56');
   });
 
   test('terminates DB session when router record is missing', async () => {
@@ -409,6 +467,49 @@ describe('SessionService.cleanupExpiredSessions', () => {
     assert.equal(fakeHotspot.users.has('tok-expired-1'), false);
     assert.equal(fakeHotspot.users.has('tok-expired-2'), false);
     assert.equal(fakeHotspot.users.has('tok-active'), true);
+  });
+
+  test('terminateSession removes uppercase MAC hotspot user when macAddress is present', async () => {
+    const mockPrisma = createMockPrisma();
+    const router = await mockPrisma.router.create({
+      data: {
+        operatorId: 'op-1',
+        name: 'Term Router',
+        location: 'Zone T',
+        host: '10.250.0.15',
+        username: 'admin',
+        password: 'pw',
+      },
+    });
+    const session = await mockPrisma.session.create({
+      data: {
+        operatorId: 'op-1',
+        routerId: router.id,
+        sessionToken: 'tok-term-mac',
+        macAddress: 'aa:bb:cc:dd:ee:77',
+        status: 'ACTIVE',
+        startTime: new Date(Date.now() - 60_000),
+        endTime: new Date(Date.now() + 3600_000),
+      },
+    });
+
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.createHotspotUser('AA:BB:CC:DD:EE:77', '', 'plan_1');
+    fakeHotspot.seedActiveSession({
+      sessionId: '*term-1',
+      username: 'AA:BB:CC:DD:EE:77',
+      ipAddress: '10.5.50.77',
+      macAddress: 'aa:bb:cc:dd:ee:77',
+      bytesIn: 0,
+      bytesOut: 0,
+      uptime: '1m',
+    });
+
+    const svc = new SessionService(mockPrisma, () => fakeHotspot);
+    await svc.terminateSession(session.id);
+
+    assert.equal(fakeHotspot.users.has('AA:BB:CC:DD:EE:77'), false);
+    assert.equal(fakeHotspot.activeSessions.size, 0);
   });
 
   test('continues processing remaining sessions when one termination fails and reports inspected/cleaned/failed counts', async () => {
@@ -972,7 +1073,7 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
       data: { phone: '+254700300002', email: 'trial@example.com', role: 'CUSTOMER' },
     });
 
-    await fakeHotspot.createHotspotUser('trial_mac_tok', 'trial_mac_tok', 'trial_10m');
+    await fakeHotspot.createHotspotUser('11:22:33:44:55:66', '', 'trial_10m');
     const trialByMac = await mockPrisma.session.create({
       data: { operatorId: 'op-1',
         userId: null,
@@ -1003,8 +1104,8 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
     assert.equal(macResult.session.isTrial, false);
     assert.equal(macResult.session.planId, plan.id);
     assert.equal(macResult.session.userId, user.id);
-    assert.equal(fakeHotspot.users.get('trial_mac_tok')?.profile, `plan_${plan.id}`);
-    assert.equal(fakeHotspot.rateLimits.get('trial_mac_tok'), '20M/20M');
+    assert.equal(fakeHotspot.users.get('11:22:33:44:55:66')?.profile, `plan_${plan.id}`);
+    assert.equal(fakeHotspot.rateLimits.get('11:22:33:44:55:66'), '20M/20M');
 
     const user2 = await mockPrisma.user.create({
       data: { phone: '+254700300003', email: 'trial2@example.com', role: 'CUSTOMER' },
@@ -1149,9 +1250,9 @@ describe('SessionService - fulfillment, token generation, and MAC persistence', 
     assert.equal(result.session.userId, user.id);
     assert.equal(result.session.planId, plan.id);
     assert.equal(result.session.status, 'ACTIVE');
-    assert.deepEqual(fakeHotspot.users.get(result.sessionToken), {
-      username: result.sessionToken,
-      password: result.sessionToken,
+    assert.deepEqual(fakeHotspot.users.get('AA:BB:CC:DD:EE:99'), {
+      username: 'AA:BB:CC:DD:EE:99',
+      password: '',
       profile: `plan_${plan.id}`,
       disabled: false,
     });

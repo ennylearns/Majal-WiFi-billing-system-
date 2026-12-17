@@ -198,15 +198,15 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
       rateLimit: '2M/1M',
       sessionTimeout: '10m',
     });
-    assert.deepEqual(fakeHotspot.users.get(result.session.sessionToken), {
-      username: result.session.sessionToken,
-      password: result.session.sessionToken,
+    assert.deepEqual(fakeHotspot.users.get('AA:BB:CC:DD:EE:FF'), {
+      username: 'AA:BB:CC:DD:EE:FF',
+      password: '',
       profile: 'trial_10m',
       disabled: false,
     });
     const activeUsers = await fakeHotspot.getActiveUsers();
     assert.equal(activeUsers.length, 1);
-    assert.equal(activeUsers[0].username, result.session.sessionToken);
+    assert.equal(activeUsers[0].username, 'AA:BB:CC:DD:EE:FF');
     assert.equal(activeUsers[0].ipAddress, '192.168.88.50');
     assert.equal(activeUsers[0].macAddress, 'aa:bb:cc:dd:ee:ff');
   });
@@ -368,10 +368,10 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
   });
 
   test('upgradeTrialSession transitions active trial in-place to paid plan', async () => {
-    await fakeHotspot.createHotspotUser('trial_abc123', 'trial_abc123', 'trial_10m');
+    await fakeHotspot.createHotspotUser('AA:BB:CC:DD:EE:FF', '', 'trial_10m');
     fakeHotspot.seedActiveSession({
       sessionId: '*active-1',
-      username: 'trial_abc123',
+      username: 'AA:BB:CC:DD:EE:FF',
       ipAddress: '192.168.88.50',
       macAddress: 'aa:bb:cc:dd:ee:ff',
       bytesIn: 100,
@@ -463,16 +463,17 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
       rateLimit: '5M/5M',
       sessionTimeout: '10800s',
     });
-    assert.equal(fakeHotspot.users.get('trial_abc123')?.profile, 'plan_plan-3hours');
-    assert.equal(fakeHotspot.rateLimits.get('trial_abc123'), '5M/5M');
+    assert.equal(fakeHotspot.users.get('AA:BB:CC:DD:EE:FF')?.profile, 'plan_plan-3hours');
+    assert.equal(fakeHotspot.users.size, 1);
+    assert.equal(fakeHotspot.rateLimits.get('AA:BB:CC:DD:EE:FF'), '5M/5M');
     assert.equal(fakeHotspot.activeSessions.has('*active-1'), true);
   });
 
   test('upgradeTrialSession disconnects and re-logins active MikroTik session when session has ipAddress', async () => {
-    await fakeHotspot.createHotspotUser('trial_relogin', 'trial_relogin', 'trial_10m');
+    await fakeHotspot.createHotspotUser('AA:BB:CC:DD:EE:80', '', 'trial_10m');
     fakeHotspot.seedActiveSession({
       sessionId: '*old-trial-active',
-      username: 'trial_relogin',
+      username: 'AA:BB:CC:DD:EE:80',
       ipAddress: '10.5.50.80',
       macAddress: 'aa:bb:cc:dd:ee:80',
       bytesIn: 100,
@@ -534,7 +535,7 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
     assert.equal(fakeHotspot.activeSessions.has('*old-trial-active'), false);
     const active = await fakeHotspot.getActiveUsers();
     assert.equal(active.length, 1);
-    assert.equal(active[0].username, 'trial_relogin');
+    assert.equal(active[0].username, 'AA:BB:CC:DD:EE:80');
     assert.equal(active[0].ipAddress, '10.5.50.80');
     assert.equal(active[0].macAddress, 'aa:bb:cc:dd:ee:80');
   });
