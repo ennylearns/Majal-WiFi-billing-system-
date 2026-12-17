@@ -17,10 +17,12 @@ import { prisma } from "./database/db";
 import { errorHandler } from "./middleware/errorHandler";
 import sessionService from "./services/sessionService";
 import routerService from "./services/routerService";
-import { BachsGateway } from "./services/paymentGateway";
 import { GatewayResolver } from "./services/gatewayResolver";
 import { PaymentService } from "./services/paymentService";
-import { SubscriptionService } from "./services/subscriptionService";
+import {
+  SubscriptionService,
+  createPlatformBillingGateway,
+} from "./services/subscriptionService";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -64,20 +66,18 @@ const bachsPaymentMethods = process.env.BACHS_PAYMENT_METHODS?.split(",")
   .map((m) => m.trim())
   .filter(Boolean);
 
-const platformGateway = platformApiKey
-  ? new BachsGateway({
-      apiKey: platformApiKey,
-      webhookSecret:
-        process.env.PLATFORM_BACHS_WEBHOOK_SECRET ||
-        process.env.BACHS_WEBHOOK_SECRET,
-      paymentMethods: bachsPaymentMethods,
-      frontendUrl: process.env.FRONTEND_URL,
-      successUrl: process.env.BACHS_SUCCESS_URL,
-      cancelUrl: process.env.BACHS_CANCEL_URL,
-      fetchFn: fetch,
-      clock: Date.now,
-    })
-  : undefined;
+const platformGateway = createPlatformBillingGateway({
+  apiKey: platformApiKey,
+  webhookSecret:
+    process.env.PLATFORM_BACHS_WEBHOOK_SECRET ||
+    process.env.BACHS_WEBHOOK_SECRET,
+  paymentMethods: bachsPaymentMethods,
+  frontendUrl: process.env.FRONTEND_URL,
+  successUrl: process.env.PLATFORM_BACHS_SUCCESS_URL,
+  cancelUrl: process.env.PLATFORM_BACHS_CANCEL_URL,
+  fetchFn: fetch,
+  clock: Date.now,
+});
 
 const subscriptionService = new SubscriptionService(prisma, {
   platformGateway,
