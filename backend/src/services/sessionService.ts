@@ -33,6 +33,23 @@ export function normalizeValidMac(macAddress?: string | null): string | null {
   return macAddress && isValidMac(macAddress) ? normalizeMac(macAddress) : null;
 }
 
+export function toHotspotUserCredentials(
+  sessionToken: string,
+  macAddress?: string | null
+): { username: string; password: string } {
+  const normalizedMac = normalizeValidMac(macAddress);
+  if (normalizedMac) {
+    return {
+      username: normalizedMac.toUpperCase(),
+      password: '',
+    };
+  }
+  return {
+    username: sessionToken,
+    password: sessionToken,
+  };
+}
+
 export interface CooldownRemaining {
   remainingMs: number;
   remainingSeconds: number;
@@ -442,13 +459,14 @@ export class SessionService {
       const profileName = `plan_${plan.id}`;
       const speedLimit = this.parseSpeedLimit(plan.speedLimit);
       const sessionTimeout = hotspot.formatSessionTimeout(plan.duration);
+      const hotspotCredentials = toHotspotUserCredentials(sessionToken, normalizedMac);
 
       await hotspot.provisionHotspotSession({
         profileName,
         rateLimit: speedLimit,
         sessionTimeout,
-        username: sessionToken,
-        password: sessionToken,
+        username: hotspotCredentials.username,
+        password: hotspotCredentials.password,
         ipAddress: normalizedIp,
         macAddress: normalizedMac,
       });
@@ -618,13 +636,14 @@ export class SessionService {
 
       const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
       const profileName = `trial_${durationMinutes}m`;
+      const hotspotCredentials = toHotspotUserCredentials(sessionToken, normalizedMac);
 
       await hotspot.provisionHotspotSession({
         profileName,
         rateLimit: '2M/1M',
         sessionTimeout: `${durationMinutes}m`,
-        username: sessionToken,
-        password: sessionToken,
+        username: hotspotCredentials.username,
+        password: hotspotCredentials.password,
         ipAddress: normalizedIp,
         macAddress: normalizedMac,
       });
@@ -716,18 +735,19 @@ export class SessionService {
       console.log('Profile might already exist, continuing...');
     }
 
-    await hotspot.updateUserProfile(session.sessionToken, profileName);
-    await hotspot.updateActiveUserRateLimit(session.sessionToken, speedLimit);
-
     const normalizedMac = normalizeValidMac(macAddress);
     const effectiveIp = ipAddress?.trim() || session.ipAddress || null;
     const effectiveMac = session.macAddress || normalizedMac || undefined;
+    const hotspotCredentials = toHotspotUserCredentials(session.sessionToken, effectiveMac);
+
+    await hotspot.updateUserProfile(hotspotCredentials.username, profileName);
+    await hotspot.updateActiveUserRateLimit(hotspotCredentials.username, speedLimit);
 
     if (effectiveIp) {
-      await hotspot.disconnectHotspotUser(session.sessionToken);
+      await hotspot.disconnectHotspotUser(hotspotCredentials.username);
       await hotspot.loginHotspotUser(
-        session.sessionToken,
-        session.sessionToken,
+        hotspotCredentials.username,
+        hotspotCredentials.password,
         effectiveIp,
         effectiveMac
       );
@@ -809,11 +829,15 @@ export class SessionService {
       });
 
       if (router) {
+        const hotspotUsername = toHotspotUserCredentials(
+          session.sessionToken,
+          session.macAddress
+        ).username;
         try {
           const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
-          await hotspot.removeHotspotUser(session.sessionToken);
+          await hotspot.removeHotspotUser(hotspotUsername);
         } catch (routerError) {
-          console.warn(`⚠️ Failed to remove hotspot user ${session.sessionToken} on router ${router.host}:`, routerError);
+          console.warn(`⚠️ Failed to remove hotspot user ${hotspotUsername} on router ${router.host}:`, routerError);
         }
       } else {
         console.warn(`Session ${sessionId} has no router reference; skipping MikroTik cleanup`);
@@ -878,9 +902,10 @@ export class SessionService {
 
       if (router) {
         const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
+        const hotspotCredentials = toHotspotUserCredentials(session.sessionToken, effectiveMac);
         await hotspot.loginHotspotUser(
-          session.sessionToken,
-          session.sessionToken,
+          hotspotCredentials.username,
+          hotspotCredentials.password,
           effectiveIp,
           effectiveMac
         );

@@ -149,8 +149,8 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     const tok1 = `token_active_1_${Date.now()}`;
     const tok2 = `token_active_2_${Date.now()}`;
     const tokExp = `token_expired_${Date.now()}`;
-    await fakeHotspot.createHotspotUser(tok1, tok1, 'plan_1');
-    await fakeHotspot.createHotspotUser(tok2, tok2, 'plan_1');
+    await fakeHotspot.createHotspotUser('AA:BB:CC:DD:EE:01', '', 'plan_1');
+    await fakeHotspot.createHotspotUser('AA:BB:CC:DD:EE:02', '', 'plan_1');
 
     await prisma.session.create({
       data: {
@@ -191,8 +191,8 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     const body = (await res.json()) as any;
     assert.equal(body.success, true);
     assert.equal(body.terminatedCount, 2);
-    assert.equal(fakeHotspot.users.has(tok1), false);
-    assert.equal(fakeHotspot.users.has(tok2), false);
+    assert.equal(fakeHotspot.users.has('AA:BB:CC:DD:EE:01'), false);
+    assert.equal(fakeHotspot.users.has('AA:BB:CC:DD:EE:02'), false);
 
     const sessionsRes = await fetch(`${baseUrl}/users/${targetUserId}/sessions`, {
       headers: { Authorization: `Bearer ${adminToken}` },

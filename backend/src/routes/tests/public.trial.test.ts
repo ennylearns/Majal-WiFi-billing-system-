@@ -132,15 +132,16 @@ describe('Public Trial Routes - /api/public/trial', () => {
       rateLimit: '2M/1M',
       sessionTimeout: '10m',
     });
-    assert.deepEqual(fakeHotspot.users.get(body.data.session.sessionToken), {
-      username: body.data.session.sessionToken,
-      password: body.data.session.sessionToken,
+    const expectedMacUsername = uniqueMac.toUpperCase();
+    assert.deepEqual(fakeHotspot.users.get(expectedMacUsername), {
+      username: expectedMacUsername,
+      password: '',
       profile: 'trial_10m',
       disabled: false,
     });
     const activeAfterTrial = await fakeHotspot.getActiveUsers();
     assert.equal(activeAfterTrial.length, 1);
-    assert.equal(activeAfterTrial[0].username, body.data.session.sessionToken);
+    assert.equal(activeAfterTrial[0].username, expectedMacUsername);
     assert.equal(activeAfterTrial[0].ipAddress, '192.168.88.75');
     assert.equal(body.data.session.durationMinutes, 10);
 
@@ -254,7 +255,7 @@ describe('Public Trial Routes - /api/public/trial', () => {
 
     fakeHotspot.seedActiveSession({
       sessionId: '*trial-active',
-      username: initialSessionToken,
+      username: clientMac.toUpperCase(),
       ipAddress: '192.168.88.75',
       macAddress: clientMac.toLowerCase(),
       bytesIn: 0,
@@ -331,8 +332,10 @@ describe('Public Trial Routes - /api/public/trial', () => {
     const remainingMs = new Date(connectBody.data.session.endTime).getTime() - Date.now();
     assert.ok(remainingMs > 50 * 60 * 1000, 'Expiration should be ~1 hour in the future');
 
-    assert.equal(fakeHotspot.users.get(initialSessionToken)?.profile, `plan_${paidPlan.id}`);
-    assert.equal(fakeHotspot.rateLimits.get(initialSessionToken), '10M/10M');
+    const expectedMacUsername = clientMac.toUpperCase();
+    assert.equal(fakeHotspot.users.get(expectedMacUsername)?.profile, `plan_${paidPlan.id}`);
+    assert.equal(fakeHotspot.users.size, 1);
+    assert.equal(fakeHotspot.rateLimits.get(expectedMacUsername), '10M/10M');
     assert.equal(fakeHotspot.activeSessions.has('*trial-active'), true);
 
     const secondWebhookRes = await sendWebhook();
@@ -423,7 +426,7 @@ describe('Public Trial Routes - /api/public/trial', () => {
 
     const activeUsers = await fakeHotspot.getActiveUsers();
     assert.equal(activeUsers.length, 1);
-    assert.equal(activeUsers[0].username, 'paid_connect_tok_1');
+    assert.equal(activeUsers[0].username, 'AA:BB:CC:DD:EE:66');
     assert.equal(activeUsers[0].ipAddress, '10.5.50.66');
     assert.equal(activeUsers[0].macAddress, 'aa:bb:cc:dd:ee:66');
   });

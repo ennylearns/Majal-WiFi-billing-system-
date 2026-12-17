@@ -133,7 +133,7 @@ app.get("/health", (req, res) => {
 
 app.use(errorHandler);
 
-cron.schedule("*/5 * * * *", () => {
+cron.schedule("* * * * *", () => {
   void sessionService.cleanupExpiredSessions();
 });
 
