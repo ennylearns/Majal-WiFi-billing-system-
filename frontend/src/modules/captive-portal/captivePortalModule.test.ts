@@ -1705,4 +1705,84 @@ describe("captivePortalModule", () => {
     expect(portal.getSnapshot().session).toBeNull();
     expect(portal.getSnapshot().displayedPlans).toEqual([planB]);
   });
+
+  it("does not activate trial countdown on router-2 when active trial belongs to router-1", async () => {
+    const { clock } = createFakeClock(1_700_000_000_000);
+    const trialEnd = new Date(1_700_000_000_000 + 300_000).toISOString();
+    const trialStart = new Date(1_700_000_000_000 - 60_000).toISOString();
+    const portal = createCaptivePortalModule({
+      transport: {
+        getRouters: async () => [routerA, routerB],
+        getPlans: async () => [planA, planB],
+        getTrialStatus: async () => ({
+          status: "ACTIVE",
+          isEligible: false,
+          inCooldown: false,
+          durationMinutes: 10,
+          session: {
+            id: "trial-r1",
+            sessionToken: "tok-trial-r1",
+            startTime: trialStart,
+            endTime: trialEnd,
+            routerId: "router-1",
+          },
+        }),
+        startTrial: async () => ({
+          kind: "started",
+          session: {
+            id: "trial-r1",
+            sessionToken: "tok-trial-r1",
+            startTime: trialStart,
+            endTime: trialEnd,
+            durationMinutes: 10,
+          },
+        }),
+        initiatePayment: async () => ({ kind: "poll", reference: "ref-1" }),
+        getPaymentStatus: async () => ({ status: "PENDING" }),
+        connect: async () => ({}),
+        resumeSession: async (req) => {
+          if (req.routerId === "router-1") {
+            return {
+              active: true,
+              session: {
+                id: "trial-r1",
+                kind: "trial",
+                planName: "10-Min Free Trial",
+                startTime: trialStart,
+                endTime: trialEnd,
+                routerId: "router-1",
+              },
+            };
+          }
+          return { active: false };
+        },
+      },
+      navigation: { setRouterId: () => {}, redirectTo: () => {} },
+      clock,
+      notifier: () => {},
+    });
+
+    await portal.syncQuery({
+      routerId: "router-1",
+      mac: "aa:bb:cc:dd:ee:ff",
+      ip: "10.5.50.10",
+    });
+
+    expect(portal.getSnapshot().selectedRouter?.id).toBe("router-1");
+    expect(portal.getSnapshot().session?.kind).toBe("trial");
+    expect(portal.getSnapshot().trialCountdown.remainingSeconds).toBe(300);
+
+    portal.selectRouter("router-2");
+
+    await portal.syncQuery({
+      routerId: "router-2",
+      mac: "aa:bb:cc:dd:ee:ff",
+      ip: "10.5.50.10",
+    });
+
+    expect(portal.getSnapshot().selectedRouter?.id).toBe("router-2");
+    expect(portal.getSnapshot().session).toBeNull();
+    expect(portal.getSnapshot().trialCountdown.remainingSeconds).toBe(0);
+    expect(portal.getSnapshot().trialStatus?.status).toBe("ACTIVE");
+  });
 });

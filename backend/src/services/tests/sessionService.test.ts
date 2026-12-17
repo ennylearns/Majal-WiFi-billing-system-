@@ -1527,4 +1527,166 @@ describe("SessionService - fulfillment, token generation, and MAC persistence", 
     assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:70"), false);
     assert.equal(fakeHotspot.activeSessions.size, 0);
   });
+
+  test("upgradeTrialSession with macAddress when trial had macAddress=null creates MAC user on plan profile and removes legacy sessionToken user", async () => {
+    const mockPrisma = createMockPrisma();
+    const operator = await mockPrisma.operator.create({
+      data: { name: "Trial Upgrade Op", slug: "trial-upgrade-op" },
+    });
+    const router = await mockPrisma.router.create({
+      data: {
+        operatorId: operator.id,
+        name: "Trial Upgrade Router",
+        location: "Zone E",
+        host: "10.250.0.25",
+        port: 8728,
+        username: "admin",
+        password: "pw",
+        isActive: true,
+      },
+    });
+    const plan = await mockPrisma.plan.create({
+      data: {
+        operatorId: operator.id,
+        name: "1 Hour",
+        price: 500,
+        duration: 1,
+        dataLimit: "Unlimited",
+        speedLimit: "10Mbps",
+        routerId: router.id,
+        isActive: true,
+      },
+    });
+    const user = await mockPrisma.user.create({
+      data: {
+        phone: "+254700300100",
+        email: "trialupgrade@example.com",
+        role: "CUSTOMER",
+      },
+    });
+
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.createHotspotUser(
+      "trial_null_mac_tok",
+      "trial_null_mac_tok",
+      "trial_10m"
+    );
+    await fakeHotspot.loginHotspotUser(
+      "trial_null_mac_tok",
+      "trial_null_mac_tok",
+      "10.5.50.80"
+    );
+
+    const trial = await mockPrisma.session.create({
+      data: {
+        operatorId: operator.id,
+        userId: user.id,
+        planId: null,
+        routerId: router.id,
+        macAddress: null,
+        ipAddress: "10.5.50.80",
+        sessionToken: "trial_null_mac_tok",
+        status: "ACTIVE",
+        isTrial: true,
+        wasTrial: true,
+        startTime: new Date(Date.now() - 60 * 1000),
+        endTime: new Date(Date.now() + 9 * 60 * 1000),
+      },
+    });
+
+    const svc = new SessionService(mockPrisma, () => fakeHotspot);
+    const upgraded = await svc.upgradeTrialSession(
+      trial.id,
+      plan.id,
+      user.id,
+      "+254700300100",
+      "trialupgrade@example.com",
+      "aa-bb-cc-dd-ee-80",
+      "10.5.50.80"
+    );
+
+    assert.equal(upgraded.macAddress, "aa:bb:cc:dd:ee:80");
+    assert.equal(fakeHotspot.users.has("trial_null_mac_tok"), false);
+    assert.deepEqual(fakeHotspot.users.get("AA:BB:CC:DD:EE:80"), {
+      username: "AA:BB:CC:DD:EE:80",
+      password: "",
+      profile: `plan_${plan.id}`,
+      disabled: false,
+    });
+    const active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].username, "AA:BB:CC:DD:EE:80");
+    assert.equal(active[0].ipAddress, "10.5.50.80");
+  });
+
+  test("connectSession disconnects stale active entry and updates Session.ipAddress when client IP changes", async () => {
+    const mockPrisma = createMockPrisma();
+    const operator = await mockPrisma.operator.create({
+      data: { name: "IP Change Op", slug: "ip-change-op" },
+    });
+    const router = await mockPrisma.router.create({
+      data: {
+        operatorId: operator.id,
+        name: "IP Change Router",
+        location: "Zone F",
+        host: "10.250.0.26",
+        port: 8728,
+        username: "admin",
+        password: "pw",
+        isActive: true,
+      },
+    });
+    const plan = await mockPrisma.plan.create({
+      data: {
+        operatorId: operator.id,
+        name: "1 Hour",
+        price: 500,
+        duration: 1,
+        dataLimit: "Unlimited",
+        speedLimit: "10Mbps",
+        routerId: router.id,
+        isActive: true,
+      },
+    });
+    const user = await mockPrisma.user.create({
+      data: {
+        phone: "+254700300101",
+        email: "ipchange@example.com",
+        role: "CUSTOMER",
+      },
+    });
+
+    const fakeHotspot = new FakeHotspot();
+    const svc = new SessionService(mockPrisma, () => fakeHotspot);
+
+    const created = await svc.createSession(
+      user.id,
+      plan.id,
+      "tok_ip_change",
+      "+254700300101",
+      "ipchange@example.com",
+      "aa:bb:cc:dd:ee:10",
+      "10.5.50.10"
+    );
+
+    let active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].ipAddress, "10.5.50.10");
+
+    await svc.connectSession(
+      "tok_ip_change",
+      "10.5.50.25",
+      "aa:bb:cc:dd:ee:10"
+    );
+
+    active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].username, "AA:BB:CC:DD:EE:10");
+    assert.equal(active[0].ipAddress, "10.5.50.25");
+
+    const updated = await mockPrisma.session.findUnique({
+      where: { id: created.id },
+    });
+    assert.equal(updated?.ipAddress, "10.5.50.25");
+  });
 });

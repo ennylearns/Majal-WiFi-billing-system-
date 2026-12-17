@@ -531,7 +531,13 @@ export function createCaptivePortalModule(
       if (snapshot.session?.kind === "paid") {
         return;
       }
-      if (status.status === "ACTIVE" && status.session) {
+      if (
+        status.status === "ACTIVE" &&
+        status.session &&
+        (!routerId ||
+          !status.session.routerId ||
+          status.session.routerId === routerId)
+      ) {
         const durationMinutes =
           snapshot.branding?.freeTrialDurationMinutes ??
           status.durationMinutes ??

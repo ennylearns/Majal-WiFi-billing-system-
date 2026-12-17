@@ -813,20 +813,39 @@ export class SessionService {
       effectiveMac
     );
 
-    await hotspot.updateUserProfile(hotspotCredentials.username, profileName);
-    await hotspot.updateActiveUserRateLimit(
-      hotspotCredentials.username,
-      speedLimit
-    );
-
-    if (effectiveIp) {
-      await hotspot.disconnectHotspotUser(hotspotCredentials.username);
-      await hotspot.loginHotspotUser(
+    if (!session.macAddress && normalizedMac) {
+      await hotspot.createHotspotUser(
         hotspotCredentials.username,
         hotspotCredentials.password,
-        effectiveIp,
-        effectiveMac
+        profileName
       );
+      if (effectiveIp) {
+        await hotspot.disconnectHotspotUser(session.sessionToken);
+        await hotspot.disconnectHotspotUser(hotspotCredentials.username);
+        await hotspot.loginHotspotUser(
+          hotspotCredentials.username,
+          hotspotCredentials.password,
+          effectiveIp,
+          effectiveMac
+        );
+      }
+      await hotspot.removeHotspotUser(session.sessionToken);
+    } else {
+      await hotspot.updateUserProfile(hotspotCredentials.username, profileName);
+      await hotspot.updateActiveUserRateLimit(
+        hotspotCredentials.username,
+        speedLimit
+      );
+
+      if (effectiveIp) {
+        await hotspot.disconnectHotspotUser(hotspotCredentials.username);
+        await hotspot.loginHotspotUser(
+          hotspotCredentials.username,
+          hotspotCredentials.password,
+          effectiveIp,
+          effectiveMac
+        );
+      }
     }
 
     let resolvedPhone = phone || (session as any).phone || null;
@@ -1029,6 +1048,13 @@ export class SessionService {
           }
           await hotspot.removeHotspotUser(session.sessionToken);
         } else {
+          if (
+            session.ipAddress &&
+            normalizedIp &&
+            session.ipAddress !== normalizedIp
+          ) {
+            await hotspot.disconnectHotspotUser(hotspotCredentials.username);
+          }
           await hotspot.loginHotspotUser(
             hotspotCredentials.username,
             hotspotCredentials.password,
@@ -1039,7 +1065,7 @@ export class SessionService {
       }
 
       const updateData: Record<string, string> = {};
-      if (!session.ipAddress && normalizedIp) {
+      if (normalizedIp && normalizedIp !== session.ipAddress) {
         updateData.ipAddress = normalizedIp;
       }
       if (!session.macAddress && normalizedMac) {
