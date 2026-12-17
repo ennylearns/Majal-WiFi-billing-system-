@@ -1,5 +1,10 @@
-import { isHttpError } from '../http'
-import type { Plan, PortalBranding, PublicRouter, TrialStatus } from '../../types'
+import { isHttpError } from "../http";
+import type {
+  Plan,
+  PortalBranding,
+  PublicRouter,
+  TrialStatus,
+} from "../../types";
 import type {
   ActiveSession,
   CaptivePortalClock,
@@ -11,40 +16,40 @@ import type {
   CaptivePortalTransport,
   ConnectResult,
   TrialCountdownState,
-} from './types'
+} from "./types";
 
 export interface CaptivePortalModuleDeps {
-  transport: CaptivePortalTransport
-  navigation: CaptivePortalNavigation
-  clock: CaptivePortalClock
-  notifier: CaptivePortalNotifier
+  transport: CaptivePortalTransport;
+  navigation: CaptivePortalNavigation;
+  clock: CaptivePortalClock;
+  notifier: CaptivePortalNotifier;
 }
 
-const DEFAULT_TRIAL_DURATION_MINUTES = 10
-const TRIAL_WARNING_THRESHOLD_SECONDS = 120
-const COUNTDOWN_INTERVAL_MS = 1000
-const POLL_INTERVAL_MS = 10_000
-const MAX_POLL_ATTEMPTS = 30
+const DEFAULT_TRIAL_DURATION_MINUTES = 10;
+const TRIAL_WARNING_THRESHOLD_SECONDS = 120;
+const COUNTDOWN_INTERVAL_MS = 1000;
+const POLL_INTERVAL_MS = 10_000;
+const MAX_POLL_ATTEMPTS = 30;
 
 const EMPTY_TRIAL_COUNTDOWN: TrialCountdownState = {
-  display: '',
+  display: "",
   remainingSeconds: 0,
   isExpired: false,
   isWarning: false,
-}
+};
 
 function computeRemainingSeconds(endTime: string, nowMs: number): number {
-  const endMs = new Date(endTime).getTime()
+  const endMs = new Date(endTime).getTime();
   if (Number.isNaN(endMs)) {
-    return 0
+    return 0;
   }
-  return Math.max(0, Math.floor((endMs - nowMs) / 1000))
+  return Math.max(0, Math.floor((endMs - nowMs) / 1000));
 }
 
 function formatCountdownDisplay(remainingSeconds: number): string {
-  const minutes = Math.floor(remainingSeconds / 60)
-  const seconds = remainingSeconds % 60
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+  const minutes = Math.floor(remainingSeconds / 60);
+  const seconds = remainingSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
 function buildCountdownState(remainingSeconds: number): TrialCountdownState {
@@ -52,12 +57,14 @@ function buildCountdownState(remainingSeconds: number): TrialCountdownState {
     display: formatCountdownDisplay(remainingSeconds),
     remainingSeconds,
     isExpired: remainingSeconds === 0,
-    isWarning: remainingSeconds > 0 && remainingSeconds <= TRIAL_WARNING_THRESHOLD_SECONDS,
-  }
+    isWarning:
+      remainingSeconds > 0 &&
+      remainingSeconds <= TRIAL_WARNING_THRESHOLD_SECONDS,
+  };
 }
 
 function formatTrialPlanName(durationMinutes: number): string {
-  return `${durationMinutes}-Minute Free Trial`
+  return `${durationMinutes}-Minute Free Trial`;
 }
 
 const INITIAL_SNAPSHOT: CaptivePortalSnapshot = {
@@ -72,49 +79,55 @@ const INITIAL_SNAPSHOT: CaptivePortalSnapshot = {
   unrecognizedRouterParam: null,
   loadingData: true,
   session: null,
-  checkout: { phase: 'idle' },
+  checkout: { phase: "idle" },
   trialStatus: null,
   trialCountdown: EMPTY_TRIAL_COUNTDOWN,
   trialLoading: false,
   trialExpiredBanner: false,
   guestContact: {
     isOpen: false,
-    phone: '',
-    email: '',
+    phone: "",
+    email: "",
     errors: {},
     pendingPlan: null,
   },
-}
+};
 
 function deriveRoutersFromPlans(plans: Plan[]): PublicRouter[] {
-  const map = new Map<string, PublicRouter>()
+  const map = new Map<string, PublicRouter>();
   for (const plan of plans) {
     if (plan.router) {
       map.set(plan.router.id, {
         id: plan.router.id,
         name: plan.router.name,
         location: plan.router.location,
-      })
+      });
     }
   }
-  return Array.from(map.values())
+  return Array.from(map.values());
 }
 
 function planMatchesRouter(plan: Plan, routerId: string): boolean {
-  return plan.routerId === routerId || plan.router?.id === routerId
+  return plan.routerId === routerId || plan.router?.id === routerId;
 }
 
-function filterPlansForRouter(plans: Plan[], router: PublicRouter | null): Plan[] {
+function filterPlansForRouter(
+  plans: Plan[],
+  router: PublicRouter | null
+): Plan[] {
   if (!router) {
-    return []
+    return [];
   }
-  return plans.filter((p) => planMatchesRouter(p, router.id))
+  return plans.filter((p) => planMatchesRouter(p, router.id));
 }
 
-function findMatchingRouter(routers: PublicRouter[], rawParam: string): PublicRouter | null {
-  const normalized = rawParam.trim().toLowerCase()
+function findMatchingRouter(
+  routers: PublicRouter[],
+  rawParam: string
+): PublicRouter | null {
+  const normalized = rawParam.trim().toLowerCase();
   if (!normalized) {
-    return null
+    return null;
   }
   return (
     routers.find(
@@ -123,111 +136,121 @@ function findMatchingRouter(routers: PublicRouter[], rawParam: string): PublicRo
         r.name.toLowerCase() === normalized ||
         r.location.toLowerCase() === normalized
     ) ?? null
-  )
+  );
 }
 
 function readOptionalParam(raw: string | null | undefined): string | null {
-  if (!raw || raw.trim() === '') {
-    return null
+  if (!raw || raw.trim() === "") {
+    return null;
   }
-  return raw.trim()
+  return raw.trim();
 }
 
 function readSlugParam(query: CaptivePortalQuery): string | null {
-  return readOptionalParam(query.slug)
+  return readOptionalParam(query.slug);
 }
 
 function readRouterParam(query: CaptivePortalQuery): string | null {
-  return readOptionalParam(query.routerId) ?? readOptionalParam(query.router)
+  return readOptionalParam(query.routerId) ?? readOptionalParam(query.router);
 }
 
 function readMacParam(query: CaptivePortalQuery): string | null {
-  return readOptionalParam(query.mac) ?? readOptionalParam(query.macAddress)
+  return readOptionalParam(query.mac) ?? readOptionalParam(query.macAddress);
 }
 
 function readIpParam(query: CaptivePortalQuery): string | null {
-  return readOptionalParam(query.ip) ?? readOptionalParam(query.ipAddress)
+  return readOptionalParam(query.ip) ?? readOptionalParam(query.ipAddress);
 }
 
 function readPaymentCancelledParam(query: CaptivePortalQuery): string | null {
-  return readOptionalParam(query.paymentCancelled) ?? readOptionalParam(query.cancelled)
+  return (
+    readOptionalParam(query.paymentCancelled) ??
+    readOptionalParam(query.cancelled)
+  );
 }
 
-export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): CaptivePortalModule {
-  let snapshot: CaptivePortalSnapshot = INITIAL_SNAPSHOT
-  const listeners = new Set<() => void>()
-  let disposed = false
-  let catalogLoaded = false
-  let loadPromise: Promise<void> | null = null
-  let latestQuery: CaptivePortalQuery = {}
-  let lastMatchedRouterParam: string | null | undefined = undefined
-  let lastBootstrapKey: string | null = null
-  let lastHydratedMac: string | null = null
-  let trialHydrationGeneration = 0
-  let cancelCountdownTimer: (() => void) | null = null
-  let trialExpiryFired = false
-  let pollGeneration = 0
-  let cancelPollTimer: (() => void) | null = null
-  let lastHandledRedirectKey: string | null = null
-  const guestContactEdited = { phone: false, email: false }
+export function createCaptivePortalModule(
+  deps: CaptivePortalModuleDeps
+): CaptivePortalModule {
+  let snapshot: CaptivePortalSnapshot = INITIAL_SNAPSHOT;
+  const listeners = new Set<() => void>();
+  let disposed = false;
+  let catalogLoaded = false;
+  let loadPromise: Promise<void> | null = null;
+  let latestQuery: CaptivePortalQuery = {};
+  let lastMatchedRouterParam: string | null | undefined = undefined;
+  let lastBootstrapKey: string | null = null;
+  let lastHydratedMac: string | null = null;
+  let lastResumedKey: string | null = null;
+  let trialHydrationGeneration = 0;
+  let cancelCountdownTimer: (() => void) | null = null;
+  let trialExpiryFired = false;
+  let pollGeneration = 0;
+  let cancelPollTimer: (() => void) | null = null;
+  let lastHandledRedirectKey: string | null = null;
+  const guestContactEdited = { phone: false, email: false };
 
   function commit(patch: Partial<CaptivePortalSnapshot>) {
     if (disposed) {
-      return
+      return;
     }
-    snapshot = { ...snapshot, ...patch }
+    snapshot = { ...snapshot, ...patch };
     for (const listener of listeners) {
-      listener()
+      listener();
     }
   }
 
   function stopCountdownTimer() {
     if (cancelCountdownTimer) {
-      cancelCountdownTimer()
-      cancelCountdownTimer = null
+      cancelCountdownTimer();
+      cancelCountdownTimer = null;
     }
   }
 
   function stopPollTimer() {
     if (cancelPollTimer) {
-      cancelPollTimer()
-      cancelPollTimer = null
+      cancelPollTimer();
+      cancelPollTimer = null;
     }
   }
 
   function cancelFulfillmentPolling() {
-    pollGeneration += 1
-    stopPollTimer()
+    pollGeneration += 1;
+    stopPollTimer();
   }
 
   function isPaidSessionActive(): boolean {
-    return snapshot.session?.kind === 'paid'
+    return snapshot.session?.kind === "paid";
   }
 
   function handleTrialExpiry() {
     if (disposed || trialExpiryFired) {
-      return
+      return;
     }
-    trialExpiryFired = true
-    stopCountdownTimer()
-    const isPaid = snapshot.session?.kind === 'paid'
+    trialExpiryFired = true;
+    stopCountdownTimer();
+    const isPaid = snapshot.session?.kind === "paid";
     commit({
       trialCountdown: buildCountdownState(0),
-      session: snapshot.session?.kind === 'trial' ? null : snapshot.session,
+      session: snapshot.session?.kind === "trial" ? null : snapshot.session,
       trialExpiredBanner: isPaid ? snapshot.trialExpiredBanner : true,
-    })
+    });
   }
 
   function resolveEffectiveContact(): { phone: string; email: string } {
     const phone =
       snapshot.guestContact.phone.trim() ||
-      (!guestContactEdited.phone ? readOptionalParam(latestQuery.phone) : null) ||
-      ''
+      (!guestContactEdited.phone
+        ? readOptionalParam(latestQuery.phone)
+        : null) ||
+      "";
     const email =
       snapshot.guestContact.email.trim() ||
-      (!guestContactEdited.email ? readOptionalParam(latestQuery.email) : null) ||
-      ''
-    return { phone, email }
+      (!guestContactEdited.email
+        ? readOptionalParam(latestQuery.email)
+        : null) ||
+      "";
+    return { phone, email };
   }
 
   function activateTrialSession(
@@ -236,60 +259,69 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
     endTime: string,
     options: { showActivationModal: boolean }
   ) {
-    stopCountdownTimer()
-    trialExpiryFired = false
-    const remaining = computeRemainingSeconds(endTime, deps.clock.now())
+    stopCountdownTimer();
+    trialExpiryFired = false;
+    const remaining = computeRemainingSeconds(endTime, deps.clock.now());
     if (remaining === 0) {
-      trialExpiryFired = true
+      trialExpiryFired = true;
       commit({
         session: null,
         trialStatus,
         trialCountdown: buildCountdownState(0),
         trialExpiredBanner: true,
         trialLoading: false,
-        ...(options.showActivationModal ? { checkout: { phase: 'completed' as const } } : {}),
-      })
-      return
+        ...(options.showActivationModal
+          ? { checkout: { phase: "completed" as const } }
+          : {}),
+      });
+      return;
     }
 
     const trialSession: ActiveSession = {
-      kind: 'trial',
-      status: 'ACTIVE',
+      kind: "trial",
+      status: "ACTIVE",
       planName,
       endTime,
-    }
+    };
     commit({
       session: trialSession,
       trialStatus,
       trialCountdown: buildCountdownState(remaining),
       trialExpiredBanner: false,
       trialLoading: false,
-      ...(options.showActivationModal ? { checkout: { phase: 'completed' as const } } : {}),
-    })
+      ...(options.showActivationModal
+        ? { checkout: { phase: "completed" as const } }
+        : {}),
+    });
 
     cancelCountdownTimer = deps.clock.setInterval(() => {
-      if (disposed || snapshot.session?.kind === 'paid') {
-        stopCountdownTimer()
-        return
+      if (disposed || snapshot.session?.kind === "paid") {
+        stopCountdownTimer();
+        return;
       }
-      const nextRemaining = computeRemainingSeconds(endTime, deps.clock.now())
+      const nextRemaining = computeRemainingSeconds(endTime, deps.clock.now());
       if (nextRemaining === 0) {
-        handleTrialExpiry()
-        return
+        handleTrialExpiry();
+        return;
       }
-      commit({ trialCountdown: buildCountdownState(nextRemaining) })
-    }, COUNTDOWN_INTERVAL_MS)
+      commit({ trialCountdown: buildCountdownState(nextRemaining) });
+    }, COUNTDOWN_INTERVAL_MS);
   }
 
-  function applyRouterMatch(routers: PublicRouter[], plans: Plan[], rawParam: string | null) {
-    lastMatchedRouterParam = rawParam
+  function applyRouterMatch(
+    routers: PublicRouter[],
+    plans: Plan[],
+    rawParam: string | null
+  ) {
+    lastMatchedRouterParam = rawParam;
     if (rawParam) {
-      const match = findMatchingRouter(routers, rawParam)
+      const match = findMatchingRouter(routers, rawParam);
       if (match) {
         const nextSelectedPlan =
-          snapshot.selectedPlan && planMatchesRouter(snapshot.selectedPlan, match.id)
+          snapshot.selectedPlan &&
+          planMatchesRouter(snapshot.selectedPlan, match.id)
             ? snapshot.selectedPlan
-            : null
+            : null;
         commit({
           routers,
           plans,
@@ -299,8 +331,8 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
           unrecognizedRouterParam: null,
           isChangingLocation: false,
           loadingData: false,
-        })
-        return
+        });
+        return;
       }
       commit({
         routers,
@@ -311,8 +343,8 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         unrecognizedRouterParam: rawParam,
         isChangingLocation: true,
         loadingData: false,
-      })
-      return
+      });
+      return;
     }
 
     commit({
@@ -324,71 +356,73 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
       unrecognizedRouterParam: null,
       isChangingLocation: true,
       loadingData: false,
-    })
+    });
   }
 
   async function ensureCatalogLoaded() {
-    const slug = readSlugParam(latestQuery)
-    const routerParam = readRouterParam(latestQuery)
+    const slug = readSlugParam(latestQuery);
+    const routerParam = readRouterParam(latestQuery);
     const bootstrapKey = slug
       ? `slug:${slug.toLowerCase()}`
       : routerParam && deps.transport.getPortalBootstrap
         ? `router:${routerParam}`
-        : 'default'
+        : "default";
 
     if (catalogLoaded && lastBootstrapKey === bootstrapKey) {
-      return
+      return;
     }
     if (loadPromise && lastBootstrapKey === bootstrapKey) {
-      await loadPromise
-      return
+      await loadPromise;
+      return;
     }
 
-    lastBootstrapKey = bootstrapKey
-    catalogLoaded = false
-    commit({ loadingData: true, portalNotFound: false })
+    lastBootstrapKey = bootstrapKey;
+    catalogLoaded = false;
+    commit({ loadingData: true, portalNotFound: false });
 
     loadPromise = (async () => {
       try {
-        let loadedRouters: PublicRouter[] = []
-        let loadedPlans: Plan[] = []
-        let loadedBranding: PortalBranding | null = null
+        let loadedRouters: PublicRouter[] = [];
+        let loadedPlans: Plan[] = [];
+        let loadedBranding: PortalBranding | null = null;
 
         if (deps.transport.getPortalBootstrap && (slug || routerParam)) {
           const bootstrap = await deps.transport.getPortalBootstrap({
             slug: slug ?? undefined,
-            routerId: !slug ? routerParam ?? undefined : undefined,
-          })
+            routerId: !slug ? (routerParam ?? undefined) : undefined,
+          });
           if (disposed) {
-            return
+            return;
           }
-          loadedBranding = bootstrap.operator
-          loadedPlans = bootstrap.plans
+          loadedBranding = bootstrap.operator;
+          loadedPlans = bootstrap.plans;
           loadedRouters =
             bootstrap.routers.length > 0
               ? bootstrap.routers
-              : deriveRoutersFromPlans(loadedPlans)
+              : deriveRoutersFromPlans(loadedPlans);
         } else {
           const [rawRouters, plans] = await Promise.all([
             deps.transport.getRouters(),
             deps.transport.getPlans(),
-          ])
+          ]);
           if (disposed) {
-            return
+            return;
           }
-          loadedPlans = plans
-          loadedRouters = rawRouters.length > 0 ? rawRouters : deriveRoutersFromPlans(plans)
+          loadedPlans = plans;
+          loadedRouters =
+            rawRouters.length > 0 ? rawRouters : deriveRoutersFromPlans(plans);
         }
 
-        catalogLoaded = true
-        commit({ branding: loadedBranding, portalNotFound: false })
+        catalogLoaded = true;
+        commit({ branding: loadedBranding, portalNotFound: false });
         const effectiveRouterParam =
-          routerParam ?? (slug && loadedRouters.length === 1 ? loadedRouters[0].id : null)
-        applyRouterMatch(loadedRouters, loadedPlans, effectiveRouterParam)
+          routerParam ??
+          (slug && loadedRouters.length === 1 ? loadedRouters[0].id : null);
+        applyRouterMatch(loadedRouters, loadedPlans, effectiveRouterParam);
       } catch (error) {
-        loadPromise = null
+        loadPromise = null;
         if (disposed) {
-          return
+          return;
         }
         if (isHttpError(error) && error.status === 404) {
           commit({
@@ -400,60 +434,141 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
             selectedRouter: null,
             selectedPlan: null,
             loadingData: false,
-          })
-          return
+          });
+          return;
         }
-        commit({ loadingData: false })
-        const message = error instanceof Error ? error.message : 'Failed to load plans'
-        deps.notifier({ level: 'error', message })
+        commit({ loadingData: false });
+        const message =
+          error instanceof Error ? error.message : "Failed to load plans";
+        deps.notifier({ level: "error", message });
       }
-    })()
+    })();
 
-    await loadPromise
+    await loadPromise;
+  }
+
+  async function tryResumeSession(
+    macAddress: string,
+    routerId: string,
+    ipAddress?: string
+  ): Promise<boolean> {
+    if (!deps.transport.resumeSession) {
+      return false;
+    }
+    try {
+      const result = await deps.transport.resumeSession({
+        macAddress,
+        routerId,
+        ipAddress,
+      });
+      if (disposed) {
+        return false;
+      }
+      if (!result.active) {
+        if (snapshot.session?.kind === "trial") {
+          stopCountdownTimer();
+          trialExpiryFired = false;
+        }
+        if (snapshot.session !== null) {
+          commit({
+            session: null,
+            ...(snapshot.session.kind === "trial"
+              ? { trialCountdown: EMPTY_TRIAL_COUNTDOWN }
+              : {}),
+          });
+        }
+        return false;
+      }
+      if (result.session.kind === "paid") {
+        stopCountdownTimer();
+        trialExpiryFired = false;
+        commit({
+          session: {
+            kind: "paid",
+            status: "ACTIVE",
+            planName: result.session.planName,
+            endTime: result.session.endTime,
+          },
+          trialStatus: null,
+          trialCountdown: EMPTY_TRIAL_COUNTDOWN,
+          trialExpiredBanner: false,
+        });
+        return true;
+      }
+      const durationMinutes =
+        snapshot.branding?.freeTrialDurationMinutes ??
+        DEFAULT_TRIAL_DURATION_MINUTES;
+      activateTrialSession(
+        {
+          status: "ACTIVE",
+          isEligible: false,
+          inCooldown: false,
+          durationMinutes,
+          session: {
+            id: result.session.id,
+            startTime: result.session.startTime,
+            endTime: result.session.endTime,
+            routerId: result.session.routerId,
+          },
+        },
+        result.session.planName,
+        result.session.endTime,
+        { showActivationModal: false }
+      );
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async function hydrateTrialStatus(macAddress: string, routerId?: string) {
-    const generation = ++trialHydrationGeneration
+    const generation = ++trialHydrationGeneration;
     try {
-      const status = await deps.transport.getTrialStatus(macAddress, routerId)
+      const status = await deps.transport.getTrialStatus(macAddress, routerId);
       if (disposed || generation !== trialHydrationGeneration) {
-        return
+        return;
       }
-      if (snapshot.session?.kind === 'paid') {
-        return
+      if (snapshot.session?.kind === "paid") {
+        return;
       }
-      if (status.status === 'ACTIVE' && status.session) {
+      if (
+        status.status === "ACTIVE" &&
+        status.session &&
+        (!routerId ||
+          !status.session.routerId ||
+          status.session.routerId === routerId)
+      ) {
         const durationMinutes =
           snapshot.branding?.freeTrialDurationMinutes ??
           status.durationMinutes ??
-          DEFAULT_TRIAL_DURATION_MINUTES
+          DEFAULT_TRIAL_DURATION_MINUTES;
         activateTrialSession(
           status,
           formatTrialPlanName(durationMinutes),
           status.session.endTime,
           { showActivationModal: false }
-        )
-        return
+        );
+        return;
       }
-      stopCountdownTimer()
-      trialExpiryFired = false
-      if (status.status === 'COOLDOWN') {
+      stopCountdownTimer();
+      trialExpiryFired = false;
+      if (status.status === "COOLDOWN") {
         commit({
           trialStatus: status,
           trialCountdown: EMPTY_TRIAL_COUNTDOWN,
-          session: snapshot.session?.kind === 'trial' ? null : snapshot.session,
+          session: snapshot.session?.kind === "trial" ? null : snapshot.session,
           trialExpiredBanner: !status.session,
-        })
-        return
+        });
+        return;
       }
       commit({
         trialStatus: status,
         trialCountdown: EMPTY_TRIAL_COUNTDOWN,
-        session: snapshot.session?.kind === 'trial' ? null : snapshot.session,
+        session: snapshot.session?.kind === "trial" ? null : snapshot.session,
         trialExpiredBanner: false,
-      })
+      });
     } catch {
-      return
+      return;
     }
   }
 
@@ -462,133 +577,171 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
     plan?: Plan,
     contact?: { phone?: string; email?: string }
   ) {
-    cancelFulfillmentPolling()
-    const opGeneration = pollGeneration
+    cancelFulfillmentPolling();
+    const opGeneration = pollGeneration;
     commit({
-      checkout: { phase: 'verifying', reference, plan },
-    })
+      checkout: { phase: "verifying", reference, plan },
+    });
 
     const scheduleNextPoll = (attempt: number): boolean => {
       if (attempt >= MAX_POLL_ATTEMPTS) {
-        stopPollTimer()
-        return false
+        stopPollTimer();
+        return false;
       }
       cancelPollTimer = deps.clock.setTimeout(() => {
-        void runAttempt(attempt + 1)
-      }, POLL_INTERVAL_MS)
-      return true
-    }
+        void runAttempt(attempt + 1);
+      }, POLL_INTERVAL_MS);
+      return true;
+    };
 
     const runAttempt = async (attempt: number): Promise<void> => {
       if (disposed || opGeneration !== pollGeneration) {
-        return
+        return;
       }
       try {
-        const statusResult = await deps.transport.getPaymentStatus(reference, contact)
+        const statusResult = await deps.transport.getPaymentStatus(
+          reference,
+          contact
+        );
         if (disposed || opGeneration !== pollGeneration) {
-          return
+          return;
         }
 
-        if (statusResult.status === 'COMPLETED') {
-          stopPollTimer()
-          deps.notifier({ level: 'success', message: 'Payment confirmed!' })
+        if (statusResult.status === "COMPLETED") {
+          stopPollTimer();
+          deps.notifier({ level: "success", message: "Payment confirmed!" });
 
-          const resolvedPlan = plan || statusResult.plan
+          const resolvedPlan = plan || statusResult.plan;
           const fallbackEndTime = new Date(
             deps.clock.now() + (resolvedPlan?.duration ?? 1) * 3_600_000
-          ).toISOString()
-          let finalPlanName = resolvedPlan?.name || 'WiFi Plan'
-          let finalEndTime = fallbackEndTime
+          ).toISOString();
+          let finalPlanName = resolvedPlan?.name || "WiFi Plan";
+          let finalEndTime = fallbackEndTime;
 
           if (statusResult.sessionToken) {
             try {
-              const connectIp = readIpParam(latestQuery) ?? undefined
-              const connectMac = readMacParam(latestQuery) ?? undefined
+              const connectIp = readIpParam(latestQuery) ?? undefined;
+              const connectMac = readMacParam(latestQuery) ?? undefined;
               const connectResult = await deps.transport.connect(
                 statusResult.sessionToken,
-                connectIp || connectMac ? { ipAddress: connectIp, macAddress: connectMac } : undefined
-              )
+                connectIp || connectMac
+                  ? { ipAddress: connectIp, macAddress: connectMac }
+                  : undefined
+              );
               if (disposed || opGeneration !== pollGeneration) {
-                return
+                return;
               }
-              finalPlanName = connectResult.planName || finalPlanName
-              finalEndTime = connectResult.endTime || finalEndTime
-              deps.notifier({ level: 'success', message: 'Connected to internet successfully!' })
+              finalPlanName = connectResult.planName || finalPlanName;
+              finalEndTime = connectResult.endTime || finalEndTime;
+              deps.notifier({
+                level: "success",
+                message: "Connected to internet successfully!",
+              });
             } catch {
-              finalPlanName = resolvedPlan?.name || 'WiFi Plan'
+              finalPlanName = resolvedPlan?.name || "WiFi Plan";
             }
           }
 
-          stopCountdownTimer()
-          trialExpiryFired = false
+          stopCountdownTimer();
+          trialExpiryFired = false;
           commit({
             session: {
-              kind: 'paid',
-              status: 'ACTIVE',
+              kind: "paid",
+              status: "ACTIVE",
               planName: finalPlanName,
               endTime: finalEndTime,
             },
             trialStatus: null,
             trialCountdown: EMPTY_TRIAL_COUNTDOWN,
             trialExpiredBanner: false,
-            checkout: { phase: 'completed', plan: resolvedPlan },
-          })
-          return
+            checkout: { phase: "completed", plan: resolvedPlan },
+          });
+          return;
         }
 
-        if (statusResult.status === 'FAILED') {
-          stopPollTimer()
-          commit({ checkout: { phase: 'failed', message: 'Payment failed. Please try again.' } })
-          deps.notifier({ level: 'error', message: 'Payment failed. Please try again.' })
-          return
+        if (statusResult.status === "FAILED") {
+          stopPollTimer();
+          commit({
+            checkout: {
+              phase: "failed",
+              message: "Payment failed. Please try again.",
+            },
+          });
+          deps.notifier({
+            level: "error",
+            message: "Payment failed. Please try again.",
+          });
+          return;
         }
 
-        if (statusResult.status === 'CANCELLED') {
-          stopPollTimer()
-          commit({ checkout: { phase: 'cancelled' } })
-          deps.notifier({ level: 'error', message: 'Payment cancelled — try again' })
-          return
+        if (statusResult.status === "CANCELLED") {
+          stopPollTimer();
+          commit({ checkout: { phase: "cancelled" } });
+          deps.notifier({
+            level: "error",
+            message: "Payment cancelled — try again",
+          });
+          return;
         }
 
         if (!scheduleNextPoll(attempt)) {
-          commit({ checkout: { phase: 'timeout' } })
+          commit({ checkout: { phase: "timeout" } });
           deps.notifier({
-            level: 'error',
-            message: 'Payment verification timed out. Please contact support.',
-          })
+            level: "error",
+            message: "Payment verification timed out. Please contact support.",
+          });
         }
       } catch {
         if (disposed || opGeneration !== pollGeneration) {
-          return
+          return;
         }
         if (!scheduleNextPoll(attempt)) {
-          commit({ checkout: { phase: 'failed', message: 'Unable to verify payment status' } })
-          deps.notifier({ level: 'error', message: 'Unable to verify payment status' })
+          commit({
+            checkout: {
+              phase: "failed",
+              message: "Unable to verify payment status",
+            },
+          });
+          deps.notifier({
+            level: "error",
+            message: "Unable to verify payment status",
+          });
         }
       }
-    }
+    };
 
-    await runAttempt(1)
+    await runAttempt(1);
   }
 
-  async function initiatePaymentForPlan(plan: Plan, contact: { phone: string; email: string }) {
+  async function initiatePaymentForPlan(
+    plan: Plan,
+    contact: { phone: string; email: string }
+  ) {
     if (
       snapshot.branding?.serviceUnavailable ||
-      snapshot.branding?.subscriptionStatus === 'SOFT_LOCKED' ||
-      snapshot.branding?.subscriptionStatus === 'SUSPENDED'
+      snapshot.branding?.subscriptionStatus === "SOFT_LOCKED" ||
+      snapshot.branding?.subscriptionStatus === "SUSPENDED"
     ) {
-      commit({ checkout: { phase: 'failed', message: 'Service temporarily unavailable' } })
-      deps.notifier({ level: 'error', message: 'Service temporarily unavailable' })
-      return
+      commit({
+        checkout: {
+          phase: "failed",
+          message: "Service temporarily unavailable",
+        },
+      });
+      deps.notifier({
+        level: "error",
+        message: "Service temporarily unavailable",
+      });
+      return;
     }
-    cancelFulfillmentPolling()
-    const opGeneration = pollGeneration
-    const macAddress = readMacParam(latestQuery) ?? undefined
+    cancelFulfillmentPolling();
+    const opGeneration = pollGeneration;
+    const macAddress = readMacParam(latestQuery) ?? undefined;
 
     commit({
       selectedPlan: plan,
-      checkout: { phase: 'initiating', plan },
-    })
+      checkout: { phase: "initiating", plan },
+    });
 
     try {
       const outcome = await deps.transport.initiatePayment({
@@ -597,51 +750,62 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
         macAddress,
         phone: contact.phone,
         email: contact.email,
-      })
+      });
       if (disposed || opGeneration !== pollGeneration) {
-        return
+        return;
       }
-      if (outcome.kind === 'redirect') {
+      if (outcome.kind === "redirect") {
         commit({
-          checkout: { phase: 'redirecting', plan, reference: outcome.reference },
-        })
-        deps.navigation.redirectTo(outcome.authorizationUrl)
-        return
+          checkout: {
+            phase: "redirecting",
+            plan,
+            reference: outcome.reference,
+          },
+        });
+        deps.navigation.redirectTo(outcome.authorizationUrl);
+        return;
       }
-      await startFulfillmentPolling(outcome.reference, plan, contact)
+      await startFulfillmentPolling(outcome.reference, plan, contact);
     } catch (error) {
       if (disposed || opGeneration !== pollGeneration) {
-        return
+        return;
       }
-      commit({ checkout: { phase: 'idle' } })
-      const message = error instanceof Error ? error.message : 'Payment initiation failed'
-      deps.notifier({ level: 'error', message })
+      commit({ checkout: { phase: "idle" } });
+      const message =
+        error instanceof Error ? error.message : "Payment initiation failed";
+      deps.notifier({ level: "error", message });
     }
   }
 
   return {
     getSnapshot() {
-      return snapshot
+      return snapshot;
     },
 
     subscribe(listener) {
-      listeners.add(listener)
+      listeners.add(listener);
       return () => {
-        listeners.delete(listener)
-      }
+        listeners.delete(listener);
+      };
     },
 
     async syncQuery(query) {
       if (disposed) {
-        return
+        return;
       }
-      latestQuery = query
-      const nextRouterParam = readRouterParam(query)
-      const nextMac = readMacParam(query)
-      const urlPhone = readOptionalParam(query.phone)
-      const urlEmail = readOptionalParam(query.email)
-      const prefilledPhone = !guestContactEdited.phone && urlPhone ? urlPhone : snapshot.guestContact.phone
-      const prefilledEmail = !guestContactEdited.email && urlEmail ? urlEmail : snapshot.guestContact.email
+      latestQuery = query;
+      const nextRouterParam = readRouterParam(query);
+      const nextMac = readMacParam(query);
+      const urlPhone = readOptionalParam(query.phone);
+      const urlEmail = readOptionalParam(query.email);
+      const prefilledPhone =
+        !guestContactEdited.phone && urlPhone
+          ? urlPhone
+          : snapshot.guestContact.phone;
+      const prefilledEmail =
+        !guestContactEdited.email && urlEmail
+          ? urlEmail
+          : snapshot.guestContact.email;
 
       if (
         prefilledPhone !== snapshot.guestContact.phone ||
@@ -653,104 +817,150 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
             phone: prefilledPhone,
             email: prefilledEmail,
           },
-        })
+        });
       }
 
-      const nextSlug = readSlugParam(query)
+      const nextSlug = readSlugParam(query);
       const nextBootstrapKey = nextSlug
         ? `slug:${nextSlug.toLowerCase()}`
         : nextRouterParam && deps.transport.getPortalBootstrap
           ? `router:${nextRouterParam}`
-          : 'default'
+          : "default";
 
-      if (!catalogLoaded || (nextSlug && nextBootstrapKey !== lastBootstrapKey)) {
-        await ensureCatalogLoaded()
+      if (
+        !catalogLoaded ||
+        (nextSlug && nextBootstrapKey !== lastBootstrapKey)
+      ) {
+        await ensureCatalogLoaded();
       } else if (nextRouterParam !== lastMatchedRouterParam) {
-        applyRouterMatch(snapshot.routers, snapshot.plans, nextRouterParam)
+        applyRouterMatch(snapshot.routers, snapshot.plans, nextRouterParam);
       }
 
       if (disposed) {
-        return
+        return;
+      }
+
+      const activeRouterId =
+        snapshot.selectedRouter?.id ?? nextRouterParam ?? undefined;
+      let resumedActiveSession = false;
+
+      if (nextMac && activeRouterId) {
+        const nextResumeKey = `${nextMac}|${activeRouterId}`;
+        if (nextResumeKey !== lastResumedKey) {
+          lastResumedKey = nextResumeKey;
+          resumedActiveSession = await tryResumeSession(
+            nextMac,
+            activeRouterId,
+            readIpParam(query) ?? undefined
+          );
+        }
+      } else {
+        lastResumedKey = null;
+      }
+
+      if (disposed) {
+        return;
       }
 
       if (nextMac !== lastHydratedMac) {
-        lastHydratedMac = nextMac
-        if (nextMac) {
-          const activeRouterId = snapshot.selectedRouter?.id ?? nextRouterParam ?? undefined
-          await hydrateTrialStatus(nextMac, activeRouterId)
+        lastHydratedMac = nextMac;
+        if (nextMac && !resumedActiveSession) {
+          await hydrateTrialStatus(nextMac, activeRouterId);
         }
       }
 
       if (disposed) {
-        return
+        return;
       }
 
-      const checkoutId = readOptionalParam(query.checkoutId)
-      const paymentCancelled = readPaymentCancelledParam(query)
+      const checkoutId = readOptionalParam(query.checkoutId);
+      const paymentCancelled = readPaymentCancelledParam(query);
 
       if (checkoutId) {
-        const key = `checkout:${checkoutId}`
+        const key = `checkout:${checkoutId}`;
         if (lastHandledRedirectKey !== key) {
-          lastHandledRedirectKey = key
-          const contact = resolveEffectiveContact()
-          await startFulfillmentPolling(checkoutId, snapshot.selectedPlan ?? undefined, {
-            phone: contact.phone || undefined,
-            email: contact.email || undefined,
-          })
+          lastHandledRedirectKey = key;
+          const contact = resolveEffectiveContact();
+          await startFulfillmentPolling(
+            checkoutId,
+            snapshot.selectedPlan ?? undefined,
+            {
+              phone: contact.phone || undefined,
+              email: contact.email || undefined,
+            }
+          );
         }
       } else if (paymentCancelled) {
-        const key = `cancelled:${paymentCancelled}`
+        const key = `cancelled:${paymentCancelled}`;
         if (lastHandledRedirectKey !== key) {
-          lastHandledRedirectKey = key
-          cancelFulfillmentPolling()
-          commit({ checkout: { phase: 'cancelled' } })
-          deps.notifier({ level: 'error', message: 'Payment cancelled — try again' })
+          lastHandledRedirectKey = key;
+          cancelFulfillmentPolling();
+          commit({ checkout: { phase: "cancelled" } });
+          deps.notifier({
+            level: "error",
+            message: "Payment cancelled — try again",
+          });
         }
       }
     },
 
     selectRouter(routerId) {
       if (disposed) {
-        return
+        return;
       }
-      const chosen = snapshot.routers.find((r) => r.id === routerId)
+      const chosen = snapshot.routers.find((r) => r.id === routerId);
       if (!chosen) {
-        return
+        return;
       }
-      lastMatchedRouterParam = chosen.id
+      const routerChanged = chosen.id !== snapshot.selectedRouter?.id;
+      if (routerChanged) {
+        stopCountdownTimer();
+        trialExpiryFired = false;
+        lastHydratedMac = null;
+      }
+      lastMatchedRouterParam = chosen.id;
       const nextSelectedPlan =
-        snapshot.selectedPlan && planMatchesRouter(snapshot.selectedPlan, chosen.id)
+        snapshot.selectedPlan &&
+        planMatchesRouter(snapshot.selectedPlan, chosen.id)
           ? snapshot.selectedPlan
-          : null
+          : null;
       commit({
         selectedRouter: chosen,
         displayedPlans: filterPlansForRouter(snapshot.plans, chosen),
         selectedPlan: nextSelectedPlan,
         unrecognizedRouterParam: null,
         isChangingLocation: false,
-      })
-      deps.navigation.setRouterId(chosen.id)
+        ...(routerChanged
+          ? {
+              session: null,
+              trialStatus: null,
+              trialCountdown: EMPTY_TRIAL_COUNTDOWN,
+              trialExpiredBanner: false,
+            }
+          : {}),
+      });
+      deps.navigation.setRouterId(chosen.id);
     },
 
     setChangingLocation(open) {
       if (disposed || snapshot.isChangingLocation === open) {
-        return
+        return;
       }
-      commit({ isChangingLocation: open })
+      commit({ isChangingLocation: open });
     },
 
     selectPlan(plan) {
       if (disposed || snapshot.selectedPlan === plan) {
-        return
+        return;
       }
-      commit({ selectedPlan: plan })
+      commit({ selectedPlan: plan });
     },
 
     async pay(plan) {
       if (disposed) {
-        return
+        return;
       }
-      const contact = resolveEffectiveContact()
+      const contact = resolveEffectiveContact();
 
       if (!contact.phone || !contact.email) {
         commit({
@@ -762,30 +972,30 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
             errors: {},
             pendingPlan: plan,
           },
-        })
-        return
+        });
+        return;
       }
 
-      await initiatePaymentForPlan(plan, contact)
+      await initiatePaymentForPlan(plan, contact);
     },
 
     setGuestContact(patch) {
       if (disposed) {
-        return
+        return;
       }
       if (patch.phone !== undefined) {
-        guestContactEdited.phone = true
+        guestContactEdited.phone = true;
       }
       if (patch.email !== undefined) {
-        guestContactEdited.email = true
+        guestContactEdited.email = true;
       }
-      const nextPhone = patch.phone ?? snapshot.guestContact.phone
-      const nextEmail = patch.email ?? snapshot.guestContact.email
+      const nextPhone = patch.phone ?? snapshot.guestContact.phone;
+      const nextEmail = patch.email ?? snapshot.guestContact.email;
       const nextErrors = {
         ...snapshot.guestContact.errors,
         ...(patch.phone !== undefined ? { phone: undefined } : {}),
         ...(patch.email !== undefined ? { email: undefined } : {}),
-      }
+      };
       commit({
         guestContact: {
           ...snapshot.guestContact,
@@ -793,21 +1003,21 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
           email: nextEmail,
           errors: nextErrors,
         },
-      })
+      });
     },
 
     async submitGuestContact() {
       if (disposed) {
-        return
+        return;
       }
-      const phone = snapshot.guestContact.phone.trim()
-      const email = snapshot.guestContact.email.trim()
-      const errors: { phone?: string; email?: string } = {}
+      const phone = snapshot.guestContact.phone.trim();
+      const email = snapshot.guestContact.email.trim();
+      const errors: { phone?: string; email?: string } = {};
       if (!phone) {
-        errors.phone = 'Phone number is required'
+        errors.phone = "Phone number is required";
       }
       if (!email) {
-        errors.email = 'Email address is required'
+        errors.email = "Email address is required";
       }
       if (errors.phone || errors.email) {
         commit({
@@ -815,11 +1025,11 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
             ...snapshot.guestContact,
             errors,
           },
-        })
-        return
+        });
+        return;
       }
 
-      const pendingPlan = snapshot.guestContact.pendingPlan
+      const pendingPlan = snapshot.guestContact.pendingPlan;
       commit({
         guestContact: {
           ...snapshot.guestContact,
@@ -827,16 +1037,20 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
           errors: {},
           pendingPlan: null,
         },
-      })
+      });
 
       if (pendingPlan) {
-        await initiatePaymentForPlan(pendingPlan, { phone, email })
+        await initiatePaymentForPlan(pendingPlan, { phone, email });
       }
     },
 
     dismissGuestContact() {
-      if (disposed || (!snapshot.guestContact.isOpen && snapshot.guestContact.pendingPlan === null)) {
-        return
+      if (
+        disposed ||
+        (!snapshot.guestContact.isOpen &&
+          snapshot.guestContact.pendingPlan === null)
+      ) {
+        return;
       }
       commit({
         guestContact: {
@@ -845,96 +1059,100 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
           errors: {},
           pendingPlan: null,
         },
-      })
+      });
     },
 
     async startTrial() {
       if (disposed) {
-        return
+        return;
       }
       if (!snapshot.selectedRouter) {
-        deps.notifier({ level: 'error', message: 'Please select your hotspot location first' })
-        return
+        deps.notifier({
+          level: "error",
+          message: "Please select your hotspot location first",
+        });
+        return;
       }
-      const macAddress = readMacParam(latestQuery)
+      const macAddress = readMacParam(latestQuery);
       if (!macAddress) {
         deps.notifier({
-          level: 'error',
-          message: 'Device MAC address not detected from hotspot redirect',
-        })
-        return
+          level: "error",
+          message: "Device MAC address not detected from hotspot redirect",
+        });
+        return;
       }
       if (snapshot.trialLoading) {
-        return
+        return;
       }
 
-      const ipAddress = readIpParam(latestQuery) ?? undefined
-      commit({ trialLoading: true })
+      const ipAddress = readIpParam(latestQuery) ?? undefined;
+      commit({ trialLoading: true });
 
       try {
         const outcome = await deps.transport.startTrial({
           routerId: snapshot.selectedRouter.id,
           macAddress,
           ipAddress,
-        })
+        });
         if (disposed || isPaidSessionActive()) {
           if (!disposed && snapshot.trialLoading) {
-            commit({ trialLoading: false })
+            commit({ trialLoading: false });
           }
-          return
+          return;
         }
 
-        if (outcome.kind === 'cooldown') {
-          stopCountdownTimer()
-          trialExpiryFired = false
+        if (outcome.kind === "cooldown") {
+          stopCountdownTimer();
+          trialExpiryFired = false;
           const cooldownStatus: TrialStatus = {
-            status: 'COOLDOWN',
+            status: "COOLDOWN",
             isEligible: false,
             inCooldown: true,
             remainingHours: outcome.remainingHours,
             remainingMinutes: outcome.remainingMinutes,
             remainingSeconds: outcome.remainingSeconds,
             cooldownEndsAt: outcome.cooldownEndsAt,
-          }
+          };
           commit({
             trialStatus: cooldownStatus,
             trialCountdown: EMPTY_TRIAL_COUNTDOWN,
             trialLoading: false,
-          })
-          const fallbackCooldownMsg = `Free trial in cooldown. Next trial available in ${outcome.remainingHours ?? 0}h ${outcome.remainingMinutes ?? 0}m.`
+          });
+          const fallbackCooldownMsg = `Free trial in cooldown. Next trial available in ${outcome.remainingHours ?? 0}h ${outcome.remainingMinutes ?? 0}m.`;
           deps.notifier({
-            level: 'error',
+            level: "error",
             message: outcome.message || fallbackCooldownMsg,
-          })
-          return
+          });
+          return;
         }
 
-        let connectResult: ConnectResult | null = null
+        let connectResult: ConnectResult | null = null;
         try {
           connectResult = await deps.transport.connect(
             outcome.session.sessionToken,
             ipAddress || macAddress ? { ipAddress, macAddress } : undefined
-          )
+          );
         } catch {
-          connectResult = null
+          connectResult = null;
         }
         if (disposed || isPaidSessionActive()) {
           if (!disposed && snapshot.trialLoading) {
-            commit({ trialLoading: false })
+            commit({ trialLoading: false });
           }
-          return
+          return;
         }
 
-        cancelFulfillmentPolling()
+        cancelFulfillmentPolling();
         const durationMinutes =
           snapshot.branding?.freeTrialDurationMinutes ??
           outcome.session.durationMinutes ??
-          DEFAULT_TRIAL_DURATION_MINUTES
-        const planName = connectResult?.planName || formatTrialPlanName(durationMinutes)
-        const endTime = connectResult?.endTime || outcome.session.endTime
+          DEFAULT_TRIAL_DURATION_MINUTES;
+        const planName =
+          connectResult?.planName || formatTrialPlanName(durationMinutes);
+        const endTime = connectResult?.endTime || outcome.session.endTime;
         activateTrialSession(
           {
-            status: 'ACTIVE',
+            status: "ACTIVE",
             isEligible: false,
             inCooldown: false,
             durationMinutes,
@@ -943,40 +1161,41 @@ export function createCaptivePortalModule(deps: CaptivePortalModuleDeps): Captiv
           planName,
           endTime,
           { showActivationModal: true }
-        )
+        );
         deps.notifier({
-          level: 'success',
+          level: "success",
           message: `${durationMinutes}-minute free trial activated!`,
-        })
+        });
       } catch (error) {
         if (disposed) {
-          return
+          return;
         }
-        commit({ trialLoading: false })
+        commit({ trialLoading: false });
         if (isPaidSessionActive()) {
-          return
+          return;
         }
-        const message = error instanceof Error ? error.message : 'Failed to activate trial'
-        deps.notifier({ level: 'error', message })
+        const message =
+          error instanceof Error ? error.message : "Failed to activate trial";
+        deps.notifier({ level: "error", message });
       }
     },
 
     dismissPayment() {
       if (disposed) {
-        return
+        return;
       }
-      cancelFulfillmentPolling()
-      if (snapshot.checkout.phase === 'idle') {
-        return
+      cancelFulfillmentPolling();
+      if (snapshot.checkout.phase === "idle") {
+        return;
       }
-      commit({ checkout: { phase: 'idle' } })
+      commit({ checkout: { phase: "idle" } });
     },
 
     dispose() {
-      disposed = true
-      stopCountdownTimer()
-      cancelFulfillmentPolling()
-      listeners.clear()
+      disposed = true;
+      stopCountdownTimer();
+      cancelFulfillmentPolling();
+      listeners.clear();
     },
-  }
+  };
 }

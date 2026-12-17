@@ -1,23 +1,23 @@
-import crypto from 'crypto';
-import { PrismaClient, Session } from '@prisma/client';
+import crypto from "crypto";
+import { PrismaClient, Session } from "@prisma/client";
 import {
   HotspotClientFactory,
   HotspotRouterRecord,
   defaultHotspotClientFactory,
   toHotspotCredentials,
-} from './hotspotClient';
-import { prisma as defaultPrisma } from '../database/db';
+} from "./hotspotClient";
+import { prisma as defaultPrisma } from "../database/db";
 import defaultSubscriptionService, {
   isLockedSubscriptionStatus,
   OperatorSubscriptionLockedError,
   SubscriptionService,
-} from './subscriptionService';
+} from "./subscriptionService";
 
 export { OperatorSubscriptionLockedError };
 
 export function isValidMac(mac: string): boolean {
-  if (!mac || typeof mac !== 'string') return false;
-  const cleaned = mac.trim().replace(/[:.-]/g, '');
+  if (!mac || typeof mac !== "string") return false;
+  const cleaned = mac.trim().replace(/[:.-]/g, "");
   return cleaned.length === 12 && /^[0-9a-fA-F]{12}$/.test(cleaned);
 }
 
@@ -25,12 +25,29 @@ export function normalizeMac(mac: string): string {
   if (!isValidMac(mac)) {
     throw new Error(`Invalid MAC address: ${mac}`);
   }
-  const cleaned = mac.trim().toLowerCase().replace(/[:.-]/g, '');
-  return cleaned.match(/.{1,2}/g)!.join(':');
+  const cleaned = mac.trim().toLowerCase().replace(/[:.-]/g, "");
+  return cleaned.match(/.{1,2}/g)!.join(":");
 }
 
 export function normalizeValidMac(macAddress?: string | null): string | null {
   return macAddress && isValidMac(macAddress) ? normalizeMac(macAddress) : null;
+}
+
+export function toHotspotUserCredentials(
+  sessionToken: string,
+  macAddress?: string | null
+): { username: string; password: string } {
+  const normalizedMac = normalizeValidMac(macAddress);
+  if (normalizedMac) {
+    return {
+      username: normalizedMac.toUpperCase(),
+      password: "",
+    };
+  }
+  return {
+    username: sessionToken,
+    password: sessionToken,
+  };
 }
 
 export interface CooldownRemaining {
@@ -40,7 +57,9 @@ export interface CooldownRemaining {
   remainingMinutes: number;
 }
 
-export function calculateCooldownRemaining(remainingMs: number): CooldownRemaining {
+export function calculateCooldownRemaining(
+  remainingMs: number
+): CooldownRemaining {
   const safeMs = Math.max(0, remainingMs);
   return {
     remainingMs: safeMs,
@@ -51,23 +70,25 @@ export function calculateCooldownRemaining(remainingMs: number): CooldownRemaini
 }
 
 export class SessionNotFoundError extends Error {
-  constructor(message = 'Session not found') {
+  constructor(message = "Session not found") {
     super(message);
-    this.name = 'SessionNotFoundError';
+    this.name = "SessionNotFoundError";
   }
 }
 
 export class FreeTrialDisabledError extends Error {
-  constructor(message = 'Free trial is disabled for this operator') {
+  constructor(message = "Free trial is disabled for this operator") {
     super(message);
-    this.name = 'FreeTrialDisabledError';
+    this.name = "FreeTrialDisabledError";
   }
 }
 
 export class TrialStartInProgressError extends Error {
-  constructor(message = 'Trial activation is already in progress for this device') {
+  constructor(
+    message = "Trial activation is already in progress for this device"
+  ) {
     super(message);
-    this.name = 'TrialStartInProgressError';
+    this.name = "TrialStartInProgressError";
   }
 }
 
@@ -81,13 +102,17 @@ export class TrialCooldownError extends Error {
 
   constructor(cooldownEndsAt: Date) {
     const remainingMs = cooldownEndsAt.getTime() - Date.now();
-    const { remainingHours, remainingMinutes, remainingSeconds, remainingMs: safeMs } =
-      calculateCooldownRemaining(remainingMs);
+    const {
+      remainingHours,
+      remainingMinutes,
+      remainingSeconds,
+      remainingMs: safeMs,
+    } = calculateCooldownRemaining(remainingMs);
 
     super(
       `Trial cooldown active. Another free trial will be available in ${remainingHours}h ${remainingMinutes}m.`
     );
-    this.name = 'TrialCooldownError';
+    this.name = "TrialCooldownError";
     this.remainingMs = safeMs;
     this.remainingHours = remainingHours;
     this.remainingMinutes = remainingMinutes;
@@ -104,8 +129,26 @@ export interface StartTrialParams {
   email?: string;
 }
 
+export interface ResumeSessionParams {
+  macAddress: string;
+  routerId: string;
+  ipAddress?: string;
+}
+
+export interface ResumedSessionSummary {
+  id: string;
+  kind: "trial" | "paid";
+  planName: string;
+  startTime: Date;
+  endTime: Date | null;
+  routerId: string | null;
+}
+
+export type ResumeSessionResult =
+  { active: false } | { active: true; session: ResumedSessionSummary };
+
 export interface TrialStatusResult {
-  status: 'ACTIVE' | 'COOLDOWN' | 'ELIGIBLE' | 'DISABLED';
+  status: "ACTIVE" | "COOLDOWN" | "ELIGIBLE" | "DISABLED";
   isEligible: boolean;
   inCooldown: boolean;
   freeTrialEnabled?: boolean;
@@ -161,7 +204,7 @@ export interface FulfillPaidSessionParams {
 export interface FulfillPaidSessionResult {
   session: any;
   sessionToken: string;
-  outcome: 'reused' | 'upgraded' | 'created';
+  outcome: "reused" | "upgraded" | "created";
 }
 
 export interface UserSessionRecord extends UserSessionSummary {
@@ -234,7 +277,7 @@ export class SessionService {
   }
 
   generateSessionToken(): string {
-    return crypto.randomBytes(16).toString('hex');
+    return crypto.randomBytes(16).toString("hex");
   }
 
   async findActiveSessionForFulfillment(params: {
@@ -256,17 +299,19 @@ export class SessionService {
       where: {
         planId,
         ...(operatorId ? { operatorId } : {}),
-        status: 'ACTIVE',
+        status: "ACTIVE",
         AND: [
           { OR: matchClauses },
           { OR: [{ endTime: null }, { endTime: { gt: now } }] },
         ],
       },
-      orderBy: { startTime: 'desc' },
+      orderBy: { startTime: "desc" },
     });
   }
 
-  async fulfillPaidSession(params: FulfillPaidSessionParams): Promise<FulfillPaidSessionResult> {
+  async fulfillPaidSession(
+    params: FulfillPaidSessionParams
+  ): Promise<FulfillPaidSessionResult> {
     const { userId, planId, macAddress, ipAddress, phone, email } = params;
     const plan = await this.prisma.plan.findUnique({
       where: { id: planId },
@@ -285,11 +330,15 @@ export class SessionService {
       return {
         session: existingSession,
         sessionToken: existingSession.sessionToken,
-        outcome: 'reused',
+        outcome: "reused",
       };
     }
 
-    const activeTrial = await this.findActiveTrialForFulfillment(userId, macAddress, operatorId);
+    const activeTrial = await this.findActiveTrialForFulfillment(
+      userId,
+      macAddress,
+      operatorId
+    );
     if (activeTrial) {
       const upgradedSession = await this.upgradeTrialSession(
         activeTrial.id,
@@ -303,7 +352,7 @@ export class SessionService {
       return {
         session: upgradedSession,
         sessionToken: upgradedSession.sessionToken,
-        outcome: 'upgraded',
+        outcome: "upgraded",
       };
     }
 
@@ -321,7 +370,7 @@ export class SessionService {
     return {
       session,
       sessionToken,
-      outcome: 'created',
+      outcome: "created",
     };
   }
 
@@ -339,13 +388,13 @@ export class SessionService {
           macAddress: normalizedMac,
           ...(operatorId ? { operatorId } : {}),
           isTrial: true,
-          status: 'ACTIVE',
+          status: "ACTIVE",
           endTime: {
             gt: now,
           },
         },
         orderBy: {
-          startTime: 'desc',
+          startTime: "desc",
         },
       });
       if (trialByMac) {
@@ -359,13 +408,13 @@ export class SessionService {
           userId,
           ...(operatorId ? { operatorId } : {}),
           isTrial: true,
-          status: 'ACTIVE',
+          status: "ACTIVE",
           endTime: {
             gt: now,
           },
         },
         orderBy: {
-          startTime: 'desc',
+          startTime: "desc",
         },
       });
     }
@@ -389,7 +438,7 @@ export class SessionService {
       });
 
       if (!plan) {
-        throw new Error('Plan not found');
+        throw new Error("Plan not found");
       }
 
       if (!plan.router) {
@@ -411,8 +460,7 @@ export class SessionService {
             resolvedPhone = resolvedPhone || user.phone || null;
             resolvedEmail = resolvedEmail || user.email || null;
           }
-        } catch {
-        }
+        } catch {}
       }
 
       const normalizedMac = normalizeValidMac(macAddress);
@@ -430,7 +478,7 @@ export class SessionService {
           phone: resolvedPhone,
           email: resolvedEmail,
           endTime,
-          status: 'ACTIVE',
+          status: "ACTIVE",
         },
         include: {
           user: true,
@@ -438,29 +486,38 @@ export class SessionService {
         },
       });
 
-      const hotspot = this.hotspotClientFactory(toHotspotCredentials(plan.router));
+      const hotspot = this.hotspotClientFactory(
+        toHotspotCredentials(plan.router)
+      );
       const profileName = `plan_${plan.id}`;
       const speedLimit = this.parseSpeedLimit(plan.speedLimit);
       const sessionTimeout = hotspot.formatSessionTimeout(plan.duration);
+      const hotspotCredentials = toHotspotUserCredentials(
+        sessionToken,
+        normalizedMac
+      );
 
       await hotspot.provisionHotspotSession({
         profileName,
         rateLimit: speedLimit,
         sessionTimeout,
-        username: sessionToken,
-        password: sessionToken,
+        username: hotspotCredentials.username,
+        password: hotspotCredentials.password,
         ipAddress: normalizedIp,
         macAddress: normalizedMac,
       });
 
       return session;
     } catch (error) {
-      console.error('Error creating session:', error);
+      console.error("Error creating session:", error);
       throw error;
     }
   }
 
-  async getTrialStatus(macAddress: string, operatorId?: string): Promise<TrialStatusResult> {
+  async getTrialStatus(
+    macAddress: string,
+    operatorId?: string
+  ): Promise<TrialStatusResult> {
     const normalizedMac = normalizeMac(macAddress);
     const operatorConfig =
       operatorId && this.prisma.operator?.findUnique
@@ -472,7 +529,7 @@ export class SessionService {
 
     if (operatorConfig && !operatorConfig.freeTrialEnabled) {
       return {
-        status: 'DISABLED',
+        status: "DISABLED",
         isEligible: false,
         inCooldown: false,
         freeTrialEnabled: false,
@@ -494,13 +551,13 @@ export class SessionService {
         },
       },
       orderBy: {
-        startTime: 'desc',
+        startTime: "desc",
       },
     });
 
     if (!recentTrial) {
       return {
-        status: 'ELIGIBLE',
+        status: "ELIGIBLE",
         isEligible: true,
         inCooldown: false,
         freeTrialEnabled: true,
@@ -508,11 +565,21 @@ export class SessionService {
       };
     }
 
-    if (recentTrial.isTrial && recentTrial.status === 'ACTIVE' && recentTrial.endTime && recentTrial.endTime > now) {
-      const remainingSeconds = Math.max(0, Math.floor((recentTrial.endTime.getTime() - now.getTime()) / 1000));
-      const cooldownEndsAt = new Date(recentTrial.startTime.getTime() + 24 * 60 * 60 * 1000);
+    if (
+      recentTrial.isTrial &&
+      recentTrial.status === "ACTIVE" &&
+      recentTrial.endTime &&
+      recentTrial.endTime > now
+    ) {
+      const remainingSeconds = Math.max(
+        0,
+        Math.floor((recentTrial.endTime.getTime() - now.getTime()) / 1000)
+      );
+      const cooldownEndsAt = new Date(
+        recentTrial.startTime.getTime() + 24 * 60 * 60 * 1000
+      );
       return {
-        status: 'ACTIVE',
+        status: "ACTIVE",
         isEligible: false,
         inCooldown: false,
         remainingSeconds,
@@ -527,14 +594,15 @@ export class SessionService {
       };
     }
 
-    const cooldownEndsAt = new Date(recentTrial.startTime.getTime() + 24 * 60 * 60 * 1000);
+    const cooldownEndsAt = new Date(
+      recentTrial.startTime.getTime() + 24 * 60 * 60 * 1000
+    );
     if (cooldownEndsAt > now) {
-      const { remainingHours, remainingMinutes, remainingSeconds } = calculateCooldownRemaining(
-        cooldownEndsAt.getTime() - now.getTime()
-      );
+      const { remainingHours, remainingMinutes, remainingSeconds } =
+        calculateCooldownRemaining(cooldownEndsAt.getTime() - now.getTime());
 
       return {
-        status: 'COOLDOWN',
+        status: "COOLDOWN",
         isEligible: false,
         inCooldown: true,
         remainingHours,
@@ -545,7 +613,7 @@ export class SessionService {
     }
 
     return {
-      status: 'ELIGIBLE',
+      status: "ELIGIBLE",
       isEligible: true,
       inCooldown: false,
       freeTrialEnabled: true,
@@ -570,7 +638,7 @@ export class SessionService {
       });
 
       if (!router || !router.isActive) {
-        throw new Error('Router not found or inactive');
+        throw new Error("Router not found or inactive");
       }
 
       const operatorConfig =
@@ -590,41 +658,58 @@ export class SessionService {
           : null;
 
       if (operatorConfig) {
-        const effectiveStatus = this.subscriptionService.evaluateStatus(operatorConfig);
+        const effectiveStatus =
+          this.subscriptionService.evaluateStatus(operatorConfig);
         if (isLockedSubscriptionStatus(effectiveStatus)) {
-          throw new OperatorSubscriptionLockedError('Service temporarily unavailable');
+          throw new OperatorSubscriptionLockedError(
+            "Service temporarily unavailable"
+          );
         }
         if (!operatorConfig.freeTrialEnabled) {
           throw new FreeTrialDisabledError();
         }
       }
 
-      const trialStatus = await this.getTrialStatus(normalizedMac, router.operatorId);
+      const trialStatus = await this.getTrialStatus(
+        normalizedMac,
+        router.operatorId
+      );
 
-      if (trialStatus.status === 'ACTIVE' || trialStatus.status === 'COOLDOWN') {
+      if (
+        trialStatus.status === "ACTIVE" ||
+        trialStatus.status === "COOLDOWN"
+      ) {
         const cooldownEndsAt = trialStatus.cooldownEndsAt
           ? new Date(trialStatus.cooldownEndsAt)
           : trialStatus.session
-          ? new Date(trialStatus.session.startTime.getTime() + 24 * 60 * 60 * 1000)
-          : new Date(Date.now() + 24 * 60 * 60 * 1000);
+            ? new Date(
+                trialStatus.session.startTime.getTime() + 24 * 60 * 60 * 1000
+              )
+            : new Date(Date.now() + 24 * 60 * 60 * 1000);
         throw new TrialCooldownError(cooldownEndsAt);
       }
 
       const startTime = new Date();
       const durationMinutes = operatorConfig?.freeTrialDurationMinutes ?? 10;
-      const endTime = new Date(startTime.getTime() + durationMinutes * 60 * 1000);
-      const sessionToken = `trial_${crypto.randomBytes(4).toString('hex')}`;
+      const endTime = new Date(
+        startTime.getTime() + durationMinutes * 60 * 1000
+      );
+      const sessionToken = `trial_${crypto.randomBytes(4).toString("hex")}`;
       const normalizedIp = ipAddress?.trim() || null;
 
       const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
       const profileName = `trial_${durationMinutes}m`;
+      const hotspotCredentials = toHotspotUserCredentials(
+        sessionToken,
+        normalizedMac
+      );
 
       await hotspot.provisionHotspotSession({
         profileName,
-        rateLimit: '2M/1M',
+        rateLimit: "2M/1M",
         sessionTimeout: `${durationMinutes}m`,
-        username: sessionToken,
-        password: sessionToken,
+        username: hotspotCredentials.username,
+        password: hotspotCredentials.password,
         ipAddress: normalizedIp,
         macAddress: normalizedMac,
       });
@@ -640,7 +725,7 @@ export class SessionService {
           sessionToken,
           startTime,
           endTime,
-          status: 'ACTIVE',
+          status: "ACTIVE",
           isTrial: true,
           wasTrial: true,
         },
@@ -671,11 +756,11 @@ export class SessionService {
     });
 
     if (!session) {
-      throw new Error('Trial session not found');
+      throw new Error("Trial session not found");
     }
 
-    if (!session.isTrial || session.status !== 'ACTIVE') {
-      throw new Error('Session is not an active trial session');
+    if (!session.isTrial || session.status !== "ACTIVE") {
+      throw new Error("Session is not an active trial session");
     }
 
     const plan = await this.prisma.plan.findUnique({
@@ -684,7 +769,7 @@ export class SessionService {
     });
 
     if (!plan) {
-      throw new Error('Plan not found');
+      throw new Error("Plan not found");
     }
 
     let routerRecord: HotspotRouterRecord | null =
@@ -699,13 +784,17 @@ export class SessionService {
     }
 
     if (!routerRecord) {
-      throw new Error('No router associated with plan or session');
+      throw new Error("No router associated with plan or session");
     }
 
     const upgradedAt = new Date();
-    const endTime = new Date(upgradedAt.getTime() + plan.duration * 3600 * 1000);
+    const endTime = new Date(
+      upgradedAt.getTime() + plan.duration * 3600 * 1000
+    );
 
-    const hotspot = this.hotspotClientFactory(toHotspotCredentials(routerRecord));
+    const hotspot = this.hotspotClientFactory(
+      toHotspotCredentials(routerRecord)
+    );
     const profileName = `plan_${plan.id}`;
     const speedLimit = this.parseSpeedLimit(plan.speedLimit);
     const sessionTimeout = hotspot.formatSessionTimeout(plan.duration);
@@ -713,24 +802,50 @@ export class SessionService {
     try {
       await hotspot.createUserProfile(profileName, speedLimit, sessionTimeout);
     } catch (profileError) {
-      console.log('Profile might already exist, continuing...');
+      console.log("Profile might already exist, continuing...");
     }
-
-    await hotspot.updateUserProfile(session.sessionToken, profileName);
-    await hotspot.updateActiveUserRateLimit(session.sessionToken, speedLimit);
 
     const normalizedMac = normalizeValidMac(macAddress);
     const effectiveIp = ipAddress?.trim() || session.ipAddress || null;
     const effectiveMac = session.macAddress || normalizedMac || undefined;
+    const hotspotCredentials = toHotspotUserCredentials(
+      session.sessionToken,
+      effectiveMac
+    );
 
-    if (effectiveIp) {
-      await hotspot.disconnectHotspotUser(session.sessionToken);
-      await hotspot.loginHotspotUser(
-        session.sessionToken,
-        session.sessionToken,
-        effectiveIp,
-        effectiveMac
+    if (!session.macAddress && normalizedMac) {
+      await hotspot.createHotspotUser(
+        hotspotCredentials.username,
+        hotspotCredentials.password,
+        profileName
       );
+      if (effectiveIp) {
+        await hotspot.disconnectHotspotUser(session.sessionToken);
+        await hotspot.disconnectHotspotUser(hotspotCredentials.username);
+        await hotspot.loginHotspotUser(
+          hotspotCredentials.username,
+          hotspotCredentials.password,
+          effectiveIp,
+          effectiveMac
+        );
+      }
+      await hotspot.removeHotspotUser(session.sessionToken);
+    } else {
+      await hotspot.updateUserProfile(hotspotCredentials.username, profileName);
+      await hotspot.updateActiveUserRateLimit(
+        hotspotCredentials.username,
+        speedLimit
+      );
+
+      if (effectiveIp) {
+        await hotspot.disconnectHotspotUser(hotspotCredentials.username);
+        await hotspot.loginHotspotUser(
+          hotspotCredentials.username,
+          hotspotCredentials.password,
+          effectiveIp,
+          effectiveMac
+        );
+      }
     }
 
     let resolvedPhone = phone || (session as any).phone || null;
@@ -745,8 +860,7 @@ export class SessionService {
           resolvedPhone = resolvedPhone || u.phone || null;
           resolvedEmail = resolvedEmail || u.email || null;
         }
-      } catch {
-      }
+      } catch {}
     }
 
     const updatedSession = await this.prisma.session.update({
@@ -755,13 +869,17 @@ export class SessionService {
         planId: plan.id,
         userId: userId || session.userId,
         routerId: (routerRecord as any).id,
-        ...(session.macAddress === null && normalizedMac ? { macAddress: normalizedMac } : {}),
-        ...(session.ipAddress === null && effectiveIp ? { ipAddress: effectiveIp } : {}),
+        ...(session.macAddress === null && normalizedMac
+          ? { macAddress: normalizedMac }
+          : {}),
+        ...(session.ipAddress === null && effectiveIp
+          ? { ipAddress: effectiveIp }
+          : {}),
         isTrial: false,
         wasTrial: true,
         startTime: upgradedAt,
         endTime,
-        status: 'ACTIVE',
+        status: "ACTIVE",
         phone: resolvedPhone,
         email: resolvedEmail,
       },
@@ -774,7 +892,10 @@ export class SessionService {
     return updatedSession;
   }
 
-  async terminateSession(sessionId: string, operatorId?: string): Promise<void> {
+  async terminateSession(
+    sessionId: string,
+    operatorId?: string
+  ): Promise<void> {
     try {
       const session = await this.prisma.session.findUnique({
         where: { id: sessionId },
@@ -793,7 +914,9 @@ export class SessionService {
       let router: HotspotRouterRecord | null = null;
 
       if (session.routerId) {
-        router = await this.prisma.router.findUnique({ where: { id: session.routerId } });
+        router = await this.prisma.router.findUnique({
+          where: { id: session.routerId },
+        });
       }
 
       if (!router && session.plan?.router) {
@@ -803,25 +926,36 @@ export class SessionService {
       await this.prisma.session.update({
         where: { id: sessionId },
         data: {
-          status: 'TERMINATED',
+          status: "TERMINATED",
           endTime: new Date(),
         },
       });
 
       if (router) {
+        const hotspotUsername = toHotspotUserCredentials(
+          session.sessionToken,
+          session.macAddress
+        ).username;
         try {
-          const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
-          await hotspot.removeHotspotUser(session.sessionToken);
+          const hotspot = this.hotspotClientFactory(
+            toHotspotCredentials(router)
+          );
+          await hotspot.removeHotspotUser(hotspotUsername);
         } catch (routerError) {
-          console.warn(`⚠️ Failed to remove hotspot user ${session.sessionToken} on router ${router.host}:`, routerError);
+          console.warn(
+            `⚠️ Failed to remove hotspot user ${hotspotUsername} on router ${router.host}:`,
+            routerError
+          );
         }
       } else {
-        console.warn(`Session ${sessionId} has no router reference; skipping MikroTik cleanup`);
+        console.warn(
+          `Session ${sessionId} has no router reference; skipping MikroTik cleanup`
+        );
       }
 
       console.log(`✅ Session terminated: ${sessionId}`);
     } catch (error) {
-      console.error('Error terminating session:', error);
+      console.error("Error terminating session:", error);
       throw error;
     }
   }
@@ -836,7 +970,7 @@ export class SessionService {
         },
       });
 
-      if (!session || session.status !== 'ACTIVE') {
+      if (!session || session.status !== "ACTIVE") {
         return null;
       }
 
@@ -847,7 +981,7 @@ export class SessionService {
 
       return session;
     } catch (error) {
-      console.error('Error getting active session:', error);
+      console.error("Error getting active session:", error);
       return null;
     }
   }
@@ -870,24 +1004,68 @@ export class SessionService {
     if (effectiveIp) {
       let router: HotspotRouterRecord | null = null;
       if (session.routerId) {
-        router = await this.prisma.router.findUnique({ where: { id: session.routerId } });
+        router = await this.prisma.router.findUnique({
+          where: { id: session.routerId },
+        });
       }
       if (!router && session.plan?.routerId) {
-        router = await this.prisma.router.findUnique({ where: { id: session.plan.routerId } });
+        router = await this.prisma.router.findUnique({
+          where: { id: session.plan.routerId },
+        });
       }
 
       if (router) {
         const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
-        await hotspot.loginHotspotUser(
+        const hotspotCredentials = toHotspotUserCredentials(
           session.sessionToken,
-          session.sessionToken,
-          effectiveIp,
           effectiveMac
         );
+        if (!session.macAddress && normalizedMac) {
+          if (session.plan) {
+            await hotspot.provisionHotspotSession({
+              profileName: `plan_${session.plan.id}`,
+              rateLimit: this.parseSpeedLimit(session.plan.speedLimit),
+              sessionTimeout: hotspot.formatSessionTimeout(
+                session.plan.duration
+              ),
+              username: hotspotCredentials.username,
+              password: hotspotCredentials.password,
+              ipAddress: effectiveIp,
+              macAddress: effectiveMac,
+            });
+          } else {
+            await hotspot.createHotspotUser(
+              hotspotCredentials.username,
+              hotspotCredentials.password,
+              "default"
+            );
+            await hotspot.loginHotspotUser(
+              hotspotCredentials.username,
+              hotspotCredentials.password,
+              effectiveIp,
+              effectiveMac
+            );
+          }
+          await hotspot.removeHotspotUser(session.sessionToken);
+        } else {
+          if (
+            session.ipAddress &&
+            normalizedIp &&
+            session.ipAddress !== normalizedIp
+          ) {
+            await hotspot.disconnectHotspotUser(hotspotCredentials.username);
+          }
+          await hotspot.loginHotspotUser(
+            hotspotCredentials.username,
+            hotspotCredentials.password,
+            effectiveIp,
+            effectiveMac
+          );
+        }
       }
 
       const updateData: Record<string, string> = {};
-      if (!session.ipAddress && normalizedIp) {
+      if (normalizedIp && normalizedIp !== session.ipAddress) {
         updateData.ipAddress = normalizedIp;
       }
       if (!session.macAddress && normalizedMac) {
@@ -904,12 +1082,112 @@ export class SessionService {
     return session;
   }
 
+  async resumeSession(
+    params: ResumeSessionParams
+  ): Promise<ResumeSessionResult> {
+    const normalizedMac = normalizeMac(params.macAddress);
+    const routerId = params.routerId.trim();
+    const normalizedIp = params.ipAddress?.trim() || null;
+
+    const session = await this.prisma.session.findFirst({
+      where: {
+        macAddress: normalizedMac,
+        routerId,
+        status: "ACTIVE",
+      },
+      include: {
+        plan: true,
+      },
+      orderBy: { startTime: "desc" },
+    });
+
+    if (!session) {
+      return { active: false };
+    }
+
+    if (session.endTime && session.endTime.getTime() <= Date.now()) {
+      await this.terminateSession(session.id);
+      return { active: false };
+    }
+
+    if (normalizedIp) {
+      await this.reconnectSessionOnRouter(
+        session,
+        routerId,
+        normalizedMac,
+        normalizedIp
+      );
+    }
+
+    return {
+      active: true,
+      session: this.formatResumedSession(session),
+    };
+  }
+
+  private async reconnectSessionOnRouter(
+    session: Pick<Session, "id" | "sessionToken" | "macAddress" | "ipAddress">,
+    routerId: string,
+    normalizedMac: string,
+    normalizedIp: string
+  ): Promise<void> {
+    const router = await this.prisma.router.findUnique({
+      where: { id: routerId },
+    });
+
+    if (router) {
+      const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
+      const hotspotCredentials = toHotspotUserCredentials(
+        session.sessionToken,
+        session.macAddress ?? normalizedMac
+      );
+
+      if (session.ipAddress && session.ipAddress !== normalizedIp) {
+        await hotspot.disconnectHotspotUser(hotspotCredentials.username);
+      }
+
+      await hotspot.loginHotspotUser(
+        hotspotCredentials.username,
+        hotspotCredentials.password,
+        normalizedIp,
+        normalizedMac
+      );
+    }
+
+    if (session.ipAddress !== normalizedIp) {
+      await this.prisma.session.update({
+        where: { id: session.id },
+        data: { ipAddress: normalizedIp },
+      });
+    }
+  }
+
+  private formatResumedSession(
+    session: Session & { plan: { name: string } | null }
+  ): ResumedSessionSummary {
+    const trialDurationLabel =
+      session.isTrial && session.startTime && session.endTime
+        ? `${Math.max(1, Math.round((new Date(session.endTime).getTime() - new Date(session.startTime).getTime()) / 60000))}-Minute Free Trial`
+        : "Free Trial";
+
+    return {
+      id: session.id,
+      kind: session.isTrial ? "trial" : "paid",
+      planName:
+        session.plan?.name ||
+        (session.isTrial ? trialDurationLabel : "Active Plan"),
+      startTime: session.startTime,
+      endTime: session.endTime,
+      routerId: session.routerId,
+    };
+  }
+
   async getUserActiveSessions(userId: string): Promise<any[]> {
     try {
       const sessions = await this.prisma.session.findMany({
         where: {
           userId,
-          status: 'ACTIVE',
+          status: "ACTIVE",
           endTime: {
             gt: new Date(),
           },
@@ -918,23 +1196,29 @@ export class SessionService {
           plan: true,
         },
         orderBy: {
-          startTime: 'desc',
+          startTime: "desc",
         },
       });
       return sessions;
     } catch (error) {
-      console.error('Error getting user sessions:', error);
+      console.error("Error getting user sessions:", error);
       return [];
     }
   }
 
-  async listSessions(params: ListSessionsParams = {}): Promise<ListSessionsResult> {
+  async listSessions(
+    params: ListSessionsParams = {}
+  ): Promise<ListSessionsResult> {
     const page =
-      params.page !== undefined && Number.isFinite(params.page) && params.page > 0
+      params.page !== undefined &&
+      Number.isFinite(params.page) &&
+      params.page > 0
         ? Math.floor(params.page)
         : 1;
     const limit =
-      params.limit !== undefined && Number.isFinite(params.limit) && params.limit > 0
+      params.limit !== undefined &&
+      Number.isFinite(params.limit) &&
+      params.limit > 0
         ? Math.floor(params.limit)
         : 20;
     const skip = (page - 1) * limit;
@@ -952,7 +1236,7 @@ export class SessionService {
         where,
         skip,
         take: limit,
-        orderBy: { startTime: 'desc' },
+        orderBy: { startTime: "desc" },
         include: {
           user: {
             select: {
@@ -984,7 +1268,7 @@ export class SessionService {
   async listUserSessions(userId: string): Promise<UserSessionRecord[]> {
     const sessions = await this.prisma.session.findMany({
       where: { userId },
-      orderBy: { startTime: 'desc' },
+      orderBy: { startTime: "desc" },
       include: {
         plan: {
           select: {
@@ -1011,7 +1295,7 @@ export class SessionService {
 
   async terminateActiveSessions(userId: string): Promise<number> {
     const activeSessions = await this.prisma.session.findMany({
-      where: { userId, status: 'ACTIVE' },
+      where: { userId, status: "ACTIVE" },
     });
 
     for (const session of activeSessions) {
@@ -1020,7 +1304,7 @@ export class SessionService {
       } catch {
         await this.prisma.session.update({
           where: { id: session.id },
-          data: { status: 'TERMINATED', endTime: new Date() },
+          data: { status: "TERMINATED", endTime: new Date() },
         });
       }
     }
@@ -1032,7 +1316,7 @@ export class SessionService {
     try {
       const expiredSessions = await this.prisma.session.findMany({
         where: {
-          status: 'ACTIVE',
+          status: "ACTIVE",
           endTime: {
             lt: new Date(),
           },
@@ -1048,12 +1332,17 @@ export class SessionService {
           cleaned++;
         } catch (sessionError) {
           failed++;
-          console.error(`Failed to cleanup expired session ${session.id}:`, sessionError);
+          console.error(
+            `Failed to cleanup expired session ${session.id}:`,
+            sessionError
+          );
         }
       }
 
       if (expiredSessions.length > 0) {
-        console.log(`🧹 Cleaned up ${cleaned}/${expiredSessions.length} expired sessions`);
+        console.log(
+          `🧹 Cleaned up ${cleaned}/${expiredSessions.length} expired sessions`
+        );
       }
 
       return {
@@ -1062,7 +1351,7 @@ export class SessionService {
         failed,
       };
     } catch (error) {
-      console.error('Error during session cleanup:', error);
+      console.error("Error during session cleanup:", error);
       return {
         inspected: 0,
         cleaned: 0,
@@ -1072,8 +1361,8 @@ export class SessionService {
   }
 
   private parseSpeedLimit(speedLimit: string): string {
-    const speed = speedLimit.replace(/[^\d]/g, '');
-    const unit = speedLimit.includes('Gbps') ? 'G' : 'M';
+    const speed = speedLimit.replace(/[^\d]/g, "");
+    const unit = speedLimit.includes("Gbps") ? "G" : "M";
     return `${speed}${unit}/${speed}${unit}`;
   }
 }

@@ -493,4 +493,131 @@ describe('CustomerPortal', () => {
     })
     expect(screen.queryByRole('button', { name: /Pay/i })).not.toBeInTheDocument()
   })
+
+  it('auto-resumes paid session on load, hides plan list and Pay button, and keeps banner visible during Soft Lock', async () => {
+    const endTime = new Date(NOW_MS + 3_600_000).toISOString()
+    const { transport: resumedPaidTransport } = createPortalTransport({
+      handler: (request) => {
+        if (request.method === 'POST' && request.url === '/public/session/resume') {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                active: true,
+                session: {
+                  id: 'sess-paid-1',
+                  kind: 'paid',
+                  planName: '1 Hour Pass',
+                  startTime: new Date(NOW_MS - 60_000).toISOString(),
+                  endTime,
+                  routerId: 'router-1',
+                },
+              },
+            },
+          }
+        }
+        return null
+      },
+    })
+
+    renderWithRuntime({
+      initialEntry: '/?router=router-1&mac=AA:BB:CC:DD:EE:FF&ip=10.5.50.10',
+      transport: resumedPaidTransport,
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('paid-plan-active-banner')).toBeInTheDocument()
+    })
+    expect(screen.getByText(/Connected · 1 Hour Pass/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /1 Hour Pass/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Pay/i })).not.toBeInTheDocument()
+
+    cleanup()
+
+    const { transport: softLockedPaidTransport } = createPortalTransport({
+      branding: {
+        id: 'op-1',
+        name: 'Locked WiFi',
+        slug: 'locked-wifi',
+        logoUrl: null,
+        supportPhone: null,
+        freeTrialEnabled: true,
+        freeTrialDurationMinutes: 10,
+        subscriptionStatus: 'SOFT_LOCKED',
+        serviceUnavailable: true,
+      },
+      handler: (request) => {
+        if (request.method === 'POST' && request.url === '/public/session/resume') {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                active: true,
+                session: {
+                  id: 'sess-paid-2',
+                  kind: 'paid',
+                  planName: '1 Hour Pass',
+                  startTime: new Date(NOW_MS - 60_000).toISOString(),
+                  endTime,
+                  routerId: 'router-1',
+                },
+              },
+            },
+          }
+        }
+        return null
+      },
+    })
+
+    renderWithRuntime({
+      initialEntry: '/p/locked-wifi?router=router-1&mac=AA:BB:CC:DD:EE:FF',
+      transport: softLockedPaidTransport,
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('paid-plan-active-banner')).toBeInTheDocument()
+    })
+    expect(screen.getByText(/Service temporarily unavailable/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Pay/i })).not.toBeInTheDocument()
+  })
+
+  it('keeps plan list and Pay button visible during an active Free Trial', async () => {
+    const { transport: resumedTrialTransport } = createPortalTransport({
+      handler: (request) => {
+        if (request.method === 'POST' && request.url === '/public/session/resume') {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                active: true,
+                session: {
+                  id: 'sess-trial-1',
+                  kind: 'trial',
+                  planName: '10-Minute Free Trial',
+                  startTime: new Date(Date.now() - 60_000).toISOString(),
+                  endTime: new Date(Date.now() + 540_000).toISOString(),
+                  routerId: 'router-1',
+                },
+              },
+            },
+          }
+        }
+        return null
+      },
+    })
+
+    renderWithRuntime({
+      initialEntry: '/?router=router-1&mac=AA:BB:CC:DD:EE:FF',
+      transport: resumedTrialTransport,
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole('status', { name: /trial countdown/i })).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: /1 Hour Pass/i, pressed: true })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Pay/i })).toBeInTheDocument()
+  })
 })

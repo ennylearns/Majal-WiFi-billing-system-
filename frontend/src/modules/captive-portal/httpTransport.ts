@@ -17,6 +17,8 @@ import type {
   NormalizedPaymentStatus,
   PaymentInitiateOutcome,
   PortalBootstrapResult,
+  ResumeSessionRequest,
+  ResumeSessionResult,
   TrialStartOutcome,
 } from './types'
 
@@ -200,6 +202,55 @@ export function createHttpCaptivePortalTransport(
       return {
         planName: typeof session?.plan === 'string' ? session.plan : undefined,
         endTime: typeof session?.endTime === 'string' ? session.endTime : undefined,
+      }
+    },
+
+    async resumeSession(request: ResumeSessionRequest): Promise<ResumeSessionResult> {
+      const data = await client.requestObject<{
+        active?: unknown
+        session?: {
+          id?: unknown
+          kind?: unknown
+          planName?: unknown
+          startTime?: unknown
+          endTime?: unknown
+          routerId?: unknown
+        }
+      }>({
+        method: 'POST',
+        url: '/public/session/resume',
+        data: {
+          macAddress: request.macAddress,
+          routerId: request.routerId,
+          ...(request.ipAddress ? { ipAddress: request.ipAddress } : {}),
+        },
+        authenticated: false,
+        fallbackMessage: 'Failed to resume session',
+      })
+
+      if (data?.active !== true || !isRecord(data.session)) {
+        return { active: false }
+      }
+
+      const id = readNonEmptyString(data.session.id)
+      const kind =
+        data.session.kind === 'trial'
+          ? 'trial'
+          : data.session.kind === 'paid'
+            ? 'paid'
+            : undefined
+      const planName = readNonEmptyString(data.session.planName)
+      const startTime = readNonEmptyString(data.session.startTime)
+      const endTime = readNonEmptyString(data.session.endTime)
+      const routerId = readNonEmptyString(data.session.routerId) ?? request.routerId
+
+      if (!id || !kind || !planName || !startTime || !endTime) {
+        return { active: false }
+      }
+
+      return {
+        active: true,
+        session: { id, kind, planName, startTime, endTime, routerId },
       }
     },
   }

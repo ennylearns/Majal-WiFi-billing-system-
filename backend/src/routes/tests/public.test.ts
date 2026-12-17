@@ -13,6 +13,7 @@ import { FakeHotspot } from '../../services/hotspotClient';
 describe('Public Payment Routes - POST /api/public/payment', () => {
   let prisma: MockPrismaClient;
   let fakeGateway: FakePaymentGateway;
+  let fakeHotspot: FakeHotspot;
   let server: http.Server;
   let baseUrl: string;
   let testPlanId: string;
@@ -47,6 +48,7 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     const ctx = setup();
     prisma = ctx.prisma;
     fakeGateway = ctx.fakeGateway;
+    fakeHotspot = ctx.fakeHotspot;
 
     server = http.createServer(ctx.app);
     await new Promise<void>((resolve) => {
@@ -190,6 +192,66 @@ describe('Public Payment Routes - POST /api/public/payment', () => {
     const connectBody = await connectRes.json() as any;
     assert.equal(connectBody.success, true);
     assert.equal(connectBody.data.session.plan, 'Public Test Plan');
+    assert.deepEqual(fakeHotspot.users.get(statusBody.data.sessionToken), {
+      username: statusBody.data.sessionToken,
+      password: statusBody.data.sessionToken,
+      profile: `plan_${testPlanId}`,
+      disabled: false,
+    });
+  });
+
+  test('POST /api/public/payment/webhook provisions uppercase MAC hotspot user when macAddress is present', async () => {
+    const testReference = 'chk_webhook_mac_' + Date.now();
+    const user = await prisma.user.create({
+      data: {
+        phone: `+2547${Math.floor(10000000 + Math.random() * 90000000)}`,
+        role: 'CUSTOMER',
+      },
+    });
+    const payment = await prisma.payment.create({
+      data: {
+        operatorId: testOperatorId,
+        userId: user.id,
+        planId: testPlanId,
+        amount: 20,
+        status: 'PENDING',
+        checkoutRequestId: testReference,
+        macAddress: 'aa:bb:cc:dd:ee:12',
+      },
+    });
+
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const rawBody = JSON.stringify({
+      event: 'collection.succeeded',
+      data: {
+        checkout_id: testReference,
+        status: 'PAID',
+        amount: '20.00',
+        metadata: {
+          planId: testPlanId,
+          paymentId: payment.id,
+          macAddress: 'aa-bb-cc-dd-ee-12',
+        },
+      },
+    });
+
+    const res = await fetch(`${baseUrl}/payment/webhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-bachs-signature': fakeGateway.createWebhookSignature(rawBody),
+        'x-bachs-timestamp': timestamp,
+      },
+      body: rawBody,
+    });
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(fakeHotspot.users.get('AA:BB:CC:DD:EE:12'), {
+      username: 'AA:BB:CC:DD:EE:12',
+      password: '',
+      profile: `plan_${testPlanId}`,
+      disabled: false,
+    });
   });
 
   test('GET /api/public/payment/status/:checkoutRequestId returns pending status for pending payment', async () => {

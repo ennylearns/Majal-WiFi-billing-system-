@@ -163,11 +163,22 @@ const HOTSPOT_POOL_NAME = 'majal-hotspot-pool';
 const HOTSPOT_POOL_RANGES = '10.5.50.2-10.5.50.254';
 const HOTSPOT_DHCP_NAME = 'majal-hotspot-dhcp';
 export const HOTSPOT_SERVER_NAME = 'majal-hotspot';
+const HOTSPOT_LOGIN_BY = 'http-chap,http-pap,mac';
 const HOTSPOT_NAT_COMMENT = 'majal-hotspot-nat';
 export const ANTI_SHARE_MANGLE_COMMENT = 'majal-anti-share-ttl';
 
 function isRouterOsTrue(value: unknown): boolean {
   return value === true || value === 'true' || value === 'yes';
+}
+
+function hasMacLoginBy(loginBy: unknown): boolean {
+  if (typeof loginBy !== 'string') {
+    return false;
+  }
+  return loginBy
+    .split(',')
+    .map((method) => method.trim().toLowerCase())
+    .includes('mac');
 }
 
 function isPhysicalInterfaceType(type: unknown): boolean {
@@ -313,8 +324,13 @@ export function evaluateRedirectCheck(
   const issues: string[] = [];
   if (!profile) {
     issues.push(`Hotspot profile ${HOTSPOT_SERVER_NAME} not found`);
-  } else if (!htmlDirectory) {
-    issues.push(`Hotspot profile ${HOTSPOT_SERVER_NAME} missing html-directory`);
+  } else {
+    if (!htmlDirectory) {
+      issues.push(`Hotspot profile ${HOTSPOT_SERVER_NAME} missing html-directory`);
+    }
+    if (!hasMacLoginBy(profile['login-by'])) {
+      issues.push(`Hotspot profile ${HOTSPOT_SERVER_NAME} missing mac in login-by`);
+    }
   }
   if (missingHosts.length > 0) {
     issues.push(`Walled garden missing: ${missingHosts.join(', ')}`);
@@ -814,17 +830,18 @@ export class MikrotikHotspot implements HotspotClient {
         `=name=${HOTSPOT_SERVER_NAME}`,
         `=hotspot-address=${HOTSPOT_GATEWAY_IP}`,
         `=html-directory=${htmlDir}`,
-        '=login-by=http-chap,http-pap',
+        `=login-by=${HOTSPOT_LOGIN_BY}`,
       ]);
     } else if (
       existingProfile['hotspot-address'] !== HOTSPOT_GATEWAY_IP ||
-      existingProfile['html-directory'] !== htmlDir
+      existingProfile['html-directory'] !== htmlDir ||
+      !hasMacLoginBy(existingProfile['login-by'])
     ) {
       await this.api.write('/ip/hotspot/profile/set', [
         `=.id=${existingProfile['.id']}`,
         `=hotspot-address=${HOTSPOT_GATEWAY_IP}`,
         `=html-directory=${htmlDir}`,
-        '=login-by=http-chap,http-pap',
+        `=login-by=${HOTSPOT_LOGIN_BY}`,
       ]);
     }
 
@@ -1000,6 +1017,17 @@ export class MikrotikHotspot implements HotspotClient {
     password: string,
     profile: string
   ): Promise<void> {
+    const existingUsers = await this.api.write('/ip/hotspot/user/print', [`?name=${username}`]);
+    if (existingUsers.length > 0 && existingUsers[0]['.id']) {
+      await this.api.write('/ip/hotspot/user/set', [
+        `=.id=${existingUsers[0]['.id']}`,
+        `=password=${password}`,
+        `=profile=${profile}`,
+        '=disabled=no',
+      ]);
+      return;
+    }
+
     await this.api.write('/ip/hotspot/user/add', [
       `=name=${username}`,
       `=password=${password}`,
@@ -1248,6 +1276,7 @@ export interface FakeHotspotConfiguredState {
   loginHtml: string | null;
   antiShareMangleRule: boolean;
   sharedUsers: string | null;
+  loginBy: string;
 }
 
 export class FakeHotspot implements HotspotClient {
@@ -1383,6 +1412,7 @@ export class FakeHotspot implements HotspotClient {
       loginHtml: buildHotspotLoginHtml(config.portalDomain, config.routerId),
       antiShareMangleRule: config.antiShare,
       sharedUsers: config.antiShare ? '1' : 'unlimited',
+      loginBy: HOTSPOT_LOGIN_BY,
     };
     return {
       bridgeName: HOTSPOT_BRIDGE_NAME,
@@ -1405,7 +1435,13 @@ export class FakeHotspot implements HotspotClient {
         ? [{ name: HOTSPOT_SERVER_NAME, interface: state.bridgeName, disabled: 'false' }]
         : [];
       const hotspotProfiles = state
-        ? [{ name: HOTSPOT_SERVER_NAME, 'html-directory': this.htmlDirectory ?? '' }]
+        ? [
+            {
+              name: HOTSPOT_SERVER_NAME,
+              'html-directory': this.htmlDirectory ?? '',
+              'login-by': state.loginBy,
+            },
+          ]
         : [];
       const walledGardenEntries = state
         ? state.walledGarden.map((host) => ({ 'dst-host': host, action: 'allow', disabled: 'false' }))
