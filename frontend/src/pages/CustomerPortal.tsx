@@ -219,14 +219,16 @@ const CustomerPortal: React.FC = () => {
           </div>
         )}
 
-        <div className="space-y-1">
-          <h1 className="font-display text-2xl font-semibold tracking-[-0.025em] text-admin-text">
-            Get online
-          </h1>
-          <p className="text-xs text-admin-text-muted">
-            Pick a plan and pay to connect immediately.
-          </p>
-        </div>
+        {session?.kind !== 'paid' && (
+          <div className="space-y-1">
+            <h1 className="font-display text-2xl font-semibold tracking-[-0.025em] text-admin-text">
+              Get online
+            </h1>
+            <p className="text-xs text-admin-text-muted">
+              Pick a plan and pay to connect immediately.
+            </p>
+          </div>
+        )}
 
         {selectedRouter &&
           session?.kind !== 'paid' &&
@@ -275,7 +277,7 @@ const CustomerPortal: React.FC = () => {
               New plan purchases are currently paused. Existing active WiFi sessions remain unaffected.
             </p>
           </div>
-        ) : loadingData ? (
+        ) : session?.kind === 'paid' ? null : loadingData ? (
           <div className="py-12 flex flex-col items-center gap-2.5 text-admin-text-muted">
             <Loader2 className="w-5 h-5 animate-spin text-admin-accent" />
             <span className="text-xs font-mono uppercase tracking-[0.05em]">Loading plans…</span>

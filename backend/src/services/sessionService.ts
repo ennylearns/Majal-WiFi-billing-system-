@@ -121,6 +121,25 @@ export interface StartTrialParams {
   email?: string;
 }
 
+export interface ResumeSessionParams {
+  macAddress: string;
+  routerId: string;
+  ipAddress?: string;
+}
+
+export interface ResumedSessionSummary {
+  id: string;
+  kind: 'trial' | 'paid';
+  planName: string;
+  startTime: Date;
+  endTime: Date | null;
+  routerId: string | null;
+}
+
+export type ResumeSessionResult =
+  | { active: false }
+  | { active: true; session: ResumedSessionSummary };
+
 export interface TrialStatusResult {
   status: 'ACTIVE' | 'COOLDOWN' | 'ELIGIBLE' | 'DISABLED';
   isEligible: boolean;
@@ -927,6 +946,82 @@ export class SessionService {
     }
 
     return session;
+  }
+
+  async resumeSession(params: ResumeSessionParams): Promise<ResumeSessionResult> {
+    const normalizedMac = normalizeMac(params.macAddress);
+    const routerId = params.routerId.trim();
+    const normalizedIp = params.ipAddress?.trim() || null;
+
+    const session = await this.prisma.session.findFirst({
+      where: {
+        macAddress: normalizedMac,
+        routerId,
+        status: 'ACTIVE',
+      },
+      include: {
+        plan: true,
+      },
+      orderBy: { startTime: 'desc' },
+    });
+
+    if (!session) {
+      return { active: false };
+    }
+
+    if (session.endTime && session.endTime.getTime() <= Date.now()) {
+      await this.terminateSession(session.id);
+      return { active: false };
+    }
+
+    if (normalizedIp) {
+      const router = await this.prisma.router.findUnique({
+        where: { id: routerId },
+      });
+
+      if (router) {
+        const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
+        const hotspotCredentials = toHotspotUserCredentials(
+          session.sessionToken,
+          session.macAddress ?? normalizedMac
+        );
+
+        if (session.ipAddress && session.ipAddress !== normalizedIp) {
+          await hotspot.disconnectHotspotUser(hotspotCredentials.username);
+        }
+
+        await hotspot.loginHotspotUser(
+          hotspotCredentials.username,
+          hotspotCredentials.password,
+          normalizedIp,
+          normalizedMac
+        );
+      }
+
+      if (session.ipAddress !== normalizedIp) {
+        await this.prisma.session.update({
+          where: { id: session.id },
+          data: { ipAddress: normalizedIp },
+        });
+      }
+    }
+
+    const trialDurationLabel =
+      session.isTrial && session.startTime && session.endTime
+        ? `${Math.max(1, Math.round((new Date(session.endTime).getTime() - new Date(session.startTime).getTime()) / 60000))}-Minute Free Trial`
+        : 'Free Trial';
+
+    return {
+      active: true,
+      session: {
+        id: session.id,
+        kind: session.isTrial ? 'trial' : 'paid',
+        planName: session.plan?.name || (session.isTrial ? trialDurationLabel : 'Active Plan'),
+        startTime: session.startTime,
+        endTime: session.endTime,
+        routerId: session.routerId,
+      },
+    };
   }
 
   async getUserActiveSessions(userId: string): Promise<any[]> {
