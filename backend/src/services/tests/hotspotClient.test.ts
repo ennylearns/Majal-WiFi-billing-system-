@@ -94,8 +94,35 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     assert.equal(transport.closeCalls, 1);
     assert.deepEqual(transport.commands, [
       {
+        command: '/ip/hotspot/user/print',
+        params: ['?name=alice'],
+      },
+      {
         command: '/ip/hotspot/user/add',
         params: ['=name=alice', '=password=pass123', '=profile=plan_1h', '=disabled=no'],
+      },
+    ]);
+  });
+
+  test('createHotspotUser updates existing hotspot user via /ip/hotspot/user/set when username already exists', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set('/ip/hotspot/user/print', [
+      { '.id': '*U1', name: 'AA:BB:CC:DD:EE:FF', profile: 'trial_10m' },
+    ]);
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.createHotspotUser('AA:BB:CC:DD:EE:FF', '', 'plan_1h');
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.deepEqual(transport.commands, [
+      {
+        command: '/ip/hotspot/user/print',
+        params: ['?name=AA:BB:CC:DD:EE:FF'],
+      },
+      {
+        command: '/ip/hotspot/user/set',
+        params: ['=.id=*U1', '=password=', '=profile=plan_1h', '=disabled=no'],
       },
     ]);
   });
@@ -220,6 +247,10 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
           '=shared-users=1',
           '=status-autorefresh=1m',
         ],
+      },
+      {
+        command: '/ip/hotspot/user/print',
+        params: ['?name=trial_fast'],
       },
       {
         command: '/ip/hotspot/user/add',
@@ -490,7 +521,7 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
       '=name=majal-hotspot',
       '=hotspot-address=10.5.50.1',
       '=html-directory=flash/hotspot',
-      '=login-by=http-chap,http-pap',
+      '=login-by=http-chap,http-pap,mac',
     ]);
     assert.deepEqual(findCmds('/ip/hotspot/add')[0].params, [
       '=name=majal-hotspot',
@@ -573,7 +604,7 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
       { '.id': '*NAT1', chain: 'srcnat', 'src-address': '10.5.50.0/24', action: 'masquerade', comment: 'majal-hotspot-nat' },
     ]);
     transport.responses.set('/ip/hotspot/profile/print', [
-      { '.id': '*HP1', name: 'majal-hotspot', 'hotspot-address': '10.5.50.1', 'html-directory': 'hotspot', 'login-by': 'http-chap,http-pap' },
+      { '.id': '*HP1', name: 'majal-hotspot', 'hotspot-address': '10.5.50.1', 'html-directory': 'hotspot', 'login-by': 'http-chap,http-pap,mac' },
     ]);
     transport.responses.set('/ip/hotspot/print', [
       { '.id': '*HS1', name: 'majal-hotspot', interface: 'bridge-majal-hotspot', 'address-pool': 'majal-hotspot-pool', profile: 'majal-hotspot', disabled: 'false' },
@@ -623,6 +654,7 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     assert.ok(!cmds.includes('/ip/dhcp-server/add'));
     assert.ok(!cmds.includes('/ip/firewall/nat/add'));
     assert.ok(!cmds.includes('/ip/hotspot/profile/add'));
+    assert.ok(!cmds.includes('/ip/hotspot/profile/set'));
     assert.ok(!cmds.includes('/ip/hotspot/add'));
     assert.ok(!cmds.includes('/ip/hotspot/walled-garden/add'));
     assert.ok(!cmds.includes('/ip/hotspot/walled-garden/ip/add'));
@@ -645,6 +677,82 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     assert.ok(fileSet);
     assert.equal(fileSet?.params?.[0], '=.id=*F1');
     assert.ok(fileSet?.params?.[1].includes('https://wifi.majal.test/?routerId=r-123'));
+  });
+
+  test('configureHotspot updates existing hotspot profile when login-by is missing mac', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set('/interface/bridge/print', [
+      { '.id': '*BR1', name: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/interface/bridge/port/print', [
+      { '.id': '*BP1', interface: 'ether2', bridge: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/ip/address/print', [
+      { '.id': '*IP1', address: '10.5.50.1/24', interface: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/ip/pool/print', [
+      { '.id': '*PL1', name: 'majal-hotspot-pool', ranges: '10.5.50.2-10.5.50.254' },
+    ]);
+    transport.responses.set('/ip/dhcp-server/network/print', [
+      { '.id': '*DN1', address: '10.5.50.0/24', gateway: '10.5.50.1', 'dns-server': '10.5.50.1,8.8.8.8' },
+    ]);
+    transport.responses.set('/ip/dhcp-server/print', [
+      { '.id': '*DS1', name: 'majal-hotspot-dhcp', interface: 'bridge-majal-hotspot', 'address-pool': 'majal-hotspot-pool', disabled: 'false' },
+    ]);
+    transport.responses.set('/ip/firewall/nat/print', [
+      { '.id': '*NAT1', chain: 'srcnat', 'src-address': '10.5.50.0/24', action: 'masquerade', comment: 'majal-hotspot-nat' },
+    ]);
+    transport.responses.set('/ip/hotspot/profile/print', [
+      { '.id': '*HP1', name: 'majal-hotspot', 'hotspot-address': '10.5.50.1', 'html-directory': 'hotspot', 'login-by': 'http-chap,http-pap' },
+    ]);
+    transport.responses.set('/ip/hotspot/print', [
+      { '.id': '*HS1', name: 'majal-hotspot', interface: 'bridge-majal-hotspot', 'address-pool': 'majal-hotspot-pool', profile: 'majal-hotspot', disabled: 'false' },
+    ]);
+    transport.responses.set('/ip/hotspot/walled-garden/print', [
+      { '.id': '*WG1', 'dst-host': 'wifi.majal.test', action: 'allow' },
+      { '.id': '*WG2', 'dst-host': '*.paystack.com', action: 'allow' },
+      { '.id': '*WG3', 'dst-host': '*.paystack.co', action: 'allow' },
+      { '.id': '*WG4', 'dst-host': '*.bachs.io', action: 'allow' },
+    ]);
+    transport.responses.set('/ip/hotspot/walled-garden/ip/print', [
+      { '.id': '*WGI1', 'dst-host': 'wifi.majal.test', action: 'accept' },
+      { '.id': '*WGI2', 'dst-host': 'checkout.paystack.com', action: 'accept' },
+      { '.id': '*WGI3', 'dst-host': 'js.paystack.co', action: 'accept' },
+      { '.id': '*WGI4', 'dst-host': 'standard.paystack.co', action: 'accept' },
+      { '.id': '*WGI5', 'dst-host': 'api.paystack.co', action: 'accept' },
+      { '.id': '*WGI6', 'dst-host': 'checkout.bachs.io', action: 'accept' },
+      { '.id': '*WGI7', 'dst-host': 'api.bachs.io', action: 'accept' },
+      { '.id': '*WGI8', 'dst-host': 'sandbox-checkout.bachs.io', action: 'accept' },
+      { '.id': '*WGI9', 'dst-host': 'bachs.io', action: 'accept' },
+    ]);
+    transport.responses.set('/file/print', [
+      { '.id': '*F1', name: 'hotspot/login.html', contents: 'old' },
+    ]);
+    transport.responses.set('/ip/firewall/mangle/print', []);
+    transport.responses.set('/ip/hotspot/user/profile/print', [
+      { '.id': '*UP0', name: 'default', 'shared-users': 'unlimited' },
+    ]);
+
+    const client = new MikrotikHotspot(credentials, transport);
+    await client.configureHotspot({
+      routerId: 'r-123',
+      ports: ['ether2'],
+      antiShare: false,
+      portalDomain: 'wifi.majal.test',
+      apiDomain: 'wifi.majal.test',
+    });
+
+    assert.deepEqual(
+      transport.commands.filter((c) => c.command === '/ip/hotspot/profile/set').map((c) => c.params),
+      [
+        [
+          '=.id=*HP1',
+          '=hotspot-address=10.5.50.1',
+          '=html-directory=hotspot',
+          '=login-by=http-chap,http-pap,mac',
+        ],
+      ]
+    );
   });
 
   test('configureHotspot re-enables disabled NAT and walled-garden entries instead of skipping or duplicating them', async () => {
@@ -671,7 +779,7 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
       { '.id': '*NAT1', chain: 'srcnat', 'src-address': '10.5.50.0/24', action: 'masquerade', comment: 'majal-hotspot-nat', disabled: 'true' },
     ]);
     transport.responses.set('/ip/hotspot/profile/print', [
-      { '.id': '*HP1', name: 'majal-hotspot', 'hotspot-address': '10.5.50.1', 'html-directory': 'hotspot', 'login-by': 'http-chap,http-pap' },
+      { '.id': '*HP1', name: 'majal-hotspot', 'hotspot-address': '10.5.50.1', 'html-directory': 'hotspot', 'login-by': 'http-chap,http-pap,mac' },
     ]);
     transport.responses.set('/ip/hotspot/print', [
       { '.id': '*HS1', name: 'majal-hotspot', interface: 'bridge-majal-hotspot', 'address-pool': 'majal-hotspot-pool', profile: 'majal-hotspot', disabled: 'false' },
@@ -758,6 +866,7 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
         '.id': '*HP1',
         name: 'majal-hotspot',
         'html-directory': 'flash/hotspot',
+        'login-by': 'http-chap,http-pap,mac',
       },
     ]);
     transport.responses.set('/ip/hotspot/walled-garden/print', [
@@ -859,6 +968,72 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     assert.equal(inspection.loginPage.passed, false);
     assert.match(inspection.loginPage.detail, /login\.html/);
   });
+
+  test('inspectReadiness fails redirect check when hotspot profile login-by omits mac', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set('/system/resource/print', [
+      { 'board-name': 'hAP ax^2', version: '7.16.2 (stable)' },
+    ]);
+    transport.responses.set('/interface/bridge/print', [
+      { '.id': '*BR1', name: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/interface/bridge/port/print', [
+      { '.id': '*BP1', interface: 'ether2', bridge: 'bridge-majal-hotspot' },
+    ]);
+    transport.responses.set('/ip/hotspot/print', [
+      {
+        '.id': '*HS1',
+        name: 'majal-hotspot',
+        interface: 'bridge-majal-hotspot',
+        profile: 'majal-hotspot',
+        disabled: 'false',
+      },
+    ]);
+    transport.responses.set('/ip/hotspot/profile/print', [
+      {
+        '.id': '*HP1',
+        name: 'majal-hotspot',
+        'html-directory': 'flash/hotspot',
+        'login-by': 'http-chap,http-pap',
+      },
+    ]);
+    transport.responses.set('/ip/hotspot/walled-garden/print', [
+      { '.id': '*WG1', 'dst-host': 'wifi.majal.test', action: 'allow' },
+      { '.id': '*WG2', 'dst-host': '*.paystack.com', action: 'allow' },
+      { '.id': '*WG3', 'dst-host': '*.paystack.co', action: 'allow' },
+      { '.id': '*WG4', 'dst-host': '*.bachs.io', action: 'allow' },
+    ]);
+    transport.responses.set('/ip/hotspot/walled-garden/ip/print', [
+      { '.id': '*WGI1', 'dst-host': 'wifi.majal.test', action: 'accept' },
+      { '.id': '*WGI2', 'dst-host': 'checkout.paystack.com', action: 'accept' },
+      { '.id': '*WGI3', 'dst-host': 'js.paystack.co', action: 'accept' },
+      { '.id': '*WGI4', 'dst-host': 'standard.paystack.co', action: 'accept' },
+      { '.id': '*WGI5', 'dst-host': 'api.paystack.co', action: 'accept' },
+      { '.id': '*WGI6', 'dst-host': 'checkout.bachs.io', action: 'accept' },
+      { '.id': '*WGI7', 'dst-host': 'api.bachs.io', action: 'accept' },
+      { '.id': '*WGI8', 'dst-host': 'sandbox-checkout.bachs.io', action: 'accept' },
+      { '.id': '*WGI9', 'dst-host': 'bachs.io', action: 'accept' },
+    ]);
+    transport.responses.set('/file/print', [
+      {
+        '.id': '*F1',
+        name: 'flash/hotspot/login.html',
+        contents: 'https://wifi.majal.test/?routerId=r-123&mac=$(mac)',
+      },
+    ]);
+
+    const client = new MikrotikHotspot(credentials, transport);
+    const inspection = await client.inspectReadiness({
+      routerId: 'r-123',
+      portalDomain: 'wifi.majal.test',
+      expectedPorts: ['ether2'],
+    });
+
+    assert.equal(inspection.hotspot.passed, true);
+    assert.equal(inspection.redirect.passed, false);
+    assert.match(inspection.redirect.detail, /mac/);
+    assert.equal(inspection.loginPage.passed, true);
+  });
 });
 
 describe('createDefaultHotspotClientFactory - Startup Selection', () => {
@@ -882,5 +1057,47 @@ describe('createDefaultHotspotClientFactory - Startup Selection', () => {
 
     const client = factory(creds);
     assert.ok(client instanceof MikrotikHotspot);
+  });
+});
+
+describe('FakeHotspot - MAC Login & Upsert Contract', () => {
+  test('configureHotspot enables mac login-by for inspectReadiness and reports failure when mac is removed', async () => {
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.configureHotspot({
+      routerId: 'r-123',
+      ports: ['ether2'],
+      antiShare: true,
+      portalDomain: 'wifi.majal.test',
+    });
+
+    const passing = await fakeHotspot.inspectReadiness({
+      routerId: 'r-123',
+      portalDomain: 'wifi.majal.test',
+      expectedPorts: ['ether2'],
+    });
+    assert.equal(passing.redirect.passed, true);
+
+    fakeHotspot.hotspotState!.loginBy = 'http-chap,http-pap';
+    const failing = await fakeHotspot.inspectReadiness({
+      routerId: 'r-123',
+      portalDomain: 'wifi.majal.test',
+      expectedPorts: ['ether2'],
+    });
+    assert.equal(failing.redirect.passed, false);
+    assert.match(failing.redirect.detail, /mac/);
+  });
+
+  test('createHotspotUser upserts an existing MAC user in-place', async () => {
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.createHotspotUser('AA:BB:CC:DD:EE:FF', '', 'trial_10m');
+    await fakeHotspot.createHotspotUser('AA:BB:CC:DD:EE:FF', '', 'plan_1h');
+
+    assert.equal(fakeHotspot.users.size, 1);
+    assert.deepEqual(fakeHotspot.users.get('AA:BB:CC:DD:EE:FF'), {
+      username: 'AA:BB:CC:DD:EE:FF',
+      password: '',
+      profile: 'plan_1h',
+      disabled: false,
+    });
   });
 });
