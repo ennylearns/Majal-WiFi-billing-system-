@@ -235,24 +235,20 @@ export class SubscriptionService {
   }
 
   async getBillingSummary(operatorId: string) {
-    const operator = await this.prisma.operator.findUnique({
-      where: { id: operatorId },
-      select: {
-        id: true,
-        name: true,
-        billingExempt: true,
-        subscriptionStatus: true,
-        trialEndsAt: true,
-        subscriptionExpiresAt: true,
-        graceEndsAt: true,
-        maxRouters: true,
-      },
-    });
-    if (!operator) {
-      throw new OperatorNotFoundError();
-    }
-
-    const [routerCount, payments] = await Promise.all([
+    const [initialOperator, routerCount, initialPayments] = await Promise.all([
+      this.prisma.operator.findUnique({
+        where: { id: operatorId },
+        select: {
+          id: true,
+          name: true,
+          billingExempt: true,
+          subscriptionStatus: true,
+          trialEndsAt: true,
+          subscriptionExpiresAt: true,
+          graceEndsAt: true,
+          maxRouters: true,
+        },
+      }),
       this.prisma.router.count({ where: { operatorId } }),
       this.prisma.subscriptionPayment.findMany({
         where: { operatorId },
@@ -260,6 +256,40 @@ export class SubscriptionService {
         take: 20,
       }),
     ]);
+    if (!initialOperator) {
+      throw new OperatorNotFoundError();
+    }
+
+    let operator = initialOperator;
+    let payments = initialPayments;
+
+    const reconciled = await this.reconcilePendingPayments(payments);
+    if (reconciled) {
+      const [refreshedOperator, refreshedPayments] = await Promise.all([
+        this.prisma.operator.findUnique({
+          where: { id: operatorId },
+          select: {
+            id: true,
+            name: true,
+            billingExempt: true,
+            subscriptionStatus: true,
+            trialEndsAt: true,
+            subscriptionExpiresAt: true,
+            graceEndsAt: true,
+            maxRouters: true,
+          },
+        }),
+        this.prisma.subscriptionPayment.findMany({
+          where: { operatorId },
+          orderBy: { createdAt: "desc" },
+          take: 20,
+        }),
+      ]);
+      if (refreshedOperator) {
+        operator = refreshedOperator;
+      }
+      payments = refreshedPayments;
+    }
 
     const status = this.evaluateStatus(operator);
 
@@ -401,6 +431,72 @@ export class SubscriptionService {
       return { alreadyProcessed: false, operatorId: subPayment.operatorId };
     }
 
+    return this.completeSubscriptionPayment(subPayment);
+  }
+
+  private async reconcilePendingPayments(
+    payments: Array<{
+      id: string;
+      operatorId: string;
+      status: string;
+      periodDays: number;
+      providerReference: string | null;
+    }>
+  ): Promise<boolean> {
+    if (!this.platformGatewayInstance) {
+      return false;
+    }
+
+    const pending = payments
+      .filter((p) => p.status === "PENDING" && Boolean(p.providerReference))
+      .slice(0, 5);
+    if (pending.length === 0) {
+      return false;
+    }
+
+    let changed = false;
+    for (const subPayment of pending) {
+      try {
+        const verification =
+          await this.platformGatewayInstance.verifyTransaction(
+            subPayment.providerReference!
+          );
+        const verifiedStatus = String(verification?.status || "").toUpperCase();
+        if (
+          verifiedStatus === "PAID" ||
+          verifiedStatus === "SUCCESS" ||
+          verifiedStatus === "COMPLETED" ||
+          verifiedStatus === "SUCCEEDED"
+        ) {
+          await this.completeSubscriptionPayment(subPayment);
+          changed = true;
+        } else if (
+          verifiedStatus === "FAILED" ||
+          verifiedStatus === "CANCELLED" ||
+          verifiedStatus === "EXPIRED"
+        ) {
+          await this.prisma.subscriptionPayment.update({
+            where: { id: subPayment.id },
+            data: {
+              status: verifiedStatus === "EXPIRED" ? "FAILED" : verifiedStatus,
+            },
+          });
+          changed = true;
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    return changed;
+  }
+
+  private async completeSubscriptionPayment(subPayment: {
+    id: string;
+    operatorId: string;
+    status: string;
+    periodDays: number;
+  }): Promise<{ alreadyProcessed: boolean; operatorId: string }> {
     if (subPayment.status === "COMPLETED") {
       return { alreadyProcessed: true, operatorId: subPayment.operatorId };
     }

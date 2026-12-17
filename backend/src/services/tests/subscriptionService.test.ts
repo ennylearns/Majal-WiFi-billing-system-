@@ -370,4 +370,56 @@ describe("SubscriptionService - Status Evaluation", () => {
     assert.equal(capturedBodies[2].success_url, undefined);
     assert.equal(capturedBodies[2].cancel_url, undefined);
   });
+
+  test("getBillingSummary auto-verifies PENDING subscription payments and unlocks SOFT_LOCKED operator when Bachs confirms PAID", async () => {
+    const prisma = createMockPrisma();
+    const clock = makeClock("2026-06-15T00:00:00.000Z");
+    let verifyStatus: string = "PAID";
+
+    const fakeGateway = {
+      initiateTransaction: async (params: any) => ({
+        reference: "chk_auto_8000",
+        access_code: "ac_auto_8000",
+        authorization_url: "https://checkout.bachs.io/chk_auto_8000",
+        metadata: params.metadata,
+      }),
+      verifyTransaction: async () => {
+        if (verifyStatus === "THROW") {
+          throw new Error("Bachs timeout");
+        }
+        return { status: verifyStatus, amount: 8000 };
+      },
+      verifyWebhookSignature: () => true,
+    };
+
+    const service = new SubscriptionService(prisma, {
+      clock,
+      platformGateway: fakeGateway,
+    });
+
+    const op = await prisma.operator.create({
+      data: {
+        name: "Auto Verify ISP",
+        slug: "auto-verify-isp",
+        subscriptionStatus: "SOFT_LOCKED",
+        trialEndsAt: new Date("2026-06-01T00:00:00.000Z"),
+      },
+    });
+
+    await service.initiateCheckout(op.id, "owner@autoverify.isp");
+
+    verifyStatus = "THROW";
+    const stillLocked = await service.getBillingSummary(op.id);
+    assert.equal(stillLocked.status, "SOFT_LOCKED");
+    assert.equal(stillLocked.payments[0].status, "PENDING");
+
+    verifyStatus = "PAID";
+    const unlocked = await service.getBillingSummary(op.id);
+    assert.equal(unlocked.status, "ACTIVE");
+    assert.equal(unlocked.payments[0].status, "COMPLETED");
+    assert.equal(
+      unlocked.subscriptionExpiresAt?.toISOString(),
+      "2026-07-15T00:00:00.000Z"
+    );
+  });
 });

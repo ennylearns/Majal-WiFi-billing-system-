@@ -197,35 +197,6 @@ export function createPaymentsRouter(
     }
   );
 
-  router.post("/webhook", async (req: Request, res: Response) => {
-    try {
-      const signature =
-        (req.headers["x-bachs-signature-v2"] as string) ||
-        (req.headers["x-bachs-signature"] as string) ||
-        "";
-      const timestamp =
-        (req.headers["x-bachs-timestamp"] as string) || undefined;
-      const rawBody = (req as any).rawBody ?? req.body;
-      await paymentService.handleWebhook(rawBody, signature, timestamp);
-      return res.status(200).send("OK");
-    } catch (error: any) {
-      if (error?.message === "Invalid webhook signature") {
-        return res
-          .status(401)
-          .json({ success: false, error: "Invalid webhook signature" });
-      }
-      if (error?.message === "Payment not found") {
-        return res
-          .status(404)
-          .json({ success: false, error: "Payment not found" });
-      }
-      console.error("Payment webhook error:", error);
-      return res
-        .status(500)
-        .json({ success: false, error: "Webhook processing failed" });
-    }
-  });
-
   return router;
 }
 

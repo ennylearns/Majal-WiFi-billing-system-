@@ -229,50 +229,6 @@ export class PaymentService {
     };
   }
 
-  async handleWebhook(
-    rawBody: string | Buffer | any,
-    signature: string,
-    timestamp?: string
-  ): Promise<{ received: boolean }> {
-    let gateway: PaymentGateway;
-    if (this.gatewayInstance) {
-      gateway = this.gatewayInstance;
-    } else {
-      try {
-        const defaultOp = await this.prisma.operator.findUnique({
-          where: { slug: "majal" },
-          select: { id: true },
-        });
-        if (defaultOp) {
-          gateway = (await this.resolveGatewayForOperator(defaultOp.id))
-            .gateway;
-        } else {
-          gateway = this.gateway;
-        }
-      } catch {
-        gateway = this.gateway;
-      }
-    }
-
-    const isValid = gateway.verifyWebhookSignature(
-      rawBody,
-      signature,
-      timestamp
-    );
-    if (!isValid) {
-      throw new Error("Invalid webhook signature");
-    }
-
-    const payload =
-      typeof rawBody === "string" || Buffer.isBuffer(rawBody)
-        ? JSON.parse(rawBody.toString())
-        : rawBody;
-
-    await this.processWebhookPayload(payload);
-
-    return { received: true };
-  }
-
   async handleOperatorWebhook(
     operatorId: string,
     providerParam: string,

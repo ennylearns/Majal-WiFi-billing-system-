@@ -349,154 +349,27 @@ describe("Payment History & Admin Payment Queries - Integration Tests", () => {
   });
 });
 
-describe("POST /api/payments/webhook - Integration Tests", () => {
-  const originalEnv = { ...process.env };
-  const JWT_SECRET = "test_jwt_secret_webhook_route";
-
-  async function setupWebhookApp() {
-    process.env.NODE_ENV = "test";
-    process.env.JWT_SECRET = JWT_SECRET;
-
+describe("Payments Router - Webhook & DI Seams", () => {
+  test("POST /api/payments/webhook returns 404 after legacy webhook removal", async () => {
     const prisma = createMockPrisma();
-    const hotspot = new FakeHotspot();
-    const gateway = new FakePaymentGateway({
-      secretKey: "fake_webhook_http_secret",
-    });
-    const sessionService = new SessionService(prisma, () => hotspot);
-    const paymentService = new PaymentService(prisma, gateway, sessionService);
-
     const app = express();
-    app.use(
-      express.json({
-        verify: (req: any, _res, buf) => {
-          req.rawBody = buf;
-        },
-      })
-    );
-    app.use("/api/payments", createPaymentsRouter({ prisma, paymentService }));
+    app.use(express.json());
+    app.use("/api/payments", createPaymentsRouter({ prisma }));
 
-    const server = http.createServer(app);
-    await new Promise<void>((resolve) => server.listen(0, () => resolve()));
-    const port = (server.address() as AddressInfo).port;
-    const webhookBaseUrl = `http://127.0.0.1:${port}/api/payments`;
-
-    const operator = await prisma.operator.create({
-      data: { name: "Webhook Op", slug: `wh-op-${Date.now()}` },
-    });
-    const router = await prisma.router.create({
-      data: {
-        operatorId: operator.id,
-        name: "Webhook Test Router",
-        location: "Zone W",
-        host: "192.168.88.20",
-        port: 8728,
-        username: "admin",
-        password: "password123",
-      },
-    });
-    const plan = await prisma.plan.create({
-      data: {
-        operatorId: operator.id,
-        name: "Webhook Plan",
-        description: "1 hour",
-        price: 100,
-        duration: 60,
-        dataLimit: "1GB",
-        speedLimit: "5Mbps",
-        routerId: router.id,
-      },
-    });
-
-    const close = () =>
-      new Promise<void>((resolve, reject) => {
-        process.env = originalEnv;
-        server.close((err) => (err ? reject(err) : resolve()));
-      });
-
-    return {
-      prisma,
-      gateway,
-      sessionService,
-      paymentService,
-      webhookBaseUrl,
-      operator,
-      plan,
-      close,
-    };
-  }
-
-  test("POST /api/payments/webhook rejects invalid signature with 401", async () => {
-    const ctx = await setupWebhookApp();
+    const srv = http.createServer(app);
+    await new Promise<void>((resolve) => srv.listen(0, resolve));
+    const port = (srv.address() as AddressInfo).port;
     try {
-      const rawBody = JSON.stringify({
-        event: "collection.succeeded",
-        data: { checkout_id: "chk_invalid_sig" },
-      });
-
-      const res = await fetch(`${ctx.webhookBaseUrl}/webhook`, {
+      const res = await fetch(`http://127.0.0.1:${port}/api/payments/webhook`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Bachs-Signature": "bad_signature",
-        },
-        body: rawBody,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event: "collection.succeeded" }),
       });
-      assert.equal(res.status, 401);
+      assert.equal(res.status, 404);
     } finally {
-      await ctx.close();
-    }
-  });
-
-  test("POST /api/payments/webhook fulfills once across dual-fired collection.succeeded and checkout.completed", async () => {
-    const ctx = await setupWebhookApp();
-    try {
-      const init = await ctx.paymentService.initiatePayment({
-        planId: ctx.plan.id,
-        amount: ctx.plan.price,
-        phone: "+254733111222",
-      });
-
-      const collectionBody = JSON.stringify({
-        event: "collection.succeeded",
-        data: { checkout_id: init.reference },
-      });
-      const res1 = await fetch(`${ctx.webhookBaseUrl}/webhook`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Bachs-Signature":
-            ctx.gateway.createWebhookSignature(collectionBody),
-        },
-        body: collectionBody,
-      });
-      assert.equal(res1.status, 200);
-
-      const checkoutBody = JSON.stringify({
-        event: "checkout.completed",
-        data: { checkout_id: init.reference },
-      });
-      const res2 = await fetch(`${ctx.webhookBaseUrl}/webhook`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Bachs-Signature-V2":
-            ctx.gateway.createWebhookSignature(checkoutBody),
-        },
-        body: checkoutBody,
-      });
-      assert.equal(res2.status, 200);
-
-      const status = await ctx.paymentService.checkStatus(init.reference);
-      assert.equal(status.status, "completed");
-      assert.ok(status.sessionToken);
-
-      const listed = await ctx.sessionService.listSessions({
-        operatorId: ctx.operator.id,
-      });
-      assert.equal(listed.sessions.length, 1);
-      assert.equal(listed.sessions[0].sessionToken, status.sessionToken);
-    } finally {
-      await ctx.close();
+      await new Promise<void>((resolve, reject) =>
+        srv.close((err) => (err ? reject(err) : resolve()))
+      );
     }
   });
 
