@@ -758,4 +758,134 @@ describe("CustomerPortal", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/free trial/i)).not.toBeInTheDocument();
   });
+
+  it("renders Buy a plan and Use a voucher tabs, auto-selects Use a voucher with ?voucher=CODE, redeems and persists voucher code with Copy button", async () => {
+    const store = new Map<string, string>();
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          store.set(key, value);
+        },
+        removeItem: (key: string) => {
+          store.delete(key);
+        },
+        clear: () => {
+          store.clear();
+        },
+      },
+    });
+    const endTime = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+    const { transport } = createPortalTransport({
+      handler: (req) => {
+        if (req.url === "/public/vouchers/redeem" && req.method === "POST") {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                sessionToken: "tok-voucher-1",
+                plan: {
+                  id: "plan-1",
+                  name: "1 Hour Pass",
+                  price: 50,
+                  duration: 1,
+                  dataLimit: "Unlimited",
+                  speedLimit: "15 Mbps",
+                },
+                startTime: new Date().toISOString(),
+                endTime,
+                voucherCode: "A7K9",
+                transferred: false,
+              },
+            },
+          };
+        }
+        return null;
+      },
+    });
+
+    renderWithRuntime({
+      initialEntry: "/?routerId=router-1&mac=AA:BB:CC:DD:EE:01&voucher=a7k9",
+      transport,
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("tab", { name: /Use a voucher/i })
+      ).toHaveAttribute("aria-selected", "true");
+    });
+
+    const input = screen.getByLabelText(/Voucher code/i) as HTMLInputElement;
+    expect(input.value).toBe("A7K9");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("paid-plan-active-banner")
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("active-voucher-code")).toHaveTextContent("A7K9");
+    expect(screen.getByRole("button", { name: /Copy/i })).toBeInTheDocument();
+    expect(store.get("majal_portal_voucher_session")).toContain("A7K9");
+  });
+
+  it("switches to Use a voucher tab and shows inline error on invalid voucher code", async () => {
+    const store = new Map<string, string>();
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          store.set(key, value);
+        },
+        removeItem: (key: string) => {
+          store.delete(key);
+        },
+        clear: () => {
+          store.clear();
+        },
+      },
+    });
+    const { transport } = createPortalTransport({
+      handler: (req) => {
+        if (req.url === "/public/vouchers/redeem" && req.method === "POST") {
+          return {
+            status: 404,
+            data: {
+              success: false,
+              code: "VOUCHER_NOT_FOUND",
+              error: "Voucher code not found",
+            },
+          };
+        }
+        return null;
+      },
+    });
+
+    renderWithRuntime({
+      initialEntry: "/?routerId=router-1",
+      transport,
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("tab", { name: /Buy a plan/i })
+      ).toHaveAttribute("aria-selected", "true");
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: /Use a voucher/i }));
+    fireEvent.change(screen.getByLabelText(/Voucher code/i), {
+      target: { value: "ZZZZ" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Voucher code not found"
+      );
+    });
+  });
 });

@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertCircle,
@@ -7,9 +7,11 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Copy,
   Loader2,
   MapPin,
   Phone,
+  Ticket,
   Wifi,
   WifiOff,
   X,
@@ -37,6 +39,10 @@ const CustomerPortal: React.FC = () => {
     trialLoading,
     trialExpiredBanner,
     guestContact,
+    activeTab,
+    voucherCode,
+    voucherSubmitting,
+    voucherError,
     selectRouter,
     setChangingLocation,
     selectPlan,
@@ -46,9 +52,24 @@ const CustomerPortal: React.FC = () => {
     dismissGuestContact,
     startTrial,
     dismissPayment,
+    setActiveTab,
+    setVoucherCode,
+    redeemVoucher,
+    dismissVoucherSession,
   } = useCaptivePortal();
 
   const { isAdmin } = useAuth();
+  const [copiedVoucher, setCopiedVoucher] = useState(false);
+
+  const handleCopyVoucherCode = async (code: string) => {
+    try {
+      await navigator.clipboard?.writeText(code);
+      setCopiedVoucher(true);
+      window.setTimeout(() => setCopiedVoucher(false), 2000);
+    } catch {
+      return;
+    }
+  };
 
   useEffect(() => {
     document.documentElement.classList.add("admin-scrollbar");
@@ -205,19 +226,62 @@ const CustomerPortal: React.FC = () => {
         {isPaidSessionActive && (
           <div
             data-testid="paid-plan-active-banner"
-            className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-control bg-admin-accent-bg/60 border border-admin-accent/40 text-xs"
+            className="px-3.5 py-3 rounded-control bg-admin-accent-bg/60 border border-admin-accent/40 text-xs space-y-2.5"
           >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Wifi className="w-4 h-4 text-admin-accent shrink-0" />
-              <div className="min-w-0">
-                <span className="font-medium text-admin-text block">
-                  Connected · {session.planName}
-                </span>
-                <span className="text-admin-text-muted text-[11px] font-mono tabular-nums">
-                  Expires {formatExpiry(session.endTime)}
-                </span>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Wifi className="w-4 h-4 text-admin-accent shrink-0" />
+                <div className="min-w-0">
+                  <span className="font-medium text-admin-text block">
+                    Connected · {session.planName}
+                  </span>
+                  <span className="text-admin-text-muted text-[11px] font-mono tabular-nums">
+                    Expires {formatExpiry(session.endTime)}
+                  </span>
+                </div>
               </div>
+              {session.voucherCode && (
+                <button
+                  type="button"
+                  onClick={dismissVoucherSession}
+                  aria-label="Dismiss voucher"
+                  className="p-1 text-admin-text-muted hover:text-admin-text rounded-control transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
+            {session.voucherCode && (
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-admin-accent/20">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Ticket className="w-3.5 h-3.5 text-admin-accent shrink-0" />
+                  <span className="text-admin-text-secondary">Voucher</span>
+                  <code
+                    data-testid="active-voucher-code"
+                    className="font-mono font-semibold tracking-wider text-admin-text bg-admin-canvas/60 px-2 py-0.5 rounded-badge border border-admin-border"
+                  >
+                    {session.voucherCode}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyVoucherCode(session.voucherCode!)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control bg-admin-control border border-admin-border text-[11px] font-medium text-admin-text hover:border-admin-border-strong transition-colors shrink-0"
+                >
+                  {copiedVoucher ? (
+                    <>
+                      <Check className="w-3 h-3 text-admin-accent" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -233,13 +297,52 @@ const CustomerPortal: React.FC = () => {
         )}
 
         {!isPaidSessionActive && (
-          <div className="space-y-1">
-            <h1 className="font-display text-2xl font-semibold tracking-[-0.025em] text-admin-text">
-              Get online
-            </h1>
-            <p className="text-xs text-admin-text-muted">
-              Pick a plan and pay to connect immediately.
-            </p>
+          <div className="space-y-4">
+            <div className="space-y-1">
+              <h1 className="font-display text-2xl font-semibold tracking-[-0.025em] text-admin-text">
+                Get online
+              </h1>
+              <p className="text-xs text-admin-text-muted">
+                {activeTab === "voucher"
+                  ? "Enter your 4-character voucher code to connect."
+                  : "Pick a plan and pay to connect immediately."}
+              </p>
+            </div>
+
+            {!portalNotFound && !isServiceUnavailable && (
+              <div
+                role="tablist"
+                aria-label="Connection method"
+                className="grid grid-cols-2 p-1 rounded-[10px] bg-admin-surface border border-admin-border"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "buy"}
+                  onClick={() => setActiveTab("buy")}
+                  className={`py-2 px-3 rounded-control text-xs font-medium transition-colors ${
+                    activeTab === "buy"
+                      ? "bg-admin-control text-admin-text border border-admin-border-strong"
+                      : "text-admin-text-muted hover:text-admin-text"
+                  }`}
+                >
+                  Buy a plan
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "voucher"}
+                  onClick={() => setActiveTab("voucher")}
+                  className={`py-2 px-3 rounded-control text-xs font-medium transition-colors ${
+                    activeTab === "voucher"
+                      ? "bg-admin-control text-admin-text border border-admin-border-strong"
+                      : "text-admin-text-muted hover:text-admin-text"
+                  }`}
+                >
+                  Use a voucher
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -304,7 +407,9 @@ const CustomerPortal: React.FC = () => {
         ) : !selectedRouter ? (
           <div className="py-10 px-5 rounded-[10px] bg-admin-surface border border-admin-border text-center space-y-3">
             <p className="text-xs text-admin-text-secondary">
-              Choose your hotspot location to view available plans.
+              {activeTab === "voucher"
+                ? "Choose your hotspot location to redeem a voucher."
+                : "Choose your hotspot location to view available plans."}
             </p>
             <button
               type="button"
@@ -314,6 +419,60 @@ const CustomerPortal: React.FC = () => {
               Select location
             </button>
           </div>
+        ) : activeTab === "voucher" ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void redeemVoucher();
+            }}
+            className="p-5 rounded-[10px] bg-admin-surface border border-admin-border space-y-4"
+          >
+            <div>
+              <label
+                htmlFor="voucher-code"
+                className="block text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary mb-1.5"
+              >
+                Voucher code
+              </label>
+              <input
+                id="voucher-code"
+                name="voucherCode"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={12}
+                placeholder="e.g. A7K9"
+                value={voucherCode}
+                onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
+                className={`w-full h-11 px-3.5 rounded-control bg-admin-control border font-mono text-base tracking-[0.18em] uppercase text-admin-text placeholder:text-admin-text-muted placeholder:tracking-normal placeholder:normal-case focus:outline-none transition-colors ${
+                  voucherError
+                    ? "border-admin-danger"
+                    : "border-admin-border focus:border-admin-accent"
+                }`}
+              />
+            </div>
+
+            {voucherError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 px-3 py-2.5 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs text-admin-danger"
+              >
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{voucherError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={voucherSubmitting}
+              className="w-full h-10 rounded-control bg-admin-accent text-admin-accent-on text-sm font-medium hover:opacity-90 disabled:opacity-40 transition-opacity flex items-center justify-center gap-2"
+            >
+              {voucherSubmitting && (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              )}
+              <span>{voucherSubmitting ? "Connecting…" : "Connect"}</span>
+            </button>
+          </form>
         ) : displayedPlans.length === 0 ? (
           <div className="py-10 px-5 rounded-[10px] bg-admin-surface border border-admin-border text-center space-y-3">
             <p className="text-xs text-admin-text-secondary">
