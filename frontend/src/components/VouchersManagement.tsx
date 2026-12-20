@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Plus,
   RefreshCw,
   Copy,
   Printer,
+  QrCode,
   Ticket,
   Layers,
   X,
@@ -14,10 +15,10 @@ import {
   Search,
   Trash2,
   MessageSquare,
-} from 'lucide-react'
-import toast from 'react-hot-toast'
-import { useRuntime } from '../runtime'
-import { getErrorMessage } from '../modules/http'
+} from "lucide-react";
+import toast from "react-hot-toast";
+import { useRuntime } from "../runtime";
+import { getErrorMessage } from "../modules/http";
 import type {
   GeneratedVoucherBatchResponse,
   Plan,
@@ -27,23 +28,25 @@ import type {
   VoucherEffectiveStatus,
   VoucherStockByPlanItem,
   VoucherSummaryKPIs,
-} from '../types'
+} from "../types";
+import VoucherQrModal from "./VoucherQrModal";
+import VoucherPrintStudioModal from "./VoucherPrintStudioModal";
 
 const ELEVATED_CARD =
-  'bg-admin-surface border border-admin-border rounded-[10px] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
+  "bg-admin-surface border border-admin-border rounded-[10px] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]";
 
-const QUANTITY_PRESETS = [10, 25, 50, 100]
+const QUANTITY_PRESETS = [10, 25, 50, 100];
 
-type ActiveTab = 'all' | 'batches'
-type StatusFilter = 'ALL' | 'UNUSED' | 'USED' | 'EXPIRED'
-type SortOrder = 'newest' | 'oldest' | 'code_asc'
+type ActiveTab = "all" | "batches";
+type StatusFilter = "ALL" | "UNUSED" | "USED" | "EXPIRED";
+type SortOrder = "newest" | "oldest" | "code_asc";
 
 const STATUS_PILLS: Array<{ value: StatusFilter; label: string }> = [
-  { value: 'ALL', label: 'All' },
-  { value: 'UNUSED', label: 'Unused' },
-  { value: 'USED', label: 'Used' },
-  { value: 'EXPIRED', label: 'Expired' },
-]
+  { value: "ALL", label: "All" },
+  { value: "UNUSED", label: "Unused" },
+  { value: "USED", label: "Used" },
+  { value: "EXPIRED", label: "Expired" },
+];
 
 const EMPTY_SUMMARY: VoucherSummaryKPIs = {
   totalGenerated: 0,
@@ -53,23 +56,23 @@ const EMPTY_SUMMARY: VoucherSummaryKPIs = {
   redeemedCount: 0,
   redeemedPercentage: 0,
   soldValue: 0,
-}
+};
 
 function formatCurrency(amount: number): string {
-  return `₦${amount.toLocaleString()}`
+  return `₦${amount.toLocaleString()}`;
 }
 
 function formatDateTime(value: string | null | undefined): string {
-  if (!value) return 'Never'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '—'
+  if (!value) return "Never";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
   return date.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function buildShareMessage(
@@ -80,117 +83,136 @@ function buildShareMessage(
   const header =
     vouchers.length === 1
       ? `WiFi Voucher (${planName} · ${routerName}):`
-      : `WiFi Vouchers (${planName} · ${routerName}, ${vouchers.length} codes):`
-  const codes = vouchers.map((v) => v.code).join('\n')
-  return `${header}\n${codes}`
+      : `WiFi Vouchers (${planName} · ${routerName}, ${vouchers.length} codes):`;
+  const codes = vouchers.map((v) => v.code).join("\n");
+  return `${header}\n${codes}`;
 }
 
 function StatusBadge({ status }: { status: VoucherEffectiveStatus }) {
-  if (status === 'UNUSED') {
+  if (status === "UNUSED") {
     return (
       <span className="inline-flex items-center px-2 py-0.5 rounded-badge text-[11px] font-mono uppercase tracking-[0.05em] bg-admin-accent/15 text-admin-text border border-admin-accent/30">
         Unused
       </span>
-    )
+    );
   }
-  if (status === 'REDEEMED') {
+  if (status === "REDEEMED") {
     return (
       <span className="inline-flex items-center px-2 py-0.5 rounded-badge text-[11px] font-mono uppercase tracking-[0.05em] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
         Redeemed
       </span>
-    )
+    );
   }
   return (
     <span className="inline-flex items-center px-2 py-0.5 rounded-badge text-[11px] font-mono uppercase tracking-[0.05em] bg-admin-warning-bg text-admin-warning border border-admin-warning/30">
       Expired
     </span>
-  )
+  );
 }
 
 function buildBulkShareMessage(vouchers: Voucher[]): string {
-  if (vouchers.length === 0) return ''
-  const firstPlan = vouchers[0].plan?.name ?? 'WiFi'
-  const firstRouter = vouchers[0].router?.name ?? 'Hotspot'
+  if (vouchers.length === 0) return "";
+  const firstPlan = vouchers[0].plan?.name ?? "WiFi";
+  const firstRouter = vouchers[0].router?.name ?? "Hotspot";
   const allSame = vouchers.every(
     (v) =>
-      (v.plan?.name ?? 'WiFi') === firstPlan &&
-      (v.router?.name ?? 'Hotspot') === firstRouter
-  )
+      (v.plan?.name ?? "WiFi") === firstPlan &&
+      (v.router?.name ?? "Hotspot") === firstRouter
+  );
   if (allSame) {
-    return buildShareMessage(firstPlan, firstRouter, vouchers)
+    return buildShareMessage(firstPlan, firstRouter, vouchers);
   }
   const lines = vouchers.map(
     (v) =>
-      `${v.code} (${v.plan?.name ?? 'WiFi'}${v.router?.name ? ` · ${v.router.name}` : ''})`
-  )
-  return `WiFi Vouchers (${vouchers.length} codes):\n${lines.join('\n')}`
+      `${v.code} (${v.plan?.name ?? "WiFi"}${v.router?.name ? ` · ${v.router.name}` : ""})`
+  );
+  return `WiFi Vouchers (${vouchers.length} codes):\n${lines.join("\n")}`;
 }
 
 type DeleteConfirmationState =
-  | { kind: 'single'; voucher: Voucher }
-  | { kind: 'bulk'; vouchers: Voucher[] }
-  | { kind: 'batch'; batch: VoucherBatch }
-  | null
+  | { kind: "single"; voucher: Voucher }
+  | { kind: "bulk"; vouchers: Voucher[] }
+  | { kind: "batch"; batch: VoucherBatch }
+  | null;
 
 interface VouchersManagementProps {
-  onPrintBatch?: (result: GeneratedVoucherBatchResponse) => void
-  onPrintVouchers?: (vouchers: Voucher[]) => void
+  onPrintBatch?: (result: GeneratedVoucherBatchResponse) => void;
+  onPrintVouchers?: (vouchers: Voucher[]) => void;
+  operatorName?: string;
+  operatorSlug?: string;
 }
 
 const VouchersManagement: React.FC<VouchersManagementProps> = ({
   onPrintBatch,
   onPrintVouchers,
+  operatorName,
+  operatorSlug,
 }) => {
-  const { adminEndpoints } = useRuntime()
+  const { adminAuth, adminEndpoints } = useRuntime();
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('all')
-  const [vouchers, setVouchers] = useState<Voucher[]>([])
-  const [summary, setSummary] = useState<VoucherSummaryKPIs>(EMPTY_SUMMARY)
-  const [stockByPlan, setStockByPlan] = useState<VoucherStockByPlanItem[]>([])
-  const [batches, setBatches] = useState<VoucherBatch[]>([])
-  const [plans, setPlans] = useState<Plan[]>([])
-  const [routers, setRouters] = useState<Router[]>([])
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL')
-  const [planFilterId, setPlanFilterId] = useState('')
-  const [batchFilterId, setBatchFilterId] = useState<string | null>(null)
-  const [sortOrder, setSortOrder] = useState<SortOrder>('newest')
-  const [searchInput, setSearchInput] = useState('')
+  const [activeTab, setActiveTab] = useState<ActiveTab>("all");
+  const [vouchers, setVouchers] = useState<Voucher[]>([]);
+  const [summary, setSummary] = useState<VoucherSummaryKPIs>(EMPTY_SUMMARY);
+  const [stockByPlan, setStockByPlan] = useState<VoucherStockByPlanItem[]>([]);
+  const [batches, setBatches] = useState<VoucherBatch[]>([]);
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [routers, setRouters] = useState<Router[]>([]);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [planFilterId, setPlanFilterId] = useState("");
+  const [batchFilterId, setBatchFilterId] = useState<string | null>(null);
+  const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
+  const [searchInput, setSearchInput] = useState("");
 
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const [wizardOpen, setWizardOpen] = useState(false)
-  const [wizardStep, setWizardStep] = useState<1 | 2>(1)
-  const [selectedPlanId, setSelectedPlanId] = useState('')
-  const [selectedRouterId, setSelectedRouterId] = useState('')
-  const [quantityInput, setQuantityInput] = useState('10')
-  const [expiresAtInput, setExpiresAtInput] = useState('')
-  const [generating, setGenerating] = useState(false)
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardStep, setWizardStep] = useState<1 | 2>(1);
+  const [selectedPlanId, setSelectedPlanId] = useState("");
+  const [selectedRouterId, setSelectedRouterId] = useState("");
+  const [quantityInput, setQuantityInput] = useState("10");
+  const [expiresAtInput, setExpiresAtInput] = useState("");
+  const [generating, setGenerating] = useState(false);
 
   const [lastGenerated, setLastGenerated] =
-    useState<GeneratedVoucherBatchResponse | null>(null)
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
+    useState<GeneratedVoucherBatchResponse | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] =
-    useState<DeleteConfirmationState>(null)
-  const [deleting, setDeleting] = useState(false)
+    useState<DeleteConfirmationState>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [fetchedOperatorSlug, setFetchedOperatorSlug] = useState<
+    string | undefined
+  >(undefined);
+  const [qrVoucher, setQrVoucher] = useState<Voucher | null>(null);
+  const [printStudioState, setPrintStudioState] = useState<{
+    vouchers: Voucher[];
+    title?: string;
+  } | null>(null);
+  const [printingBatchId, setPrintingBatchId] = useState<string | null>(null);
+
+  const resolvedOperatorName =
+    operatorName?.trim() ||
+    adminAuth.getSnapshot().user?.operatorName?.trim() ||
+    "MAJAL WiFi";
+  const resolvedOperatorSlug = operatorSlug?.trim() || fetchedOperatorSlug;
 
   const activePlans = useMemo(
     () => plans.filter((plan) => plan.isActive),
     [plans]
-  )
+  );
   const activeRouters = useMemo(
     () => routers.filter((router) => router.isActive),
     [routers]
-  )
+  );
 
   const selectedPlan = useMemo(
     () => activePlans.find((p) => p.id === selectedPlanId) ?? null,
     [activePlans, selectedPlanId]
-  )
+  );
 
   const inheritedRouter = useMemo(() => {
-    if (!selectedPlan?.routerId) return null
+    if (!selectedPlan?.routerId) return null;
     return (
       activeRouters.find((r) => r.id === selectedPlan.routerId) ??
       (selectedPlan.router
@@ -200,41 +222,41 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             location: selectedPlan.router.location,
           }
         : null)
-    )
-  }, [selectedPlan, activeRouters])
+    );
+  }, [selectedPlan, activeRouters]);
 
   const loadData = useCallback(
     async (isRefresh = false) => {
       try {
         if (isRefresh) {
-          setRefreshing(true)
+          setRefreshing(true);
         } else {
-          setLoading(true)
+          setLoading(true);
         }
-        setErrorMessage(null)
+        setErrorMessage(null);
         const queryParams: {
-          status?: string
-          planId?: string
-          batchId?: string
-          search?: string
-          sort?: string
-        } = {}
-        if (statusFilter !== 'ALL') {
-          queryParams.status = statusFilter
+          status?: string;
+          planId?: string;
+          batchId?: string;
+          search?: string;
+          sort?: string;
+        } = {};
+        if (statusFilter !== "ALL") {
+          queryParams.status = statusFilter;
         }
         if (planFilterId) {
-          queryParams.planId = planFilterId
+          queryParams.planId = planFilterId;
         }
         if (batchFilterId) {
-          queryParams.batchId = batchFilterId
+          queryParams.batchId = batchFilterId;
         }
-        if (searchInput.trim() !== '') {
-          queryParams.search = searchInput.trim()
+        if (searchInput.trim() !== "") {
+          queryParams.search = searchInput.trim();
         }
-        if (sortOrder !== 'newest') {
-          queryParams.sort = sortOrder
+        if (sortOrder !== "newest") {
+          queryParams.sort = sortOrder;
         }
-        const [vouchersRes, batchesRes, plansRes, routersRes] =
+        const [vouchersRes, batchesRes, plansRes, routersRes, onboardingRes] =
           await Promise.all([
             adminEndpoints.getVouchers(
               Object.keys(queryParams).length > 0 ? queryParams : undefined
@@ -242,24 +264,29 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             adminEndpoints.getVoucherBatches(),
             adminEndpoints.getPlans(),
             adminEndpoints.getRouters(),
-          ])
-        setVouchers(vouchersRes.vouchers)
+            adminEndpoints.getOnboardingStatus?.().catch(() => null) ??
+              Promise.resolve(null),
+          ]);
+        setVouchers(vouchersRes.vouchers);
         setSelectedIds((prev) => {
-          const validIds = new Set(vouchersRes.vouchers.map((v) => v.id))
-          return prev.filter((id) => validIds.has(id))
-        })
-        setSummary(vouchersRes.summary ?? EMPTY_SUMMARY)
-        setStockByPlan(vouchersRes.stockByPlan ?? [])
-        setBatches(batchesRes)
-        setPlans(plansRes)
-        setRouters(routersRes)
+          const validIds = new Set(vouchersRes.vouchers.map((v) => v.id));
+          return prev.filter((id) => validIds.has(id));
+        });
+        setSummary(vouchersRes.summary ?? EMPTY_SUMMARY);
+        setStockByPlan(vouchersRes.stockByPlan ?? []);
+        setBatches(batchesRes);
+        setPlans(plansRes);
+        setRouters(routersRes);
+        if (onboardingRes?.operatorSlug) {
+          setFetchedOperatorSlug(onboardingRes.operatorSlug);
+        }
       } catch (error: unknown) {
-        const message = getErrorMessage(error, 'Failed to load vouchers')
-        setErrorMessage(message)
-        toast.error(message)
+        const message = getErrorMessage(error, "Failed to load vouchers");
+        setErrorMessage(message);
+        toast.error(message);
       } finally {
-        setLoading(false)
-        setRefreshing(false)
+        setLoading(false);
+        setRefreshing(false);
       }
     },
     [
@@ -270,227 +297,257 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
       searchInput,
       sortOrder,
     ]
-  )
+  );
 
   useEffect(() => {
-    void loadData(false)
-  }, [loadData])
+    void loadData(false);
+  }, [loadData]);
 
   const openWizard = () => {
-    const defaultPlan = activePlans[0]
-    setSelectedPlanId(defaultPlan?.id ?? '')
-    setSelectedRouterId(
-      defaultPlan?.routerId ?? activeRouters[0]?.id ?? ''
-    )
-    setQuantityInput('10')
-    setExpiresAtInput('')
-    setWizardStep(1)
-    setWizardOpen(true)
-  }
+    const defaultPlan = activePlans[0];
+    setSelectedPlanId(defaultPlan?.id ?? "");
+    setSelectedRouterId(defaultPlan?.routerId ?? activeRouters[0]?.id ?? "");
+    setQuantityInput("10");
+    setExpiresAtInput("");
+    setWizardStep(1);
+    setWizardOpen(true);
+  };
 
   const handlePlanChange = (planId: string) => {
-    setSelectedPlanId(planId)
-    const plan = activePlans.find((p) => p.id === planId)
+    setSelectedPlanId(planId);
+    const plan = activePlans.find((p) => p.id === planId);
     if (plan?.routerId) {
-      setSelectedRouterId(plan.routerId)
+      setSelectedRouterId(plan.routerId);
     } else {
-      setSelectedRouterId((prev) => prev || activeRouters[0]?.id || '')
+      setSelectedRouterId((prev) => prev || activeRouters[0]?.id || "");
     }
-  }
+  };
 
-  const parsedQuantity = Number(quantityInput)
+  const parsedQuantity = Number(quantityInput);
   const quantityValid =
     Number.isInteger(parsedQuantity) &&
     parsedQuantity >= 1 &&
-    parsedQuantity <= 1000
+    parsedQuantity <= 1000;
 
-  const effectiveWizardRouterId = selectedPlan?.routerId || selectedRouterId
-  const canProceedToStep2 = Boolean(selectedPlanId && effectiveWizardRouterId)
+  const effectiveWizardRouterId = selectedPlan?.routerId || selectedRouterId;
+  const canProceedToStep2 = Boolean(selectedPlanId && effectiveWizardRouterId);
 
   const handleGenerate = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (!canProceedToStep2 || !quantityValid) return
+    event.preventDefault();
+    if (!canProceedToStep2 || !quantityValid) return;
 
     try {
-      setGenerating(true)
+      setGenerating(true);
       const expiresAtIso = expiresAtInput
         ? new Date(expiresAtInput).toISOString()
-        : null
+        : null;
       const result = await adminEndpoints.generateVoucherBatch({
         planId: selectedPlanId,
         routerId: effectiveWizardRouterId,
         quantity: parsedQuantity,
         expiresAt: expiresAtIso,
-      })
-      setLastGenerated(result)
-      setWizardOpen(false)
+      });
+      setLastGenerated(result);
+      setWizardOpen(false);
       toast.success(
-        `Generated ${result.vouchers.length} voucher${result.vouchers.length === 1 ? '' : 's'}`
-      )
-      await loadData(true)
+        `Generated ${result.vouchers.length} voucher${result.vouchers.length === 1 ? "" : "s"}`
+      );
+      await loadData(true);
     } catch (error: unknown) {
-      toast.error(getErrorMessage(error, 'Failed to generate voucher batch'))
+      toast.error(getErrorMessage(error, "Failed to generate voucher batch"));
     } finally {
-      setGenerating(false)
+      setGenerating(false);
     }
-  }
+  };
 
   const copyText = async (text: string, successMessage: string) => {
     try {
-      await navigator.clipboard.writeText(text)
-      toast.success(successMessage)
+      await navigator.clipboard.writeText(text);
+      toast.success(successMessage);
     } catch {
-      toast.error('Clipboard access unavailable')
+      toast.error("Clipboard access unavailable");
     }
-  }
+  };
 
   const handleCopyGeneratedMessage = async () => {
-    if (!lastGenerated) return
+    if (!lastGenerated) return;
     const message = buildShareMessage(
       lastGenerated.batch.plan.name,
       lastGenerated.batch.router.name,
       lastGenerated.vouchers
-    )
-    await copyText(message, 'Voucher message copied to clipboard')
-  }
+    );
+    await copyText(message, "Voucher message copied to clipboard");
+  };
+
+  const openPrintStudio = (targetVouchers: Voucher[], title?: string) => {
+    setPrintStudioState({ vouchers: targetVouchers, title });
+  };
 
   const handlePrintGenerated = () => {
-    if (!lastGenerated) return
+    if (!lastGenerated) return;
     if (onPrintBatch) {
-      onPrintBatch(lastGenerated)
-      return
+      onPrintBatch(lastGenerated);
+      return;
     }
-    toast.success('Print Studio will open here once enabled')
-  }
+    openPrintStudio(lastGenerated.vouchers, lastGenerated.batch.plan.name);
+  };
+
+  const handlePrintBatchUnused = async (batch: VoucherBatch) => {
+    try {
+      setPrintingBatchId(batch.id);
+      const response = await adminEndpoints.getVouchers({
+        batchId: batch.id,
+        status: "UNUSED",
+        limit: 1000,
+      });
+      const unused = response.vouchers.filter(
+        (voucher) => voucher.effectiveStatus === "UNUSED"
+      );
+      openPrintStudio(unused, batch.plan?.name);
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, "Failed to load batch vouchers"));
+    } finally {
+      setPrintingBatchId(null);
+    }
+  };
 
   const handleViewBatchCodes = (batchId: string) => {
-    setBatchFilterId(batchId)
-    setActiveTab('all')
-  }
+    setBatchFilterId(batchId);
+    setActiveTab("all");
+  };
 
   const clearBatchFilter = () => {
-    setBatchFilterId(null)
-  }
+    setBatchFilterId(null);
+  };
 
   const handleStockPlanClick = (targetPlanId: string) => {
-    setPlanFilterId((prev) => (prev === targetPlanId ? '' : targetPlanId))
-    setActiveTab('all')
-  }
+    setPlanFilterId((prev) => (prev === targetPlanId ? "" : targetPlanId));
+    setActiveTab("all");
+  };
 
   const hasActiveFilters = Boolean(
-    statusFilter !== 'ALL' ||
-      planFilterId ||
-      batchFilterId ||
-      searchInput.trim() !== ''
-  )
+    statusFilter !== "ALL" ||
+    planFilterId ||
+    batchFilterId ||
+    searchInput.trim() !== ""
+  );
 
   const clearAllFilters = () => {
-    setStatusFilter('ALL')
-    setPlanFilterId('')
-    setBatchFilterId(null)
-    setSearchInput('')
-    setSortOrder('newest')
-  }
+    setStatusFilter("ALL");
+    setPlanFilterId("");
+    setBatchFilterId(null);
+    setSearchInput("");
+    setSortOrder("newest");
+  };
 
   const selectedVouchers = useMemo(() => {
-    const idSet = new Set(selectedIds)
-    return vouchers.filter((v) => idSet.has(v.id))
-  }, [vouchers, selectedIds])
+    const idSet = new Set(selectedIds);
+    return vouchers.filter((v) => idSet.has(v.id));
+  }, [vouchers, selectedIds]);
 
   const selectedUnusedVouchers = useMemo(
-    () => selectedVouchers.filter((v) => v.status !== 'REDEEMED'),
+    () => selectedVouchers.filter((v) => v.status !== "REDEEMED"),
     [selectedVouchers]
-  )
+  );
+
+  const selectedPrintableVouchers = useMemo(
+    () => selectedVouchers.filter((v) => v.effectiveStatus === "UNUSED"),
+    [selectedVouchers]
+  );
 
   const allVisibleSelected =
-    vouchers.length > 0 && selectedIds.length === vouchers.length
+    vouchers.length > 0 && selectedIds.length === vouchers.length;
 
   const toggleSelectAll = () => {
     if (allVisibleSelected) {
-      setSelectedIds([])
+      setSelectedIds([]);
     } else {
-      setSelectedIds(vouchers.map((v) => v.id))
+      setSelectedIds(vouchers.map((v) => v.id));
     }
-  }
+  };
 
   const toggleSelectVoucher = (voucherId: string) => {
     setSelectedIds((prev) =>
       prev.includes(voucherId)
         ? prev.filter((id) => id !== voucherId)
         : [...prev, voucherId]
-    )
-  }
+    );
+  };
 
   const handleCopyRowMessage = async (voucher: Voucher) => {
     const message = buildShareMessage(
-      voucher.plan?.name ?? 'WiFi',
-      voucher.router?.name ?? 'Hotspot',
+      voucher.plan?.name ?? "WiFi",
+      voucher.router?.name ?? "Hotspot",
       [voucher]
-    )
-    await copyText(message, `Copied message for ${voucher.code}`)
-  }
+    );
+    await copyText(message, `Copied message for ${voucher.code}`);
+  };
 
   const handleBulkCopyCodes = async () => {
-    if (selectedVouchers.length === 0) return
+    if (selectedVouchers.length === 0) return;
     await copyText(
-      selectedVouchers.map((v) => v.code).join('\n'),
-      `Copied ${selectedVouchers.length} code${selectedVouchers.length === 1 ? '' : 's'}`
-    )
-  }
+      selectedVouchers.map((v) => v.code).join("\n"),
+      `Copied ${selectedVouchers.length} code${selectedVouchers.length === 1 ? "" : "s"}`
+    );
+  };
 
   const handleBulkCopyMessage = async () => {
-    if (selectedVouchers.length === 0) return
+    if (selectedVouchers.length === 0) return;
     await copyText(
       buildBulkShareMessage(selectedVouchers),
-      'Selected voucher message copied'
-    )
-  }
+      "Selected voucher message copied"
+    );
+  };
 
   const handleBulkPrint = () => {
-    if (selectedVouchers.length === 0) return
+    if (selectedVouchers.length === 0) return;
     if (onPrintVouchers) {
-      onPrintVouchers(selectedVouchers)
-      return
+      onPrintVouchers(selectedVouchers);
+      return;
     }
-    toast.success('Print Studio will open here once enabled')
-  }
+    if (selectedPrintableVouchers.length === 0) {
+      toast.error("Select at least one unused voucher to print");
+      return;
+    }
+    openPrintStudio(selectedPrintableVouchers, "Selected vouchers");
+  };
 
   const handleConfirmDelete = async () => {
-    if (!confirmDelete) return
+    if (!confirmDelete) return;
     try {
-      setDeleting(true)
-      if (confirmDelete.kind === 'single') {
-        await adminEndpoints.deleteVoucher(confirmDelete.voucher.id)
+      setDeleting(true);
+      if (confirmDelete.kind === "single") {
+        await adminEndpoints.deleteVoucher(confirmDelete.voucher.id);
         setSelectedIds((prev) =>
           prev.filter((id) => id !== confirmDelete.voucher.id)
-        )
-        toast.success(`Deleted voucher ${confirmDelete.voucher.code}`)
-      } else if (confirmDelete.kind === 'bulk') {
-        const ids = confirmDelete.vouchers.map((v) => v.id)
-        const result = await adminEndpoints.bulkDeleteVouchers(ids)
-        setSelectedIds([])
+        );
+        toast.success(`Deleted voucher ${confirmDelete.voucher.code}`);
+      } else if (confirmDelete.kind === "bulk") {
+        const ids = confirmDelete.vouchers.map((v) => v.id);
+        const result = await adminEndpoints.bulkDeleteVouchers(ids);
+        setSelectedIds([]);
         toast.success(
-          `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? '' : 's'}`
-        )
+          `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? "" : "s"}`
+        );
       } else {
         const result = await adminEndpoints.deleteUnusedBatchVouchers(
           confirmDelete.batch.id
-        )
+        );
         if (batchFilterId === confirmDelete.batch.id && result.batchDeleted) {
-          setBatchFilterId(null)
+          setBatchFilterId(null);
         }
         toast.success(
-          `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? '' : 's'}`
-        )
+          `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? "" : "s"}`
+        );
       }
-      setConfirmDelete(null)
-      await loadData(true)
+      setConfirmDelete(null);
+      await loadData(true);
     } catch (error: unknown) {
-      toast.error(getErrorMessage(error, 'Failed to delete voucher'))
+      toast.error(getErrorMessage(error, "Failed to delete voucher"));
     } finally {
-      setDeleting(false)
+      setDeleting(false);
     }
-  }
+  };
 
   return (
     <div className="space-y-6">
@@ -512,7 +569,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-control bg-admin-control border border-admin-border text-[13px] font-medium text-admin-text hover:border-admin-border-strong transition-colors disabled:opacity-50"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`}
+              className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
             />
             <span>Refresh</span>
           </button>
@@ -537,8 +594,8 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             {summary.totalGenerated.toLocaleString()}
           </p>
           <p className="mt-1.5 text-xs text-admin-text-muted tabular-nums">
-            {summary.totalBatches}{' '}
-            {summary.totalBatches === 1 ? 'batch' : 'batches'}
+            {summary.totalBatches}{" "}
+            {summary.totalBatches === 1 ? "batch" : "batches"}
           </p>
         </div>
 
@@ -588,7 +645,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             {planFilterId && (
               <button
                 type="button"
-                onClick={() => setPlanFilterId('')}
+                onClick={() => setPlanFilterId("")}
                 className="text-xs text-admin-accent hover:underline"
               >
                 Show all plans
@@ -597,13 +654,13 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {stockByPlan.map((item) => {
-              const isSelected = planFilterId === item.planId
+              const isSelected = planFilterId === item.planId;
               const unusedPct =
-                item.total > 0 ? (item.unused / item.total) * 100 : 0
+                item.total > 0 ? (item.unused / item.total) * 100 : 0;
               const redeemedPct =
-                item.total > 0 ? (item.redeemed / item.total) * 100 : 0
+                item.total > 0 ? (item.redeemed / item.total) * 100 : 0;
               const expiredPct =
-                item.total > 0 ? (item.expired / item.total) * 100 : 0
+                item.total > 0 ? (item.expired / item.total) * 100 : 0;
               return (
                 <button
                   key={item.planId}
@@ -611,8 +668,8 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                   onClick={() => handleStockPlanClick(item.planId)}
                   className={`text-left p-3.5 rounded-control border transition-colors ${
                     isSelected
-                      ? 'bg-admin-control border-admin-accent'
-                      : 'bg-admin-canvas border-admin-border hover:border-admin-border-strong'
+                      ? "bg-admin-control border-admin-accent"
+                      : "bg-admin-canvas border-admin-border hover:border-admin-border-strong"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -647,11 +704,11 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                     <span>{item.unused} ready</span>
                     <span>
                       {item.redeemed} used
-                      {item.expired > 0 ? ` · ${item.expired} expired` : ''}
+                      {item.expired > 0 ? ` · ${item.expired} expired` : ""}
                     </span>
                   </div>
                 </button>
-              )
+              );
             })}
           </div>
         </div>
@@ -667,18 +724,18 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             <div>
               <p className="text-[13px] font-medium text-admin-text">
                 Generated {lastGenerated.vouchers.length} voucher
-                {lastGenerated.vouchers.length === 1 ? '' : 's'} for{' '}
+                {lastGenerated.vouchers.length === 1 ? "" : "s"} for{" "}
                 {lastGenerated.batch.plan.name}
               </p>
               <p className="text-xs text-admin-text-muted mt-0.5">
-                Router: {lastGenerated.batch.router.name} ·{' '}
+                Router: {lastGenerated.batch.router.name} ·{" "}
                 {lastGenerated.vouchers
                   .slice(0, 6)
                   .map((v) => v.code)
-                  .join(', ')}
+                  .join(", ")}
                 {lastGenerated.vouchers.length > 6
                   ? ` +${lastGenerated.vouchers.length - 6} more`
-                  : ''}
+                  : ""}
               </p>
             </div>
           </div>
@@ -718,11 +775,11 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setActiveTab('all')}
+            onClick={() => setActiveTab("all")}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control text-[13px] font-medium transition-colors ${
-              activeTab === 'all'
-                ? 'bg-admin-surface text-admin-text border border-admin-border-strong'
-                : 'text-admin-text-muted hover:text-admin-text'
+              activeTab === "all"
+                ? "bg-admin-surface text-admin-text border border-admin-border-strong"
+                : "text-admin-text-muted hover:text-admin-text"
             }`}
           >
             <Ticket className="w-3.5 h-3.5" />
@@ -731,11 +788,11 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
 
           <button
             type="button"
-            onClick={() => setActiveTab('batches')}
+            onClick={() => setActiveTab("batches")}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control text-[13px] font-medium transition-colors ${
-              activeTab === 'batches'
-                ? 'bg-admin-surface text-admin-text border border-admin-border-strong'
-                : 'text-admin-text-muted hover:text-admin-text'
+              activeTab === "batches"
+                ? "bg-admin-surface text-admin-text border border-admin-border-strong"
+                : "text-admin-text-muted hover:text-admin-text"
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
@@ -746,9 +803,11 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
           </button>
         </div>
 
-        {batchFilterId && activeTab === 'all' && (
+        {batchFilterId && activeTab === "all" && (
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-badge bg-admin-control border border-admin-border text-xs text-admin-text-secondary">
-            <span className="font-mono">Batch: {batchFilterId.slice(0, 8)}</span>
+            <span className="font-mono">
+              Batch: {batchFilterId.slice(0, 8)}
+            </span>
             <button
               type="button"
               onClick={clearBatchFilter}
@@ -761,7 +820,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
         )}
       </div>
 
-      {activeTab === 'all' && (
+      {activeTab === "all" && (
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
             {STATUS_PILLS.map((pill) => (
@@ -771,8 +830,8 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                 onClick={() => setStatusFilter(pill.value)}
                 className={`px-3 py-1.5 rounded-control text-xs font-medium transition-colors ${
                   statusFilter === pill.value
-                    ? 'bg-admin-accent text-admin-accent-on'
-                    : 'bg-admin-control border border-admin-border text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong'
+                    ? "bg-admin-accent text-admin-accent-on"
+                    : "bg-admin-control border border-admin-border text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong"
                 }`}
               >
                 {pill.label}
@@ -830,7 +889,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
         </div>
       )}
 
-      {activeTab === 'all' && selectedVouchers.length > 0 && (
+      {activeTab === "all" && selectedVouchers.length > 0 && (
         <div
           className={`${ELEVATED_CARD} px-4 py-3 border-admin-accent/40 flex flex-wrap items-center justify-between gap-3`}
         >
@@ -858,8 +917,11 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
 
             <button
               type="button"
+              disabled={
+                !onPrintVouchers && selectedPrintableVouchers.length === 0
+              }
               onClick={handleBulkPrint}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong disabled:opacity-40"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Print</span>
@@ -870,7 +932,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
               disabled={selectedUnusedVouchers.length === 0}
               onClick={() =>
                 setConfirmDelete({
-                  kind: 'bulk',
+                  kind: "bulk",
                   vouchers: selectedUnusedVouchers,
                 })
               }
@@ -913,7 +975,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             Try again
           </button>
         </div>
-      ) : activeTab === 'all' ? (
+      ) : activeTab === "all" ? (
         vouchers.length === 0 ? (
           <div
             className={`${ELEVATED_CARD} p-12 flex flex-col items-center justify-center text-center gap-3`}
@@ -962,12 +1024,12 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                 </thead>
                 <tbody className="divide-y divide-admin-border text-[13px]">
                   {vouchers.map((voucher) => {
-                    const isSelected = selectedIds.includes(voucher.id)
+                    const isSelected = selectedIds.includes(voucher.id);
                     return (
                       <tr
                         key={voucher.id}
                         className={`h-12 hover:bg-admin-control/50 transition-colors ${
-                          isSelected ? 'bg-admin-control/40' : ''
+                          isSelected ? "bg-admin-control/40" : ""
                         }`}
                       >
                         <td className="pl-4 pr-2">
@@ -998,17 +1060,17 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                         <td className="px-4 text-admin-text">
                           {voucher.plan ? (
                             <span>
-                              {voucher.plan.name}{' '}
+                              {voucher.plan.name}{" "}
                               <span className="text-admin-text-muted tabular-nums">
                                 ({formatCurrency(voucher.plan.price)})
                               </span>
                             </span>
                           ) : (
-                            '—'
+                            "—"
                           )}
                         </td>
                         <td className="px-4 text-admin-text-secondary">
-                          {voucher.router?.name ?? '—'}
+                          {voucher.router?.name ?? "—"}
                         </td>
                         <td className="px-4">
                           <StatusBadge status={voucher.effectiveStatus} />
@@ -1021,6 +1083,17 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                         </td>
                         <td className="px-4 text-right">
                           <div className="inline-flex items-center justify-end gap-1">
+                            {voucher.effectiveStatus === "UNUSED" && (
+                              <button
+                                type="button"
+                                onClick={() => setQrVoucher(voucher)}
+                                aria-label={`Show QR for ${voucher.code}`}
+                                title="Show QR code"
+                                className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label={`Copy ${voucher.code} as message`}
@@ -1030,13 +1103,13 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                             >
                               <MessageSquare className="w-3.5 h-3.5" />
                             </button>
-                            {voucher.status !== 'REDEEMED' && (
+                            {voucher.status !== "REDEEMED" && (
                               <button
                                 type="button"
                                 aria-label={`Delete voucher ${voucher.code}`}
                                 title="Delete unused voucher"
                                 onClick={() =>
-                                  setConfirmDelete({ kind: 'single', voucher })
+                                  setConfirmDelete({ kind: "single", voucher })
                                 }
                                 className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-danger hover:bg-admin-danger-bg transition-colors"
                               >
@@ -1046,7 +1119,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                           </div>
                         </td>
                       </tr>
-                    )
+                    );
                   })}
                 </tbody>
               </table>
@@ -1077,10 +1150,10 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2 className="font-display text-[15px] font-semibold text-admin-text">
-                    {batch.plan?.name ?? 'Unknown Plan'}
+                    {batch.plan?.name ?? "Unknown Plan"}
                   </h2>
                   <p className="text-xs text-admin-text-muted mt-0.5">
-                    {batch.router?.name ?? 'Unknown Router'} ·{' '}
+                    {batch.router?.name ?? "Unknown Router"} ·{" "}
                     {formatDateTime(batch.createdAt)}
                   </p>
                 </div>
@@ -1112,13 +1185,26 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                 <span className="text-xs text-admin-text-muted">
                   Expires: {formatDateTime(batch.expiresAt)}
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={
+                      batch.unusedCount === 0 || printingBatchId === batch.id
+                    }
+                    onClick={() => void handlePrintBatchUnused(batch)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors disabled:opacity-50"
+                  >
+                    {printingBatchId === batch.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Printer className="w-3.5 h-3.5" />
+                    )}
+                    <span>Print unused</span>
+                  </button>
                   {batch.unusedCount + batch.expiredCount > 0 && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setConfirmDelete({ kind: 'batch', batch })
-                      }
+                      onClick={() => setConfirmDelete({ kind: "batch", batch })}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs font-medium text-admin-danger hover:border-admin-danger transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1152,8 +1238,8 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                 id="confirm-delete-vouchers-title"
                 className="font-display text-base font-semibold text-admin-text"
               >
-                Delete unused{' '}
-                {confirmDelete.kind === 'single' ? 'voucher' : 'vouchers'}
+                Delete unused{" "}
+                {confirmDelete.kind === "single" ? "voucher" : "vouchers"}
               </h2>
               <button
                 type="button"
@@ -1166,11 +1252,11 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             </div>
             <div className="p-5 space-y-4">
               <p className="text-[13px] text-admin-text-secondary">
-                {confirmDelete.kind === 'single'
+                {confirmDelete.kind === "single"
                   ? `Permanently delete unused voucher ${confirmDelete.voucher.code}? This cannot be undone.`
-                  : confirmDelete.kind === 'bulk'
-                    ? `Permanently delete ${confirmDelete.vouchers.length} selected unused voucher${confirmDelete.vouchers.length === 1 ? '' : 's'}? Redeemed vouchers will not be affected.`
-                    : `Permanently delete all ${confirmDelete.batch.unusedCount + confirmDelete.batch.expiredCount} unused voucher${confirmDelete.batch.unusedCount + confirmDelete.batch.expiredCount === 1 ? '' : 's'} in this ${confirmDelete.batch.plan?.name ?? 'voucher'} batch? Already-redeemed vouchers will remain intact.`}
+                  : confirmDelete.kind === "bulk"
+                    ? `Permanently delete ${confirmDelete.vouchers.length} selected unused voucher${confirmDelete.vouchers.length === 1 ? "" : "s"}? Redeemed vouchers will not be affected.`
+                    : `Permanently delete all ${confirmDelete.batch.unusedCount + confirmDelete.batch.expiredCount} unused voucher${confirmDelete.batch.unusedCount + confirmDelete.batch.expiredCount === 1 ? "" : "s"} in this ${confirmDelete.batch.plan?.name ?? "voucher"} batch? Already-redeemed vouchers will remain intact.`}
               </p>
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-admin-border">
                 <button
@@ -1213,8 +1299,8 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                   Generate vouchers
                 </h2>
                 <p className="text-xs font-mono uppercase tracking-[0.05em] text-admin-text-muted mt-0.5">
-                  Step {wizardStep} of 2 ·{' '}
-                  {wizardStep === 1 ? 'Plan & Router' : 'Quantity & Expiry'}
+                  Step {wizardStep} of 2 ·{" "}
+                  {wizardStep === 1 ? "Plan & Router" : "Quantity & Expiry"}
                 </p>
               </div>
               <button
@@ -1382,8 +1468,8 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       )}
                       <span>
-                        Generate {quantityValid ? parsedQuantity : ''}{' '}
-                        {parsedQuantity === 1 ? 'voucher' : 'vouchers'}
+                        Generate {quantityValid ? parsedQuantity : ""}{" "}
+                        {parsedQuantity === 1 ? "voucher" : "vouchers"}
                       </span>
                     </button>
                   </div>
@@ -1393,8 +1479,27 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
           </div>
         </div>
       )}
-    </div>
-  )
-}
 
-export default VouchersManagement
+      {qrVoucher && (
+        <VoucherQrModal
+          voucher={qrVoucher}
+          operatorName={resolvedOperatorName}
+          operatorSlug={resolvedOperatorSlug}
+          onClose={() => setQrVoucher(null)}
+        />
+      )}
+
+      {printStudioState && (
+        <VoucherPrintStudioModal
+          vouchers={printStudioState.vouchers}
+          title={printStudioState.title}
+          operatorName={resolvedOperatorName}
+          operatorSlug={resolvedOperatorSlug}
+          onClose={() => setPrintStudioState(null)}
+        />
+      )}
+    </div>
+  );
+};
+
+export default VouchersManagement;
