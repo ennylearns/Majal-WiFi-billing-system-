@@ -1,69 +1,69 @@
-import crypto from 'crypto';
-import { PrismaClient, Session, User } from '@prisma/client';
-import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-import { prisma as defaultPrisma } from '../database/db';
-import defaultEmailSender, { EmailSender } from './emailSender';
+import crypto from "crypto";
+import { PrismaClient, Session, User } from "@prisma/client";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { prisma as defaultPrisma } from "../database/db";
+import defaultEmailSender, { EmailSender } from "./emailSender";
 import defaultSubscriptionService, {
   EffectiveSubscriptionStatus,
   SubscriptionService,
-} from './subscriptionService';
+} from "./subscriptionService";
 import defaultSessionService, {
   SessionService,
   UserSessionSummary,
   isValidMac,
   normalizeMac,
-} from './sessionService';
+} from "./sessionService";
 
-const ADMIN_ROLES = ['OPERATOR', 'PLATFORM_ADMIN'];
-const DEFAULT_JWT_EXPIRES_IN = '7d';
+const ADMIN_ROLES = ["OPERATOR", "PLATFORM_ADMIN"];
+const DEFAULT_JWT_EXPIRES_IN = "7d";
 
 export class AuthConfigurationError extends Error {
-  constructor(message = 'JWT_SECRET not configured') {
+  constructor(message = "JWT_SECRET not configured") {
     super(message);
-    this.name = 'AuthConfigurationError';
+    this.name = "AuthConfigurationError";
   }
 }
 
 export class InvalidCredentialsError extends Error {
-  constructor(message = 'Invalid credentials') {
+  constructor(message = "Invalid credentials") {
     super(message);
-    this.name = 'InvalidCredentialsError';
+    this.name = "InvalidCredentialsError";
   }
 }
 
 export class InvalidTokenError extends Error {
-  constructor(message = 'Invalid token') {
+  constructor(message = "Invalid token") {
     super(message);
-    this.name = 'InvalidTokenError';
+    this.name = "InvalidTokenError";
   }
 }
 
 export class InactiveOrMissingUserError extends Error {
-  constructor(message = 'Invalid or inactive user') {
+  constructor(message = "Invalid or inactive user") {
     super(message);
-    this.name = 'InactiveOrMissingUserError';
+    this.name = "InactiveOrMissingUserError";
   }
 }
 
 export class UserNotFoundError extends Error {
-  constructor(message = 'User not found') {
+  constructor(message = "User not found") {
     super(message);
-    this.name = 'UserNotFoundError';
+    this.name = "UserNotFoundError";
   }
 }
 
 export class DuplicateEmailError extends Error {
-  constructor(message = 'Email already registered') {
+  constructor(message = "Email already registered") {
     super(message);
-    this.name = 'DuplicateEmailError';
+    this.name = "DuplicateEmailError";
   }
 }
 
 export class InvalidResetTokenError extends Error {
-  constructor(message = 'Invalid or expired reset token') {
+  constructor(message = "Invalid or expired reset token") {
     super(message);
-    this.name = 'InvalidResetTokenError';
+    this.name = "InvalidResetTokenError";
   }
 }
 
@@ -98,6 +98,7 @@ export interface AdminLoginResult {
     email: string | null;
     role: string;
     operatorId: string | null;
+    operatorName?: string;
     subscriptionStatus?: EffectiveSubscriptionStatus;
   };
   token: string;
@@ -116,6 +117,7 @@ export interface OperatorSignupResult {
     email: string | null;
     role: string;
     operatorId: string;
+    operatorName: string;
   };
   operator: {
     id: string;
@@ -133,6 +135,7 @@ export interface UserProfile {
   phone: string;
   role: string;
   operatorId: string | null;
+  operatorName?: string;
   subscriptionStatus?: EffectiveSubscriptionStatus;
   createdAt: Date;
 }
@@ -196,7 +199,7 @@ const defaultJwtConfigProvider: JwtConfigProvider = () => ({
   jwtSecret: process.env.JWT_SECRET,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN,
   emailSender: defaultEmailSender,
-  frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
+  frontendUrl: process.env.FRONTEND_URL || "http://localhost:3000",
   now: () => new Date(),
 });
 
@@ -206,16 +209,18 @@ const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
 function slugifyBusinessName(name: string): string {
   const normalized = name
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return normalized || 'operator';
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return normalized || "operator";
 }
 
 function hashResetToken(rawToken: string): string {
-  return crypto.createHash('sha256').update(rawToken).digest('hex');
+  return crypto.createHash("sha256").update(rawToken).digest("hex");
 }
 
-const canonicalizeBindingMac = (macAddress: string | null | undefined): string | null => {
+const canonicalizeBindingMac = (
+  macAddress: string | null | undefined
+): string | null => {
   if (!macAddress) return null;
   const trimmed = macAddress.trim();
   if (!trimmed) return null;
@@ -235,8 +240,10 @@ export class UserAuthService {
     this.prisma = prismaClient;
     this.sessionService =
       sessionService ??
-      (prismaClient === defaultPrisma ? defaultSessionService : new SessionService(prismaClient));
-    if (typeof config === 'function') {
+      (prismaClient === defaultPrisma
+        ? defaultSessionService
+        : new SessionService(prismaClient));
+    if (typeof config === "function") {
       this.jwtConfigProvider = config;
     } else if (config) {
       const staticConfig: UserAuthConfig = {
@@ -255,10 +262,10 @@ export class UserAuthService {
   private resolveJwtConfig(): { jwtSecret: string; jwtExpiresIn: string } {
     const resolved = this.jwtConfigProvider();
     if (!resolved.jwtSecret) {
-      throw new AuthConfigurationError('JWT_SECRET not configured');
+      throw new AuthConfigurationError("JWT_SECRET not configured");
     }
     const jwtExpiresIn =
-      resolved.jwtExpiresIn && resolved.jwtExpiresIn.trim() !== ''
+      resolved.jwtExpiresIn && resolved.jwtExpiresIn.trim() !== ""
         ? resolved.jwtExpiresIn
         : DEFAULT_JWT_EXPIRES_IN;
     return {
@@ -267,7 +274,11 @@ export class UserAuthService {
     };
   }
 
-  private issueToken(user: { id: string; role: string; operatorId: string | null }): string {
+  private issueToken(user: {
+    id: string;
+    role: string;
+    operatorId: string | null;
+  }): string {
     const { jwtSecret, jwtExpiresIn } = this.resolveJwtConfig();
     return jwt.sign(
       { userId: user.id, role: user.role, operatorId: user.operatorId },
@@ -283,11 +294,15 @@ export class UserAuthService {
     try {
       decoded = jwt.verify(token, jwtSecret);
     } catch {
-      throw new InvalidTokenError('Invalid token');
+      throw new InvalidTokenError("Invalid token");
     }
 
-    if (!decoded || typeof decoded === 'string' || typeof decoded.userId !== 'string') {
-      throw new InvalidTokenError('Invalid token');
+    if (
+      !decoded ||
+      typeof decoded === "string" ||
+      typeof decoded.userId !== "string"
+    ) {
+      throw new InvalidTokenError("Invalid token");
     }
 
     let user: {
@@ -312,11 +327,11 @@ export class UserAuthService {
         },
       });
     } catch {
-      throw new InvalidTokenError('Invalid token');
+      throw new InvalidTokenError("Invalid token");
     }
 
     if (!user || !user.isActive) {
-      throw new InactiveOrMissingUserError('Invalid or inactive user');
+      throw new InactiveOrMissingUserError("Invalid or inactive user");
     }
 
     return {
@@ -328,19 +343,52 @@ export class UserAuthService {
     };
   }
 
+  private async resolveOperatorContext(
+    operatorId: string | null | undefined
+  ): Promise<{
+    operatorName?: string;
+    subscriptionStatus?: EffectiveSubscriptionStatus;
+  }> {
+    if (!operatorId) {
+      return {};
+    }
+    const subService =
+      this.prisma === defaultPrisma
+        ? defaultSubscriptionService
+        : new SubscriptionService(this.prisma);
+    const [operator, subscriptionStatus] = await Promise.all([
+      this.prisma.operator
+        .findUnique({
+          where: { id: operatorId },
+          select: { name: true },
+        })
+        .catch(() => null),
+      subService.getEffectiveStatus(operatorId).catch(() => undefined),
+    ]);
+    return {
+      ...(operator?.name ? { operatorName: operator.name } : {}),
+      ...(subscriptionStatus ? { subscriptionStatus } : {}),
+    };
+  }
+
   async adminLogin(input: AdminLoginInput): Promise<AdminLoginResult> {
     const normalizedEmail = input.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({
       where: { email: normalizedEmail },
     });
 
-    if (!user || !user.password || !ADMIN_ROLES.includes(user.role) || !user.isActive) {
-      throw new InvalidCredentialsError('Invalid credentials');
+    if (
+      !user ||
+      !user.password ||
+      !ADMIN_ROLES.includes(user.role) ||
+      !user.isActive
+    ) {
+      throw new InvalidCredentialsError("Invalid credentials");
     }
 
     const isValidPassword = await bcrypt.compare(input.password, user.password);
     if (!isValidPassword) {
-      throw new InvalidCredentialsError('Invalid credentials');
+      throw new InvalidCredentialsError("Invalid credentials");
     }
 
     const token = this.issueToken({
@@ -349,14 +397,7 @@ export class UserAuthService {
       operatorId: user.operatorId ?? null,
     });
 
-    let subscriptionStatus: EffectiveSubscriptionStatus | undefined;
-    if (user.operatorId) {
-      const subService =
-        this.prisma === defaultPrisma
-          ? defaultSubscriptionService
-          : new SubscriptionService(this.prisma);
-      subscriptionStatus = await subService.getEffectiveStatus(user.operatorId).catch(() => undefined);
-    }
+    const operatorContext = await this.resolveOperatorContext(user.operatorId);
 
     return {
       user: {
@@ -364,7 +405,7 @@ export class UserAuthService {
         email: user.email,
         role: user.role,
         operatorId: user.operatorId ?? null,
-        ...(subscriptionStatus ? { subscriptionStatus } : {}),
+        ...operatorContext,
       },
       token,
     };
@@ -386,18 +427,11 @@ export class UserAuthService {
       return null;
     }
 
-    let subscriptionStatus: EffectiveSubscriptionStatus | undefined;
-    if (user.operatorId) {
-      const subService =
-        this.prisma === defaultPrisma
-          ? defaultSubscriptionService
-          : new SubscriptionService(this.prisma);
-      subscriptionStatus = await subService.getEffectiveStatus(user.operatorId).catch(() => undefined);
-    }
+    const operatorContext = await this.resolveOperatorContext(user.operatorId);
 
     return {
       ...user,
-      ...(subscriptionStatus ? { subscriptionStatus } : {}),
+      ...operatorContext,
     };
   }
 
@@ -407,7 +441,9 @@ export class UserAuthService {
         ? Math.floor(input.page)
         : 1;
     const limit =
-      input.limit !== undefined && Number.isFinite(input.limit) && input.limit > 0
+      input.limit !== undefined &&
+      Number.isFinite(input.limit) &&
+      input.limit > 0
         ? Math.floor(input.limit)
         : 20;
     const skip = (page - 1) * limit;
@@ -419,8 +455,8 @@ export class UserAuthService {
     }
     if (search) {
       where.OR = [
-        { phone: { contains: search, mode: 'insensitive' as const } },
-        { email: { contains: search, mode: 'insensitive' as const } },
+        { phone: { contains: search, mode: "insensitive" as const } },
+        { email: { contains: search, mode: "insensitive" as const } },
       ];
     }
 
@@ -429,10 +465,10 @@ export class UserAuthService {
         where,
         skip,
         take: limit,
-        orderBy: { createdAt: 'desc' },
+        orderBy: { createdAt: "desc" },
         include: {
           sessions: {
-            where: { status: 'ACTIVE' },
+            where: { status: "ACTIVE" },
             take: 1,
           },
           _count: {
@@ -460,12 +496,15 @@ export class UserAuthService {
   private async requireUser(userId: string, operatorId?: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user || (operatorId && user.operatorId !== operatorId)) {
-      throw new UserNotFoundError('User not found');
+      throw new UserNotFoundError("User not found");
     }
     return user;
   }
 
-  async listUserSessions(userId: string, operatorId?: string): Promise<UserSessionSummary[]> {
+  async listUserSessions(
+    userId: string,
+    operatorId?: string
+  ): Promise<UserSessionSummary[]> {
     await this.requireUser(userId, operatorId);
     return this.sessionService.listUserSessions(userId);
   }
@@ -475,11 +514,15 @@ export class UserAuthService {
     operatorId?: string
   ): Promise<TerminateUserSessionsResult> {
     await this.requireUser(userId, operatorId);
-    const terminatedCount = await this.sessionService.terminateActiveSessions(userId);
+    const terminatedCount =
+      await this.sessionService.terminateActiveSessions(userId);
     return { terminatedCount };
   }
 
-  async toggleUserActive(userId: string, operatorId?: string): Promise<ToggleUserActiveResult> {
+  async toggleUserActive(
+    userId: string,
+    operatorId?: string
+  ): Promise<ToggleUserActiveResult> {
     const user = await this.requireUser(userId, operatorId);
     const nextIsActive = !user.isActive;
 
@@ -507,7 +550,9 @@ export class UserAuthService {
     if (!mac) return;
 
     const existing = macMap.get(mac);
-    const sessionTime = source.hasSessionMetadata ? source.seenAt.getTime() : -Infinity;
+    const sessionTime = source.hasSessionMetadata
+      ? source.seenAt.getTime()
+      : -Infinity;
 
     if (!existing) {
       macMap.set(mac, {
@@ -533,21 +578,26 @@ export class UserAuthService {
 
     if (sessionTime >= existing.latestSessionTime) {
       existing.latestSessionTime = sessionTime;
-      existing.binding.ipAddress = source.ipAddress ?? existing.binding.ipAddress;
+      existing.binding.ipAddress =
+        source.ipAddress ?? existing.binding.ipAddress;
       existing.binding.routerId = source.routerId ?? existing.binding.routerId;
     } else {
-      existing.binding.ipAddress = existing.binding.ipAddress ?? source.ipAddress;
+      existing.binding.ipAddress =
+        existing.binding.ipAddress ?? source.ipAddress;
       existing.binding.routerId = existing.binding.routerId ?? source.routerId;
     }
   }
 
-  async getUserMacBindings(userId: string, operatorId?: string): Promise<MacBinding[]> {
+  async getUserMacBindings(
+    userId: string,
+    operatorId?: string
+  ): Promise<MacBinding[]> {
     await this.requireUser(userId, operatorId);
 
     const [sessions, payments] = await Promise.all([
       this.prisma.session.findMany({
         where: { userId, macAddress: { not: null } },
-        orderBy: { startTime: 'desc' },
+        orderBy: { startTime: "desc" },
         select: {
           macAddress: true,
           startTime: true,
@@ -557,7 +607,7 @@ export class UserAuthService {
       }),
       this.prisma.payment.findMany({
         where: { userId, macAddress: { not: null } },
-        orderBy: { createdAt: 'desc' },
+        orderBy: { createdAt: "desc" },
         select: {
           macAddress: true,
           createdAt: true,
@@ -600,14 +650,15 @@ export class UserAuthService {
   }
 
   private getFrontendUrl(): string {
-    return (this.jwtConfigProvider().frontendUrl || process.env.FRONTEND_URL || 'http://localhost:3000').replace(
-      /\/+$/,
-      ''
-    );
+    return (
+      this.jwtConfigProvider().frontendUrl ||
+      process.env.FRONTEND_URL ||
+      "http://localhost:3000"
+    ).replace(/\/+$/, "");
   }
 
   private async generateUniqueOperatorSlug(
-    tx: Pick<PrismaClient, 'operator'>,
+    tx: Pick<PrismaClient, "operator">,
     businessName: string
   ): Promise<string> {
     const baseSlug = slugifyBusinessName(businessName);
@@ -625,7 +676,9 @@ export class UserAuthService {
     }
   }
 
-  async operatorSignup(input: OperatorSignupInput): Promise<OperatorSignupResult> {
+  async operatorSignup(
+    input: OperatorSignupInput
+  ): Promise<OperatorSignupResult> {
     const email = input.email.trim().toLowerCase();
     const businessName = input.businessName.trim();
     const phone = input.phone.trim();
@@ -635,11 +688,13 @@ export class UserAuthService {
       select: { id: true },
     });
     if (existingUser) {
-      throw new DuplicateEmailError('Email already registered');
+      throw new DuplicateEmailError("Email already registered");
     }
 
     const now = this.getCurrentDate();
-    const trialEndsAt = new Date(now.getTime() + TRIAL_DURATION_DAYS * 24 * 60 * 60 * 1000);
+    const trialEndsAt = new Date(
+      now.getTime() + TRIAL_DURATION_DAYS * 24 * 60 * 60 * 1000
+    );
     const passwordHash = await bcrypt.hash(input.password, 10);
 
     const { operator, user } = await this.prisma.$transaction(async (tx) => {
@@ -649,7 +704,7 @@ export class UserAuthService {
           name: businessName,
           slug,
           supportPhone: phone,
-          subscriptionStatus: 'TRIAL',
+          subscriptionStatus: "TRIAL",
           trialEndsAt,
           maxRouters: 5,
           billingExempt: false,
@@ -661,7 +716,7 @@ export class UserAuthService {
           email,
           phone,
           password: passwordHash,
-          role: 'OPERATOR',
+          role: "OPERATOR",
           isActive: true,
         },
       });
@@ -680,6 +735,7 @@ export class UserAuthService {
         email: user.email,
         role: user.role,
         operatorId: operator.id,
+        operatorName: operator.name,
       },
       operator: {
         id: operator.id,
@@ -708,7 +764,7 @@ export class UserAuthService {
       return;
     }
 
-    const rawToken = crypto.randomBytes(32).toString('hex');
+    const rawToken = crypto.randomBytes(32).toString("hex");
     const tokenHash = hashResetToken(rawToken);
     const now = this.getCurrentDate();
     const expiresAt = new Date(now.getTime() + PASSWORD_RESET_TTL_MS);
@@ -725,7 +781,7 @@ export class UserAuthService {
     const emailSender = this.getEmailSender();
     await emailSender.sendEmail({
       to: normalizedEmail,
-      subject: 'Reset your Majal WiFi password',
+      subject: "Reset your Majal WiFi password",
       html: `<p>We received a request to reset your Majal WiFi password.</p><p><a href="${resetUrl}">Reset your password</a></p><p>This link expires in 1 hour. If you did not request this, you can safely ignore this email.</p>`,
       text: `Reset your Majal WiFi password: ${resetUrl}\nThis link expires in 1 hour.`,
     });
@@ -734,7 +790,7 @@ export class UserAuthService {
   async resetPassword(token: string, newPassword: string): Promise<void> {
     const trimmedToken = token.trim();
     if (!trimmedToken) {
-      throw new InvalidResetTokenError('Invalid or expired reset token');
+      throw new InvalidResetTokenError("Invalid or expired reset token");
     }
 
     const tokenHash = hashResetToken(trimmedToken);
@@ -749,8 +805,12 @@ export class UserAuthService {
     });
 
     const now = this.getCurrentDate();
-    if (!record || record.usedAt !== null || record.expiresAt.getTime() <= now.getTime()) {
-      throw new InvalidResetTokenError('Invalid or expired reset token');
+    if (
+      !record ||
+      record.usedAt !== null ||
+      record.expiresAt.getTime() <= now.getTime()
+    ) {
+      throw new InvalidResetTokenError("Invalid or expired reset token");
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 10);

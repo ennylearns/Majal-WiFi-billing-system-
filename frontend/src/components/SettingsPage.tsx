@@ -178,7 +178,10 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
               logoError={logoError}
               onRetryLoad={() => void mod.load()}
               onSave={async (payload) => {
-                await mod.updateSettings(payload);
+                const updated = await mod.updateSettings(payload);
+                if (updated) {
+                  void adminAuth.refreshProfile();
+                }
               }}
               onUploadLogo={async (file) => {
                 await mod.uploadLogoFile(file);

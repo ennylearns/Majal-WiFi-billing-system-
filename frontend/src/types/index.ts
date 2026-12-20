@@ -4,6 +4,7 @@ export type SubscriptionStatus =
 export interface User {
   id: string;
   operatorId?: string | null;
+  operatorName?: string | null;
   email?: string;
   phone: string;
   role:

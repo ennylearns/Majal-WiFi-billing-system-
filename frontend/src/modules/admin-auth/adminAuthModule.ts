@@ -233,15 +233,19 @@ export function createAdminAuthModule(
         return { success: false, error: "Signup not supported" };
       }
       try {
-        const { user, token } = await transport.signup(input);
+        const { user, operator, token } = await transport.signup(input);
+        const hydratedUser: User =
+          !user.operatorName && operator?.name
+            ? { ...user, operatorName: operator.name }
+            : user;
         generation += 1;
         storage.write({
           token,
-          userJson: JSON.stringify(user),
+          userJson: JSON.stringify(hydratedUser),
           lastVerifiedRaw: String(clock.now()),
         });
         currentToken = token;
-        commit(user, false);
+        commit(hydratedUser, false);
         return { success: true };
       } catch (error: unknown) {
         return {

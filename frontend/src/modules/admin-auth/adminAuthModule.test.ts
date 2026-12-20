@@ -786,16 +786,20 @@ describe("adminAuthModule", () => {
       phone: "+2348012345678",
       password: "password123",
     });
+    const expectedOperatorUser = {
+      ...operatorUser,
+      operatorName: "Campus WiFi",
+    };
     expect(succeeded).toEqual({ success: true });
     expect(storage.writeCount()).toBe(1);
     expect(storage.state()).toEqual({
       token: "jwt-signup-1",
-      userJson: JSON.stringify(operatorUser),
+      userJson: JSON.stringify(expectedOperatorUser),
       lastVerifiedRaw: String(1_700_020_000_000),
     });
     expect(auth.getToken()).toBe("jwt-signup-1");
     expect(auth.getSnapshot()).toEqual({
-      user: operatorUser,
+      user: expectedOperatorUser,
       loading: false,
       isAuthenticated: true,
       isAdmin: true,

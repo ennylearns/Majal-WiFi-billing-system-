@@ -173,6 +173,7 @@ const AdminDashboard: React.FC = () => {
     PRIMARY_NAV[0];
   const displayName = user?.email || user?.phone || "Admin";
   const initials = (user?.email || user?.phone || "A")[0].toUpperCase();
+  const operatorDisplayName = user?.operatorName?.trim() || undefined;
 
   if (authLoading || loading) {
     return (
@@ -238,6 +239,7 @@ const AdminDashboard: React.FC = () => {
           >
             <Link to="/admin" className="min-w-0">
               <MajalLogo
+                label={operatorDisplayName}
                 wordmarkClassName={
                   sidebarCollapsed
                     ? "flex items-baseline gap-1.5 min-w-0 lg:hidden"
@@ -308,8 +310,8 @@ const AdminDashboard: React.FC = () => {
                 <Menu className="w-4 h-4" />
               </button>
 
-              <span className="text-admin-text-muted hidden sm:inline">
-                Majal ISP
+              <span className="text-admin-text-muted hidden sm:inline truncate max-w-[200px]">
+                {operatorDisplayName || "Majal ISP"}
               </span>
               <span className="text-admin-border-strong hidden sm:inline">
                 /
