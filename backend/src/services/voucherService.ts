@@ -1,6 +1,15 @@
 import crypto from "crypto";
 import { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma } from "../database/db";
+import defaultSessionService, {
+  SessionService,
+  isValidMac,
+} from "./sessionService";
+import defaultSubscriptionService, {
+  OperatorSubscriptionLockedError,
+  SubscriptionService,
+  isLockedSubscriptionStatus,
+} from "./subscriptionService";
 
 export const VOUCHER_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const VOUCHER_CODE_LENGTH = 4;
@@ -41,7 +50,7 @@ export class VoucherCodeExhaustedError extends Error {
 }
 
 export class VoucherNotFoundError extends Error {
-  constructor(message = "Voucher not found") {
+  constructor(message = "Voucher code not found") {
     super(message);
     this.name = "VoucherNotFoundError";
   }
@@ -61,9 +70,49 @@ export class VoucherRedeemedDeleteError extends Error {
   }
 }
 
+export class VoucherRouterMismatchError extends Error {
+  constructor(message = "This voucher is not valid for this router") {
+    super(message);
+    this.name = "VoucherRouterMismatchError";
+  }
+}
+
+export class VoucherExpiredError extends Error {
+  constructor(message = "This voucher has expired") {
+    super(message);
+    this.name = "VoucherExpiredError";
+  }
+}
+
+export class VoucherAlreadyRedeemedError extends Error {
+  constructor(message = "This voucher has already been redeemed") {
+    super(message);
+    this.name = "VoucherAlreadyRedeemedError";
+  }
+}
+
 export interface VoucherServiceOptions {
   now?: () => Date;
   generateCode?: () => string;
+  sessionService?: SessionService;
+  subscriptionService?: SubscriptionService;
+}
+
+export interface RedeemVoucherInput {
+  routerId: string;
+  code: string;
+  macAddress?: string | null;
+  ipAddress?: string | null;
+  slug?: string | null;
+}
+
+export interface RedeemVoucherResult {
+  sessionToken: string;
+  plan: VoucherPlanSummary;
+  startTime: Date;
+  endTime: Date | null;
+  voucherCode: string;
+  transferred: boolean;
 }
 
 export interface GenerateVoucherBatchInput {
@@ -228,6 +277,8 @@ export class VoucherService {
   private readonly prisma: PrismaClient;
   private readonly now: () => Date;
   private readonly generateCode: () => string;
+  private readonly sessionService: SessionService;
+  private readonly subscriptionService: SubscriptionService;
 
   constructor(
     prisma: PrismaClient = defaultPrisma,
@@ -236,6 +287,16 @@ export class VoucherService {
     this.prisma = prisma;
     this.now = options.now ?? (() => new Date());
     this.generateCode = options.generateCode ?? generateVoucherCode;
+    this.subscriptionService =
+      options.subscriptionService ??
+      (prisma === defaultPrisma
+        ? defaultSubscriptionService
+        : new SubscriptionService(prisma));
+    this.sessionService =
+      options.sessionService ??
+      (prisma === defaultPrisma
+        ? defaultSessionService
+        : new SessionService(prisma, undefined, this.subscriptionService));
   }
 
   async generateBatch(
@@ -795,6 +856,157 @@ export class VoucherService {
         batchDeleted,
       };
     });
+  }
+
+  async redeemVoucher(input: RedeemVoucherInput): Promise<RedeemVoucherResult> {
+    const normalizedCode =
+      typeof input.code === "string" ? input.code.trim().toUpperCase() : "";
+    if (!normalizedCode) {
+      throw new VoucherValidationError("Voucher code is required");
+    }
+
+    const routerId =
+      typeof input.routerId === "string" ? input.routerId.trim() : "";
+    if (!routerId) {
+      throw new VoucherValidationError("routerId is required");
+    }
+
+    const rawMac =
+      typeof input.macAddress === "string" ? input.macAddress.trim() : "";
+    if (rawMac && !isValidMac(rawMac)) {
+      throw new VoucherValidationError("Valid macAddress is required");
+    }
+
+    const router = await this.prisma.router.findUnique({
+      where: { id: routerId },
+      select: {
+        id: true,
+        operatorId: true,
+        isActive: true,
+      },
+    });
+
+    if (!router || !router.isActive) {
+      throw new VoucherRouterNotFoundError();
+    }
+
+    const operator = await this.prisma.operator.findUnique({
+      where: { id: router.operatorId },
+      select: {
+        id: true,
+        slug: true,
+        billingExempt: true,
+        subscriptionStatus: true,
+        trialEndsAt: true,
+        subscriptionExpiresAt: true,
+        graceEndsAt: true,
+      },
+    });
+
+    if (!operator) {
+      throw new VoucherRouterNotFoundError();
+    }
+
+    const normalizedSlug =
+      typeof input.slug === "string" ? input.slug.trim().toLowerCase() : "";
+    if (normalizedSlug && operator.slug.toLowerCase() !== normalizedSlug) {
+      throw new VoucherRouterMismatchError(
+        "This voucher is not valid for this portal"
+      );
+    }
+
+    const voucher = await this.prisma.voucher.findUnique({
+      where: {
+        operatorId_code: {
+          operatorId: operator.id,
+          code: normalizedCode,
+        },
+      },
+      include: {
+        plan: {
+          select: {
+            id: true,
+            name: true,
+            price: true,
+            duration: true,
+            dataLimit: true,
+            speedLimit: true,
+            isActive: true,
+          },
+        },
+      },
+    });
+
+    if (!voucher) {
+      throw new VoucherNotFoundError();
+    }
+
+    if (voucher.routerId !== router.id) {
+      throw new VoucherRouterMismatchError();
+    }
+
+    if (voucher.status === "REDEEMED") {
+      throw new VoucherAlreadyRedeemedError();
+    }
+
+    const currentTime = this.now();
+    const effectiveStatus = deriveVoucherEffectiveStatus(
+      voucher.status,
+      voucher.expiresAt,
+      currentTime
+    );
+
+    if (effectiveStatus === "EXPIRED") {
+      throw new VoucherExpiredError();
+    }
+
+    const subscriptionStatus = this.subscriptionService.evaluateStatus(
+      operator,
+      currentTime
+    );
+    if (isLockedSubscriptionStatus(subscriptionStatus)) {
+      throw new OperatorSubscriptionLockedError(
+        "Service temporarily unavailable"
+      );
+    }
+
+    if (!voucher.plan || !voucher.plan.isActive) {
+      throw new VoucherPlanNotFoundError();
+    }
+
+    const { session } = await this.sessionService.activateVoucherSession({
+      operatorId: operator.id,
+      planId: voucher.planId,
+      routerId: router.id,
+      macAddress: rawMac || null,
+      ipAddress: input.ipAddress ?? null,
+      now: currentTime,
+    });
+
+    await this.prisma.voucher.update({
+      where: { id: voucher.id },
+      data: {
+        status: "REDEEMED",
+        redeemedAt: currentTime,
+        sessionId: session.id,
+      },
+    });
+
+    return {
+      sessionToken: session.sessionToken,
+      plan: {
+        id: voucher.plan.id,
+        name: voucher.plan.name,
+        price: voucher.plan.price,
+        duration: voucher.plan.duration,
+        dataLimit: voucher.plan.dataLimit,
+        speedLimit: voucher.plan.speedLimit,
+      },
+      startTime: session.startTime,
+      endTime: session.endTime,
+      voucherCode: voucher.code,
+      transferred: false,
+    };
   }
 
   private parseExpiresAt(

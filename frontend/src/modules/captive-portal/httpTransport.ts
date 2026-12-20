@@ -17,6 +17,8 @@ import type {
   NormalizedPaymentStatus,
   PaymentInitiateOutcome,
   PortalBootstrapResult,
+  RedeemVoucherRequest,
+  RedeemVoucherResult,
   ResumeSessionRequest,
   ResumeSessionResult,
   TrialStartOutcome,
@@ -252,6 +254,22 @@ export function createHttpCaptivePortalTransport(
         active: true,
         session: { id, kind, planName, startTime, endTime, routerId },
       }
+    },
+
+    redeemVoucher(request: RedeemVoucherRequest): Promise<RedeemVoucherResult> {
+      return client.requestObject<RedeemVoucherResult>({
+        method: 'POST',
+        url: '/public/vouchers/redeem',
+        data: {
+          code: request.code,
+          routerId: request.routerId,
+          ...(request.macAddress ? { macAddress: request.macAddress } : {}),
+          ...(request.ipAddress ? { ipAddress: request.ipAddress } : {}),
+          ...(request.slug ? { slug: request.slug } : {}),
+        },
+        authenticated: false,
+        fallbackMessage: 'Failed to redeem voucher',
+      })
     },
   }
 }
