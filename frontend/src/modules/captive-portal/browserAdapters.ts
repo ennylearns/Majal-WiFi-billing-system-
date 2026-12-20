@@ -1,10 +1,26 @@
-import type { CaptivePortalClock, CaptivePortalNavigation } from './types'
+import type {
+  CaptivePortalClock,
+  CaptivePortalNavigation,
+  CaptivePortalStorage,
+  PersistedVoucherSession,
+} from './types'
 
 export type SearchParamsSetter = (
   nextInit: URLSearchParams | ((prev: URLSearchParams) => URLSearchParams)
 ) => void
 
-const PRESERVED_QUERY_KEYS = ['mac', 'macAddress', 'ip', 'ipAddress', 'phone', 'email'] as const
+export const VOUCHER_SESSION_STORAGE_KEY = 'majal_portal_voucher_session'
+
+const PRESERVED_QUERY_KEYS = [
+  'mac',
+  'macAddress',
+  'ip',
+  'ipAddress',
+  'phone',
+  'email',
+  'voucher',
+  'code',
+] as const
 
 export function createBrowserClock(): CaptivePortalClock {
   return {
@@ -39,6 +55,81 @@ export function createBrowserNavigation(
     },
     redirectTo(url) {
       window.location.href = url
+    },
+  }
+}
+
+function getSafeLocalStorage(): Storage | null {
+  try {
+    const candidate = globalThis.window?.localStorage
+    if (
+      candidate &&
+      typeof candidate.getItem === 'function' &&
+      typeof candidate.setItem === 'function' &&
+      typeof candidate.removeItem === 'function'
+    ) {
+      return candidate
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export function createBrowserPortalStorage(): CaptivePortalStorage {
+  return {
+    readVoucherSession(): PersistedVoucherSession | null {
+      const storage = getSafeLocalStorage()
+      if (!storage) {
+        return null
+      }
+      try {
+        const raw = storage.getItem(VOUCHER_SESSION_STORAGE_KEY)
+        if (!raw) {
+          return null
+        }
+        const parsed = JSON.parse(raw) as Partial<PersistedVoucherSession>
+        if (
+          typeof parsed.voucherCode === 'string' &&
+          typeof parsed.planName === 'string' &&
+          typeof parsed.endTime === 'string' &&
+          typeof parsed.routerId === 'string'
+        ) {
+          return {
+            voucherCode: parsed.voucherCode,
+            planName: parsed.planName,
+            endTime: parsed.endTime,
+            routerId: parsed.routerId,
+          }
+        }
+        return null
+      } catch {
+        return null
+      }
+    },
+
+    writeVoucherSession(record: PersistedVoucherSession): void {
+      const storage = getSafeLocalStorage()
+      if (!storage) {
+        return
+      }
+      try {
+        storage.setItem(VOUCHER_SESSION_STORAGE_KEY, JSON.stringify(record))
+      } catch {
+        return
+      }
+    },
+
+    clearVoucherSession(): void {
+      const storage = getSafeLocalStorage()
+      if (!storage) {
+        return
+      }
+      try {
+        storage.removeItem(VOUCHER_SESSION_STORAGE_KEY)
+      } catch {
+        return
+      }
     },
   }
 }

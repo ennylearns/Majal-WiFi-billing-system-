@@ -207,6 +207,20 @@ export interface FulfillPaidSessionResult {
   outcome: "reused" | "upgraded" | "created";
 }
 
+export interface ActivateVoucherSessionParams {
+  operatorId: string;
+  planId: string;
+  routerId: string;
+  macAddress?: string | null;
+  ipAddress?: string | null;
+  now?: Date;
+}
+
+export interface ActivateVoucherSessionResult {
+  session: any;
+  outcome: "upgraded" | "created";
+}
+
 export interface UserSessionRecord extends UserSessionSummary {
   userId: string | null;
   planId: string | null;
@@ -741,6 +755,116 @@ export class SessionService {
     }
   }
 
+  async activateVoucherSession(
+    params: ActivateVoucherSessionParams
+  ): Promise<ActivateVoucherSessionResult> {
+    const { operatorId, planId, routerId, macAddress, ipAddress } = params;
+    const currentTime = params.now ?? new Date();
+    const normalizedMac = normalizeValidMac(macAddress);
+    const normalizedIp = ipAddress?.trim() || null;
+
+    if (normalizedMac) {
+      const activeTrial = await this.prisma.session.findFirst({
+        where: {
+          macAddress: normalizedMac,
+          operatorId,
+          isTrial: true,
+          status: "ACTIVE",
+          endTime: {
+            gt: currentTime,
+          },
+        },
+        orderBy: {
+          startTime: "desc",
+        },
+      });
+
+      if (activeTrial) {
+        const upgradedSession = await this.upgradeTrialSession(
+          activeTrial.id,
+          planId,
+          undefined,
+          undefined,
+          undefined,
+          normalizedMac,
+          normalizedIp,
+          routerId,
+          currentTime
+        );
+        return {
+          session: upgradedSession,
+          outcome: "upgraded",
+        };
+      }
+    }
+
+    const plan = await this.prisma.plan.findUnique({
+      where: { id: planId },
+    });
+
+    if (!plan) {
+      throw new Error("Plan not found");
+    }
+
+    const router = await this.prisma.router.findUnique({
+      where: { id: routerId },
+    });
+
+    if (!router || !router.isActive) {
+      throw new Error("Router not found or inactive");
+    }
+
+    const sessionToken = this.generateSessionToken();
+    const endTime = new Date(
+      currentTime.getTime() + plan.duration * 3600 * 1000
+    );
+
+    const session = await this.prisma.session.create({
+      data: {
+        operatorId,
+        userId: null,
+        planId: plan.id,
+        routerId: router.id,
+        sessionToken,
+        macAddress: normalizedMac,
+        ipAddress: normalizedIp,
+        startTime: currentTime,
+        endTime,
+        status: "ACTIVE",
+        isTrial: false,
+        wasTrial: false,
+      },
+      include: {
+        user: true,
+        plan: true,
+      },
+    });
+
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
+    const profileName = `plan_${plan.id}`;
+    const speedLimit = this.parseSpeedLimit(plan.speedLimit);
+    const sessionTimeout = hotspot.formatSessionTimeout(plan.duration);
+    const hotspotCredentials = toHotspotUserCredentials(
+      sessionToken,
+      normalizedMac
+    );
+
+    await hotspot.provisionHotspotSession({
+      profileName,
+      rateLimit: speedLimit,
+      sessionTimeout,
+      username: hotspotCredentials.username,
+      password: hotspotCredentials.password,
+      ipAddress: normalizedIp,
+      macAddress: normalizedMac,
+    });
+
+    return {
+      session,
+      outcome: "created",
+    };
+  }
+
   async upgradeTrialSession(
     sessionId: string,
     planId: string,
@@ -748,7 +872,9 @@ export class SessionService {
     phone?: string,
     email?: string,
     macAddress?: string | null,
-    ipAddress?: string | null
+    ipAddress?: string | null,
+    overrideRouterId?: string,
+    now?: Date
   ): Promise<any> {
     const session = await this.prisma.session.findUnique({
       where: { id: sessionId },
@@ -772,10 +898,19 @@ export class SessionService {
       throw new Error("Plan not found");
     }
 
-    let routerRecord: HotspotRouterRecord | null =
-      (plan.router as HotspotRouterRecord) ||
-      (session.router as HotspotRouterRecord) ||
-      null;
+    let routerRecord: HotspotRouterRecord | null = null;
+    if (overrideRouterId) {
+      routerRecord = await this.prisma.router.findUnique({
+        where: { id: overrideRouterId },
+      });
+    }
+
+    if (!routerRecord) {
+      routerRecord =
+        (plan.router as HotspotRouterRecord) ||
+        (session.router as HotspotRouterRecord) ||
+        null;
+    }
 
     if (!routerRecord && (plan.routerId || session.routerId)) {
       routerRecord = await this.prisma.router.findUnique({
@@ -787,7 +922,7 @@ export class SessionService {
       throw new Error("No router associated with plan or session");
     }
 
-    const upgradedAt = new Date();
+    const upgradedAt = now ?? new Date();
     const endTime = new Date(
       upgradedAt.getTime() + plan.duration * 3600 * 1000
     );

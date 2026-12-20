@@ -16,7 +16,9 @@ function RootEntry() {
   const isCaptivePortalRedirect =
     searchParams.has('router') ||
     searchParams.has('routerId') ||
-    searchParams.has('checkout_id')
+    searchParams.has('checkout_id') ||
+    searchParams.has('voucher') ||
+    searchParams.has('code')
 
   return isCaptivePortalRedirect ? <CustomerPortal /> : <LandingPage />
 }

@@ -1,0 +1,465 @@
+import { test, describe, before, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import http from "http";
+import { AddressInfo } from "net";
+import express from "express";
+import {
+  createMockPrisma,
+  MockPrismaClient,
+} from "../../test-utils/mockPrisma";
+import { createPublicRouter } from "../public";
+import { SessionService } from "../../services/sessionService";
+import { SubscriptionService } from "../../services/subscriptionService";
+import { VoucherService } from "../../services/voucherService";
+import { FakeHotspot } from "../../services/hotspotClient";
+
+describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
+  let prisma: MockPrismaClient;
+  let fakeHotspot: FakeHotspot;
+  let server: http.Server;
+  let baseUrl: string;
+  let now: Date;
+  let operatorId: string;
+  let operatorSlug: string;
+  let router1Id: string;
+  let router2Id: string;
+  let planId: string;
+  let globalPlanId: string;
+  let voucherService: VoucherService;
+
+  before(async () => {
+    prisma = createMockPrisma();
+    fakeHotspot = new FakeHotspot();
+    now = new Date("2026-12-20T12:00:00.000Z");
+
+    const subscriptionService = new SubscriptionService(prisma);
+    const sessionService = new SessionService(
+      prisma,
+      () => fakeHotspot,
+      subscriptionService
+    );
+    voucherService = new VoucherService(prisma, {
+      now: () => now,
+      sessionService,
+      subscriptionService,
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+      "/api/public",
+      createPublicRouter({
+        prisma,
+        sessionService,
+        subscriptionService,
+        voucherService,
+        now: () => now,
+      })
+    );
+
+    server = http.createServer(app);
+    await new Promise<void>((resolve) => {
+      server.listen(0, () => resolve());
+    });
+    const port = (server.address() as AddressInfo).port;
+    baseUrl = `http://127.0.0.1:${port}/api/public`;
+  });
+
+  after(async () => {
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
+    await prisma.$disconnect();
+  });
+
+  beforeEach(async () => {
+    prisma._reset();
+    fakeHotspot.reset();
+    now = new Date("2026-12-20T12:00:00.000Z");
+
+    const operator = await prisma.operator.create({
+      data: {
+        name: "Alpha WiFi",
+        slug: "alpha-wifi",
+        billingExempt: true,
+        freeTrialEnabled: true,
+        freeTrialDurationMinutes: 10,
+      },
+    });
+    operatorId = operator.id;
+    operatorSlug = operator.slug;
+
+    const router1 = await prisma.router.create({
+      data: {
+        operatorId,
+        name: "Alpha Lobby",
+        location: "Main Hall",
+        host: "10.250.0.2",
+        port: 8728,
+        username: "admin",
+        password: "secret",
+        isActive: true,
+      },
+    });
+    router1Id = router1.id;
+
+    const router2 = await prisma.router.create({
+      data: {
+        operatorId,
+        name: "Alpha Rooftop",
+        location: "Floor 3",
+        host: "10.250.0.3",
+        port: 8728,
+        username: "admin",
+        password: "secret",
+        isActive: true,
+      },
+    });
+    router2Id = router2.id;
+
+    const plan = await prisma.plan.create({
+      data: {
+        operatorId,
+        routerId: router1Id,
+        name: "Daily 24h",
+        price: 500,
+        duration: 24,
+        dataLimit: "Unlimited",
+        speedLimit: "10Mbps",
+        isActive: true,
+      },
+    });
+    planId = plan.id;
+
+    const globalPlan = await prisma.plan.create({
+      data: {
+        operatorId,
+        routerId: null,
+        name: "Global Weekly",
+        price: 2000,
+        duration: 168,
+        dataLimit: "Unlimited",
+        speedLimit: "15Mbps",
+        isActive: true,
+      },
+    });
+    globalPlanId = globalPlan.id;
+  });
+
+  async function seedVoucher(overrides: {
+    code?: string;
+    routerId?: string;
+    planId?: string;
+    status?: "UNUSED" | "REDEEMED";
+    expiresAt?: Date | null;
+  } = {}) {
+    const targetRouterId = overrides.routerId ?? router1Id;
+    const targetPlanId = overrides.planId ?? planId;
+    const batch = await prisma.voucherBatch.create({
+      data: {
+        operatorId,
+        planId: targetPlanId,
+        routerId: targetRouterId,
+        quantity: 1,
+        expiresAt: overrides.expiresAt ?? null,
+      },
+    });
+    return prisma.voucher.create({
+      data: {
+        operatorId,
+        batchId: batch.id,
+        planId: targetPlanId,
+        routerId: targetRouterId,
+        code: overrides.code ?? "A7K9",
+        status: overrides.status ?? "UNUSED",
+        expiresAt: overrides.expiresAt ?? null,
+      },
+    });
+  }
+
+  test("redeems an UNUSED voucher (case-insensitive, trimmed), creates wall-clock session with userId null, and provisions Hotspot keyed by uppercase MAC", async () => {
+    const voucher = await seedVoucher({ code: "A7K9" });
+
+    const res = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "  a7k9  ",
+        routerId: router1Id,
+        slug: operatorSlug,
+        macAddress: "aa:bb:cc:dd:ee:01",
+        ipAddress: "192.168.88.50",
+      }),
+    });
+
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, true);
+    assert.equal(body.data.voucherCode, "A7K9");
+    assert.equal(body.data.transferred, false);
+    assert.ok(body.data.sessionToken);
+    assert.equal(body.data.plan.id, planId);
+    assert.equal(body.data.plan.name, "Daily 24h");
+    assert.equal(body.data.startTime, "2026-12-20T12:00:00.000Z");
+    assert.equal(body.data.endTime, "2026-12-21T12:00:00.000Z");
+
+    const updatedVoucher = await prisma.voucher.findUnique({
+      where: { id: voucher.id },
+    });
+    assert.equal(updatedVoucher?.status, "REDEEMED");
+    assert.ok(updatedVoucher?.sessionId);
+    assert.equal(
+      updatedVoucher?.redeemedAt?.toISOString(),
+      "2026-12-20T12:00:00.000Z"
+    );
+
+    const session = await prisma.session.findUnique({
+      where: { id: updatedVoucher!.sessionId! },
+    });
+    assert.equal(session?.userId, null);
+    assert.equal(session?.routerId, router1Id);
+    assert.equal(session?.planId, planId);
+    assert.equal(session?.macAddress, "aa:bb:cc:dd:ee:01");
+    assert.equal(session?.status, "ACTIVE");
+
+    assert.deepEqual(fakeHotspot.users.get("AA:BB:CC:DD:EE:01"), {
+      username: "AA:BB:CC:DD:EE:01",
+      password: "",
+      profile: `plan_${planId}`,
+      disabled: false,
+    });
+    const active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].username, "AA:BB:CC:DD:EE:01");
+    assert.equal(active[0].ipAddress, "192.168.88.50");
+  });
+
+  test("redeems a voucher bound to a global plan using the voucher's explicit routerId", async () => {
+    await seedVoucher({ code: "GLB2", planId: globalPlanId, routerId: router2Id });
+
+    const res = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "glb2",
+        routerId: router2Id,
+        macAddress: "aa:bb:cc:dd:ee:02",
+        ipAddress: "192.168.88.51",
+      }),
+    });
+
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, true);
+    assert.equal(body.data.plan.id, globalPlanId);
+    assert.equal(body.data.endTime, "2026-12-27T12:00:00.000Z");
+  });
+
+  test("upgrades an active Free Trial session in-place and re-authenticates on Hotspot", async () => {
+    const mac = "aa:bb:cc:dd:ee:03";
+    const ip = "192.168.88.53";
+
+    const trialRes = await fetch(`${baseUrl}/trial/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        routerId: router1Id,
+        macAddress: mac,
+        ipAddress: ip,
+      }),
+    });
+    assert.equal(trialRes.status, 201);
+    const trialBody = (await trialRes.json()) as any;
+    const trialSessionId = trialBody.data.session.id;
+    const trialSessionToken = trialBody.data.session.sessionToken;
+
+    await seedVoucher({ code: "UPG4", planId, routerId: router1Id });
+
+    const redeemRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "UPG4",
+        routerId: router1Id,
+        macAddress: mac,
+        ipAddress: ip,
+      }),
+    });
+
+    assert.equal(redeemRes.status, 200);
+    const redeemBody = (await redeemRes.json()) as any;
+    assert.equal(redeemBody.success, true);
+    assert.equal(redeemBody.data.sessionToken, trialSessionToken);
+    assert.equal(redeemBody.data.plan.id, planId);
+    assert.equal(redeemBody.data.voucherCode, "UPG4");
+    assert.equal(redeemBody.data.transferred, false);
+
+    const upgraded = await prisma.session.findUnique({
+      where: { id: trialSessionId },
+    });
+    assert.equal(upgraded?.isTrial, false);
+    assert.equal(upgraded?.wasTrial, true);
+    assert.equal(upgraded?.planId, planId);
+    assert.equal(upgraded?.userId, null);
+    assert.equal(upgraded?.status, "ACTIVE");
+
+    const hotspotUser = fakeHotspot.users.get("AA:BB:CC:DD:EE:03");
+    assert.equal(hotspotUser?.profile, `plan_${planId}`);
+    assert.equal(fakeHotspot.rateLimits.get("AA:BB:CC:DD:EE:03"), "10M/10M");
+    const active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].username, "AA:BB:CC:DD:EE:03");
+    assert.equal(active[0].ipAddress, ip);
+  });
+
+  test("rejects unknown voucher code with 404", async () => {
+    const res = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "ZZZZ",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:04",
+      }),
+    });
+
+    assert.equal(res.status, 404);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.code, "VOUCHER_NOT_FOUND");
+  });
+
+  test("rejects voucher belonging to a different router with 400", async () => {
+    await seedVoucher({ code: "RTR2", routerId: router2Id, planId: globalPlanId });
+
+    const res = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "RTR2",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:05",
+      }),
+    });
+
+    assert.equal(res.status, 400);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.code, "VOUCHER_ROUTER_MISMATCH");
+  });
+
+  test("rejects expired unredeemed voucher with 400", async () => {
+    await seedVoucher({
+      code: "EXP2",
+      expiresAt: new Date("2026-12-20T11:59:59.000Z"),
+    });
+
+    const res = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "EXP2",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:06",
+      }),
+    });
+
+    assert.equal(res.status, 400);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.code, "VOUCHER_EXPIRED");
+  });
+
+  test("rejects already-redeemed voucher with 409", async () => {
+    await seedVoucher({ code: "USD2", status: "REDEEMED" });
+
+    const res = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "USD2",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:07",
+      }),
+    });
+
+    assert.equal(res.status, 409);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.code, "VOUCHER_ALREADY_REDEEMED");
+  });
+
+  test("rejects new voucher redemption with 503 when operator is in Soft Lock", async () => {
+    await prisma.operator.update({
+      where: { id: operatorId },
+      data: {
+        billingExempt: false,
+        subscriptionStatus: "SOFT_LOCKED",
+        trialEndsAt: new Date("2026-11-01T00:00:00.000Z"),
+        subscriptionExpiresAt: new Date("2026-11-15T00:00:00.000Z"),
+        graceEndsAt: new Date("2026-11-20T00:00:00.000Z"),
+      },
+    });
+    await seedVoucher({ code: "LCK2" });
+
+    const res = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "LCK2",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:08",
+      }),
+    });
+
+    assert.equal(res.status, 503);
+    const body = (await res.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.code, "SERVICE_UNAVAILABLE");
+  });
+
+  test("enforces 10 attempts per minute rate limit per IP/device and resets after 60s", async () => {
+    const rateLimitMac = "aa:bb:cc:dd:ee:99";
+
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const res = await fetch(`${baseUrl}/vouchers/redeem`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: "NOPE",
+          routerId: router1Id,
+          macAddress: rateLimitMac,
+        }),
+      });
+      assert.equal(res.status, 404);
+    }
+
+    const blockedRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "NOPE",
+        routerId: router1Id,
+        macAddress: rateLimitMac,
+      }),
+    });
+    assert.equal(blockedRes.status, 429);
+    const blockedBody = (await blockedRes.json()) as any;
+    assert.equal(blockedBody.success, false);
+    assert.equal(blockedBody.code, "RATE_LIMITED");
+
+    now = new Date(now.getTime() + 61 * 1000);
+    await seedVoucher({ code: "RST2" });
+
+    const afterWindowRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "RST2",
+        routerId: router1Id,
+        macAddress: rateLimitMac,
+      }),
+    });
+    assert.equal(afterWindowRes.status, 200);
+  });
+});

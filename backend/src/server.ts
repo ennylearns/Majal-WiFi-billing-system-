@@ -100,7 +100,10 @@ const paymentService = new PaymentService(
   gatewayResolver,
   subscriptionService
 );
-const voucherService = new VoucherService(prisma);
+const voucherService = new VoucherService(prisma, {
+  sessionService,
+  subscriptionService,
+});
 
 app.use("/api/auth", createAuthRouter({ prisma }));
 app.use(
@@ -124,6 +127,7 @@ app.use(
     sessionService,
     paymentService,
     subscriptionService,
+    voucherService,
   })
 );
 app.use("/api/payments", createPaymentsRouter({ prisma, paymentService }));
