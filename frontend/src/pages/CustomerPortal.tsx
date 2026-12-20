@@ -245,6 +245,7 @@ const CustomerPortal: React.FC = () => {
 
         {selectedRouter &&
           !isPaidSessionActive &&
+          !isServiceUnavailable &&
           session?.kind !== "trial" &&
           trialStatus?.status !== "ACTIVE" &&
           freeTrialEnabled &&
