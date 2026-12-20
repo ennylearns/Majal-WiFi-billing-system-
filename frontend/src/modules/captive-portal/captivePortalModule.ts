@@ -1332,7 +1332,9 @@ export function createCaptivePortalModule(
         });
         deps.notifier({
           level: "success",
-          message: "Connected with voucher!",
+          message: result.transferred
+            ? "Voucher transferred to this device — previous device disconnected"
+            : "Connected with voucher!",
         });
       } catch (error) {
         if (disposed) {

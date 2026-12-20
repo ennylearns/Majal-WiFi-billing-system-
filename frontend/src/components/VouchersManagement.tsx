@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { Link } from "react-router-dom";
 import {
   Plus,
   RefreshCw,
@@ -15,6 +16,7 @@ import {
   Search,
   Trash2,
   MessageSquare,
+  ExternalLink,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useRuntime } from "../runtime";
@@ -1103,6 +1105,18 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                             >
                               <MessageSquare className="w-3.5 h-3.5" />
                             </button>
+                            {voucher.status === "REDEEMED" &&
+                              voucher.sessionId && (
+                                <Link
+                                  to={`/admin/sessions?sessionId=${encodeURIComponent(voucher.sessionId)}`}
+                                  aria-label={`View session for ${voucher.code}`}
+                                  title="View linked session"
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-control text-xs font-medium text-admin-accent hover:bg-admin-control transition-colors"
+                                >
+                                  <span>View session</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </Link>
+                              )}
                             {voucher.status !== "REDEEMED" && (
                               <button
                                 type="button"

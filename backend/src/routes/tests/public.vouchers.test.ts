@@ -25,6 +25,7 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
   let router2Id: string;
   let planId: string;
   let globalPlanId: string;
+  let sessionService: SessionService;
   let voucherService: VoucherService;
 
   before(async () => {
@@ -33,7 +34,7 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
     now = new Date("2026-12-20T12:00:00.000Z");
 
     const subscriptionService = new SubscriptionService(prisma);
-    const sessionService = new SessionService(
+    sessionService = new SessionService(
       prisma,
       () => fakeHotspot,
       subscriptionService
@@ -461,5 +462,238 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
       }),
     });
     assert.equal(afterWindowRes.status, 200);
+  });
+
+  test("transfers an ACTIVE redeemed voucher to a second device, evicting the previous MAC binding and preserving endTime", async () => {
+    const voucher = await seedVoucher({ code: "HND1" });
+
+    const firstRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "HND1",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:10",
+        ipAddress: "192.168.88.10",
+      }),
+    });
+    assert.equal(firstRes.status, 200);
+    const firstBody = (await firstRes.json()) as any;
+    const originalToken = firstBody.data.sessionToken;
+    const originalStart = firstBody.data.startTime;
+    const originalEnd = firstBody.data.endTime;
+
+    assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:10"), true);
+
+    now = new Date("2026-12-20T14:00:00.000Z");
+
+    const secondRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "hnd1",
+        routerId: router1Id,
+        macAddress: "AA-BB-CC-DD-EE-20",
+        ipAddress: "192.168.88.20",
+      }),
+    });
+
+    assert.equal(secondRes.status, 200);
+    const secondBody = (await secondRes.json()) as any;
+    assert.equal(secondBody.success, true);
+    assert.equal(secondBody.data.transferred, true);
+    assert.equal(secondBody.data.voucherCode, "HND1");
+    assert.equal(secondBody.data.sessionToken, originalToken);
+    assert.equal(secondBody.data.startTime, originalStart);
+    assert.equal(secondBody.data.endTime, originalEnd);
+
+    assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:10"), false);
+    assert.deepEqual(fakeHotspot.users.get("AA:BB:CC:DD:EE:20"), {
+      username: "AA:BB:CC:DD:EE:20",
+      password: "",
+      profile: `plan_${planId}`,
+      disabled: false,
+    });
+    assert.equal(
+      fakeHotspot.profiles.get(`plan_${planId}`)?.sessionTimeout,
+      "79200s"
+    );
+
+    const activeUsers = await fakeHotspot.getActiveUsers();
+    assert.equal(activeUsers.length, 1);
+    assert.equal(activeUsers[0].username, "AA:BB:CC:DD:EE:20");
+    assert.equal(activeUsers[0].ipAddress, "192.168.88.20");
+
+    const updatedVoucher = await prisma.voucher.findUnique({
+      where: { id: voucher.id },
+    });
+    const session = await prisma.session.findUnique({
+      where: { id: updatedVoucher!.sessionId! },
+    });
+    assert.equal(session?.macAddress, "aa:bb:cc:dd:ee:20");
+    assert.equal(session?.ipAddress, "192.168.88.20");
+    assert.equal(session?.startTime.toISOString(), originalStart);
+    assert.equal(session?.endTime?.toISOString(), originalEnd);
+  });
+
+  test("resumes an ACTIVE redeemed voucher cleanly on the same MAC without resetting endTime", async () => {
+    await seedVoucher({ code: "RSM1" });
+
+    const firstRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "RSM1",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:31",
+        ipAddress: "192.168.88.31",
+      }),
+    });
+    assert.equal(firstRes.status, 200);
+    const firstBody = (await firstRes.json()) as any;
+
+    now = new Date("2026-12-20T15:00:00.000Z");
+
+    const secondRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "RSM1",
+        routerId: router1Id,
+        macAddress: "AA:BB:CC:DD:EE:31",
+        ipAddress: "192.168.88.39",
+      }),
+    });
+    assert.equal(secondRes.status, 200);
+    const secondBody = (await secondRes.json()) as any;
+    assert.equal(secondBody.success, true);
+    assert.equal(secondBody.data.transferred, false);
+    assert.equal(secondBody.data.sessionToken, firstBody.data.sessionToken);
+    assert.equal(secondBody.data.endTime, firstBody.data.endTime);
+    assert.equal(
+      fakeHotspot.profiles.get(`plan_${planId}`)?.sessionTimeout,
+      "75600s"
+    );
+
+    const activeUsers = await fakeHotspot.getActiveUsers();
+    assert.equal(activeUsers.length, 1);
+    assert.equal(activeUsers[0].username, "AA:BB:CC:DD:EE:31");
+    assert.equal(activeUsers[0].ipAddress, "192.168.88.39");
+  });
+
+  test("rejects re-entry of a redeemed voucher once its linked session has expired", async () => {
+    await seedVoucher({ code: "SXP1" });
+
+    const firstRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "SXP1",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:41",
+        ipAddress: "192.168.88.41",
+      }),
+    });
+    assert.equal(firstRes.status, 200);
+
+    now = new Date("2026-12-21T12:00:01.000Z");
+
+    const expiredRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "SXP1",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:42",
+        ipAddress: "192.168.88.42",
+      }),
+    });
+    assert.equal(expiredRes.status, 410);
+    const body = (await expiredRes.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.code, "VOUCHER_SESSION_EXPIRED");
+    assert.match(body.error, /expired/i);
+  });
+
+  test("rejects re-entry of a redeemed voucher whose linked session was terminated by admin", async () => {
+    const voucher = await seedVoucher({ code: "TRM1" });
+
+    const firstRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "TRM1",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:51",
+        ipAddress: "192.168.88.51",
+      }),
+    });
+    assert.equal(firstRes.status, 200);
+
+    const updatedVoucher = await prisma.voucher.findUnique({
+      where: { id: voucher.id },
+    });
+    await sessionService.terminateSession(updatedVoucher!.sessionId!, operatorId);
+
+    assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:51"), false);
+    assert.equal((await fakeHotspot.getActiveUsers()).length, 0);
+
+    const retryRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "TRM1",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:52",
+        ipAddress: "192.168.88.52",
+      }),
+    });
+    assert.equal(retryRes.status, 410);
+    const body = (await retryRes.json()) as any;
+    assert.equal(body.success, false);
+    assert.equal(body.code, "VOUCHER_SESSION_TERMINATED");
+    assert.match(body.error, /terminated/i);
+  });
+
+  test("permits active voucher handover even when operator enters Soft Lock", async () => {
+    await seedVoucher({ code: "SLH1" });
+
+    const firstRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "SLH1",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:61",
+        ipAddress: "192.168.88.61",
+      }),
+    });
+    assert.equal(firstRes.status, 200);
+
+    await prisma.operator.update({
+      where: { id: operatorId },
+      data: {
+        billingExempt: false,
+        subscriptionStatus: "SOFT_LOCKED",
+        trialEndsAt: new Date("2026-11-01T00:00:00.000Z"),
+        subscriptionExpiresAt: new Date("2026-11-15T00:00:00.000Z"),
+        graceEndsAt: new Date("2026-11-20T00:00:00.000Z"),
+      },
+    });
+
+    const handoverRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "SLH1",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:62",
+        ipAddress: "192.168.88.62",
+      }),
+    });
+    assert.equal(handoverRes.status, 200);
+    const body = (await handoverRes.json()) as any;
+    assert.equal(body.success, true);
+    assert.equal(body.data.transferred, true);
   });
 });

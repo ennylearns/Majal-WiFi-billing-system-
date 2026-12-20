@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   Power,
   RefreshCw,
@@ -69,6 +70,9 @@ function StatusDot({ status }: { status: Session['status'] }) {
 
 const SessionsManagement: React.FC = () => {
   const { adminEndpoints } = useRuntime()
+  const [searchParams] = useSearchParams()
+  const highlightedSessionId = searchParams.get('sessionId')
+  const autoOpenedSessionIdRef = useRef<string | null>(null)
   const [sessions, setSessions] = useState<Session[]>([])
   const [loading, setLoading] = useState(true)
   const [currentPage, setCurrentPage] = useState(1)
@@ -97,6 +101,21 @@ const SessionsManagement: React.FC = () => {
   useEffect(() => {
     fetchSessions()
   }, [fetchSessions])
+
+  useEffect(() => {
+    if (!highlightedSessionId) {
+      autoOpenedSessionIdRef.current = null
+      return
+    }
+    if (autoOpenedSessionIdRef.current === highlightedSessionId) {
+      return
+    }
+    const matched = sessions.find((s) => s.id === highlightedSessionId)
+    if (matched) {
+      autoOpenedSessionIdRef.current = highlightedSessionId
+      setSelectedSession(matched)
+    }
+  }, [highlightedSessionId, sessions])
 
   const handleStatusFilterChange = (status: string) => {
     setStatusFilter(status)
@@ -197,7 +216,12 @@ const SessionsManagement: React.FC = () => {
               {sessions.map((session) => (
                 <div
                   key={session.id}
-                  className="p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-admin-control/40 transition-colors"
+                  data-highlighted={session.id === highlightedSessionId ? 'true' : undefined}
+                  className={`p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-admin-control/40 transition-colors ${
+                    session.id === highlightedSessionId
+                      ? 'bg-admin-accent-bg/30 border-l-2 border-admin-accent'
+                      : ''
+                  }`}
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2.5">

@@ -91,6 +91,22 @@ export class VoucherAlreadyRedeemedError extends Error {
   }
 }
 
+export class VoucherSessionExpiredError extends Error {
+  constructor(message = "This voucher session has expired") {
+    super(message);
+    this.name = "VoucherSessionExpiredError";
+  }
+}
+
+export class VoucherSessionTerminatedError extends Error {
+  constructor(
+    message = "This voucher session has been terminated by the operator"
+  ) {
+    super(message);
+    this.name = "VoucherSessionTerminatedError";
+  }
+}
+
 export interface VoucherServiceOptions {
   now?: () => Date;
   generateCode?: () => string;
@@ -945,11 +961,63 @@ export class VoucherService {
       throw new VoucherRouterMismatchError();
     }
 
+    const currentTime = this.now();
+
     if (voucher.status === "REDEEMED") {
-      throw new VoucherAlreadyRedeemedError();
+      if (!voucher.sessionId) {
+        throw new VoucherAlreadyRedeemedError();
+      }
+
+      const linkedSession = await this.prisma.session.findUnique({
+        where: { id: voucher.sessionId },
+      });
+
+      if (!linkedSession) {
+        throw new VoucherAlreadyRedeemedError();
+      }
+
+      if (linkedSession.status === "TERMINATED") {
+        throw new VoucherSessionTerminatedError();
+      }
+
+      if (
+        linkedSession.status === "EXPIRED" ||
+        (linkedSession.endTime &&
+          linkedSession.endTime.getTime() <= currentTime.getTime())
+      ) {
+        throw new VoucherSessionExpiredError();
+      }
+
+      if (!voucher.plan) {
+        throw new VoucherPlanNotFoundError();
+      }
+
+      const { session, transferred } =
+        await this.sessionService.handoverVoucherSession({
+          sessionId: linkedSession.id,
+          routerId: router.id,
+          macAddress: rawMac || null,
+          ipAddress: input.ipAddress ?? null,
+          now: currentTime,
+        });
+
+      return {
+        sessionToken: session.sessionToken,
+        plan: {
+          id: voucher.plan.id,
+          name: voucher.plan.name,
+          price: voucher.plan.price,
+          duration: voucher.plan.duration,
+          dataLimit: voucher.plan.dataLimit,
+          speedLimit: voucher.plan.speedLimit,
+        },
+        startTime: session.startTime,
+        endTime: session.endTime,
+        voucherCode: voucher.code,
+        transferred,
+      };
     }
 
-    const currentTime = this.now();
     const effectiveStatus = deriveVoucherEffectiveStatus(
       voucher.status,
       voucher.expiresAt,

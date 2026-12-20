@@ -221,6 +221,19 @@ export interface ActivateVoucherSessionResult {
   outcome: "upgraded" | "created";
 }
 
+export interface HandoverVoucherSessionParams {
+  sessionId: string;
+  routerId: string;
+  macAddress?: string | null;
+  ipAddress?: string | null;
+  now?: Date;
+}
+
+export interface HandoverVoucherSessionResult {
+  session: any;
+  transferred: boolean;
+}
+
 export interface UserSessionRecord extends UserSessionSummary {
   userId: string | null;
   planId: string | null;
@@ -862,6 +875,134 @@ export class SessionService {
     return {
       session,
       outcome: "created",
+    };
+  }
+
+  async handoverVoucherSession(
+    params: HandoverVoucherSessionParams
+  ): Promise<HandoverVoucherSessionResult> {
+    const { sessionId, routerId, macAddress, ipAddress } = params;
+    const currentTime = params.now ?? new Date();
+
+    const session = await this.prisma.session.findUnique({
+      where: { id: sessionId },
+      include: {
+        plan: true,
+        router: true,
+      },
+    });
+
+    if (!session) {
+      throw new SessionNotFoundError();
+    }
+
+    const router =
+      (session.router as HotspotRouterRecord | null) ??
+      (await this.prisma.router.findUnique({
+        where: { id: routerId },
+      }));
+
+    if (!router || ("isActive" in router && !router.isActive)) {
+      throw new Error("Router not found or inactive");
+    }
+
+    const remainingSeconds = session.endTime
+      ? Math.max(
+          1,
+          Math.ceil((session.endTime.getTime() - currentTime.getTime()) / 1000)
+        )
+      : (session.plan?.duration ?? 1) * 3600;
+    const sessionTimeout = `${remainingSeconds}s`;
+    const profileName = session.plan ? `plan_${session.plan.id}` : "default";
+    const rateLimit = session.plan
+      ? this.parseSpeedLimit(session.plan.speedLimit)
+      : "10M/10M";
+
+    const previousMac = normalizeValidMac(session.macAddress);
+    const incomingMac = normalizeValidMac(macAddress);
+    const incomingIp = ipAddress?.trim() || null;
+
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
+
+    if (incomingMac && incomingMac !== previousMac) {
+      const oldCredentials = toHotspotUserCredentials(
+        session.sessionToken,
+        previousMac
+      );
+      await hotspot.disconnectHotspotUser(oldCredentials.username);
+      await hotspot.removeHotspotUser(oldCredentials.username);
+
+      const updatedSession = await this.prisma.session.update({
+        where: { id: session.id },
+        data: {
+          macAddress: incomingMac,
+          ipAddress: incomingIp,
+        },
+        include: {
+          user: true,
+          plan: true,
+        },
+      });
+
+      const newCredentials = toHotspotUserCredentials(
+        session.sessionToken,
+        incomingMac
+      );
+      await hotspot.provisionHotspotSession({
+        profileName,
+        rateLimit,
+        sessionTimeout,
+        username: newCredentials.username,
+        password: newCredentials.password,
+        ipAddress: incomingIp,
+        macAddress: incomingMac,
+      });
+
+      return {
+        session: updatedSession,
+        transferred: true,
+      };
+    }
+
+    const effectiveMac = incomingMac ?? previousMac;
+    const effectiveIp = incomingIp ?? session.ipAddress ?? null;
+    const credentials = toHotspotUserCredentials(
+      session.sessionToken,
+      effectiveMac
+    );
+
+    if (incomingIp && session.ipAddress && incomingIp !== session.ipAddress) {
+      await hotspot.disconnectHotspotUser(credentials.username);
+    }
+
+    await hotspot.provisionHotspotSession({
+      profileName,
+      rateLimit,
+      sessionTimeout,
+      username: credentials.username,
+      password: credentials.password,
+      ipAddress: effectiveIp,
+      macAddress: effectiveMac,
+    });
+
+    if (incomingIp && incomingIp !== session.ipAddress) {
+      const updatedSession = await this.prisma.session.update({
+        where: { id: session.id },
+        data: { ipAddress: incomingIp },
+        include: {
+          user: true,
+          plan: true,
+        },
+      });
+      return {
+        session: updatedSession,
+        transferred: false,
+      };
+    }
+
+    return {
+      session,
+      transferred: false,
     };
   }
 
