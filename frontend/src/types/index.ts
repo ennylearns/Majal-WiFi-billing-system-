@@ -47,7 +47,7 @@ export interface PublicRouter {
 
 export interface Session {
   id: string;
-  userId: string;
+  userId: string | null;
   planId: string;
   macAddress?: string;
   ipAddress?: string;
@@ -374,4 +374,87 @@ export interface PlatformOperator {
   totalPaymentVolume: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export type VoucherStoredStatus = "UNUSED" | "REDEEMED";
+export type VoucherEffectiveStatus = "UNUSED" | "REDEEMED" | "EXPIRED";
+
+export interface VoucherPlanSummary {
+  id: string;
+  name: string;
+  price: number;
+  duration: number;
+  dataLimit: string;
+  speedLimit: string;
+}
+
+export interface VoucherRouterSummary {
+  id: string;
+  name: string;
+  location: string;
+}
+
+export interface Voucher {
+  id: string;
+  operatorId: string;
+  batchId: string;
+  planId: string;
+  routerId: string;
+  code: string;
+  status: VoucherStoredStatus;
+  effectiveStatus: VoucherEffectiveStatus;
+  expiresAt: string | null;
+  redeemedAt: string | null;
+  sessionId: string | null;
+  createdAt: string;
+  plan?: VoucherPlanSummary;
+  router?: VoucherRouterSummary;
+}
+
+export interface VoucherBatch {
+  id: string;
+  operatorId: string;
+  planId: string;
+  routerId: string;
+  quantity: number;
+  expiresAt: string | null;
+  createdAt: string;
+  plan?: VoucherPlanSummary;
+  router?: VoucherRouterSummary;
+  totalCount: number;
+  unusedCount: number;
+  redeemedCount: number;
+  expiredCount: number;
+}
+
+export interface VoucherListResponse {
+  vouchers: Voucher[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    pages: number;
+  };
+}
+
+export interface GenerateVoucherBatchPayload {
+  planId: string;
+  routerId?: string | null;
+  quantity: number;
+  expiresAt?: string | null;
+}
+
+export interface GeneratedVoucherBatchResponse {
+  batch: {
+    id: string;
+    operatorId: string;
+    planId: string;
+    routerId: string;
+    quantity: number;
+    expiresAt: string | null;
+    createdAt: string;
+    plan: VoucherPlanSummary;
+    router: VoucherRouterSummary;
+  };
+  vouchers: Voucher[];
 }

@@ -10,6 +10,8 @@ export interface MockStore {
   plans: any[];
   sessions: any[];
   payments: any[];
+  voucherBatches: any[];
+  vouchers: any[];
 }
 
 export type MockPrismaClient = PrismaClient & {
@@ -39,6 +41,8 @@ const RELATIONS: Record<ModelName, Record<string, RelationDef>> = {
       foreignKey: 'operatorId',
       localKey: 'id',
     },
+    voucherBatches: { type: 'many', target: 'voucherBatches', foreignKey: 'operatorId', localKey: 'id' },
+    vouchers: { type: 'many', target: 'vouchers', foreignKey: 'operatorId', localKey: 'id' },
   },
   subscriptionPayments: {
     operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
@@ -61,23 +65,41 @@ const RELATIONS: Record<ModelName, Record<string, RelationDef>> = {
     operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
     plans: { type: 'many', target: 'plans', foreignKey: 'routerId', localKey: 'id' },
     sessions: { type: 'many', target: 'sessions', foreignKey: 'routerId', localKey: 'id' },
+    voucherBatches: { type: 'many', target: 'voucherBatches', foreignKey: 'routerId', localKey: 'id' },
+    vouchers: { type: 'many', target: 'vouchers', foreignKey: 'routerId', localKey: 'id' },
   },
   plans: {
     operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
     router: { type: 'one', target: 'routers', foreignKey: 'id', localKey: 'routerId' },
     sessions: { type: 'many', target: 'sessions', foreignKey: 'planId', localKey: 'id' },
     payments: { type: 'many', target: 'payments', foreignKey: 'planId', localKey: 'id' },
+    voucherBatches: { type: 'many', target: 'voucherBatches', foreignKey: 'planId', localKey: 'id' },
+    vouchers: { type: 'many', target: 'vouchers', foreignKey: 'planId', localKey: 'id' },
   },
   sessions: {
     operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
     user: { type: 'one', target: 'users', foreignKey: 'id', localKey: 'userId' },
     plan: { type: 'one', target: 'plans', foreignKey: 'id', localKey: 'planId' },
     router: { type: 'one', target: 'routers', foreignKey: 'id', localKey: 'routerId' },
+    voucher: { type: 'one', target: 'vouchers', foreignKey: 'sessionId', localKey: 'id' },
   },
   payments: {
     operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
     user: { type: 'one', target: 'users', foreignKey: 'id', localKey: 'userId' },
     plan: { type: 'one', target: 'plans', foreignKey: 'id', localKey: 'planId' },
+  },
+  voucherBatches: {
+    operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
+    plan: { type: 'one', target: 'plans', foreignKey: 'id', localKey: 'planId' },
+    router: { type: 'one', target: 'routers', foreignKey: 'id', localKey: 'routerId' },
+    vouchers: { type: 'many', target: 'vouchers', foreignKey: 'batchId', localKey: 'id' },
+  },
+  vouchers: {
+    operator: { type: 'one', target: 'operators', foreignKey: 'id', localKey: 'operatorId' },
+    batch: { type: 'one', target: 'voucherBatches', foreignKey: 'id', localKey: 'batchId' },
+    plan: { type: 'one', target: 'plans', foreignKey: 'id', localKey: 'planId' },
+    router: { type: 'one', target: 'routers', foreignKey: 'id', localKey: 'routerId' },
+    session: { type: 'one', target: 'sessions', foreignKey: 'id', localKey: 'sessionId' },
   },
 };
 
@@ -195,6 +217,14 @@ function matchesWhere(record: any, where: any, model: ModelName, store: MockStor
     if (key === 'operatorId_phone' && condition !== null && typeof condition === 'object') {
       const composite = condition as { operatorId?: string | null; phone?: string };
       if (record.operatorId !== (composite.operatorId ?? null) || record.phone !== composite.phone) {
+        return false;
+      }
+      continue;
+    }
+
+    if (key === 'operatorId_code' && condition !== null && typeof condition === 'object') {
+      const composite = condition as { operatorId?: string; code?: string };
+      if (record.operatorId !== composite.operatorId || record.code !== composite.code) {
         return false;
       }
       continue;
@@ -430,6 +460,23 @@ function applyDefaults(model: ModelName, data: any): any {
         ...clean,
         id,
       };
+    case 'voucherBatches':
+      return {
+        expiresAt: null,
+        createdAt: now,
+        ...clean,
+        id,
+      };
+    case 'vouchers':
+      return {
+        status: 'UNUSED',
+        expiresAt: null,
+        redeemedAt: null,
+        sessionId: null,
+        createdAt: now,
+        ...clean,
+        id,
+      };
   }
 }
 
@@ -481,8 +528,72 @@ function createModelDelegate(model: ModelName, store: MockStore) {
           throw new Error('Unique constraint failed on the fields: (`slug`)');
         }
       }
+      if (model === 'vouchers') {
+        if (
+          store.vouchers.some(
+            (v) => v.operatorId === record.operatorId && v.code === record.code
+          )
+        ) {
+          throw Object.assign(
+            new Error('Unique constraint failed on the fields: (`operatorId`,`code`)'),
+            { code: 'P2002' }
+          );
+        }
+        if (
+          record.sessionId !== null &&
+          record.sessionId !== undefined &&
+          store.vouchers.some((v) => v.sessionId === record.sessionId)
+        ) {
+          throw Object.assign(
+            new Error('Unique constraint failed on the fields: (`sessionId`)'),
+            { code: 'P2002' }
+          );
+        }
+      }
       store[model].push(record);
       return applySelectAndInclude(record, args, model, store);
+    },
+
+    createMany: async (args: any) => {
+      const rows = Array.isArray(args?.data) ? args.data : args?.data ? [args.data] : [];
+      const skipDuplicates = Boolean(args?.skipDuplicates);
+      let count = 0;
+      const pending: any[] = [];
+      for (const raw of rows) {
+        const record = applyDefaults(model, raw);
+        if (model === 'vouchers') {
+          const dupCode =
+            store.vouchers.some(
+              (v) => v.operatorId === record.operatorId && v.code === record.code
+            ) ||
+            pending.some(
+              (v) => v.operatorId === record.operatorId && v.code === record.code
+            );
+          if (dupCode) {
+            if (skipDuplicates) continue;
+            throw Object.assign(
+              new Error('Unique constraint failed on the fields: (`operatorId`,`code`)'),
+              { code: 'P2002' }
+            );
+          }
+          const dupSession =
+            record.sessionId !== null &&
+            record.sessionId !== undefined &&
+            (store.vouchers.some((v) => v.sessionId === record.sessionId) ||
+              pending.some((v) => v.sessionId === record.sessionId));
+          if (dupSession) {
+            if (skipDuplicates) continue;
+            throw Object.assign(
+              new Error('Unique constraint failed on the fields: (`sessionId`)'),
+              { code: 'P2002' }
+            );
+          }
+        }
+        pending.push(record);
+        count++;
+      }
+      store[model].push(...pending);
+      return { count };
     },
 
     update: async (args: any) => {
@@ -569,6 +680,8 @@ export function createMockPrisma(seed?: Partial<MockStore>): MockPrismaClient {
     plans: [...(seed?.plans ?? [])],
     sessions: [...(seed?.sessions ?? [])],
     payments: [...(seed?.payments ?? [])],
+    voucherBatches: [...(seed?.voucherBatches ?? [])],
+    vouchers: [...(seed?.vouchers ?? [])],
   };
 
   const client: any = {
@@ -582,6 +695,8 @@ export function createMockPrisma(seed?: Partial<MockStore>): MockPrismaClient {
       store.plans.length = 0;
       store.sessions.length = 0;
       store.payments.length = 0;
+      store.voucherBatches.length = 0;
+      store.vouchers.length = 0;
     },
     operator: createModelDelegate('operators', store),
     subscriptionPayment: createModelDelegate('subscriptionPayments', store),
@@ -591,6 +706,8 @@ export function createMockPrisma(seed?: Partial<MockStore>): MockPrismaClient {
     plan: createModelDelegate('plans', store),
     session: createModelDelegate('sessions', store),
     payment: createModelDelegate('payments', store),
+    voucherBatch: createModelDelegate('voucherBatches', store),
+    voucher: createModelDelegate('vouchers', store),
     $transaction: async (fnOrArray: any) => {
       if (typeof fnOrArray === 'function') {
         return fnOrArray(client);

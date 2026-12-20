@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   Users,
   Tag,
+  Ticket,
   Radio,
   CreditCard,
   Router as RouterIcon,
@@ -32,6 +33,7 @@ import DashboardOverview from "../components/DashboardOverview";
 import OnboardingChecklist from "../components/OnboardingChecklist";
 import UsersManagement from "../components/UsersManagement";
 import PlansManagement from "../components/PlansManagement";
+import VouchersManagement from "../components/VouchersManagement";
 import SessionsManagement from "../components/SessionsManagement";
 import PaymentsManagement from "../components/PaymentsManagement";
 import SettingsPage from "../components/SettingsPage";
@@ -49,6 +51,7 @@ const PRIMARY_NAV: NavItem[] = [
   { name: "Overview", href: "/admin", icon: LayoutGrid },
   { name: "Users", href: "/admin/users", icon: Users },
   { name: "Plans", href: "/admin/plans", icon: Tag },
+  { name: "Vouchers", href: "/admin/vouchers", icon: Ticket },
   { name: "Sessions", href: "/admin/sessions", icon: Radio },
   { name: "Payments", href: "/admin/payments", icon: CreditCard },
 ];
@@ -378,6 +381,7 @@ const AdminDashboard: React.FC = () => {
               />
               <Route path="/users" element={<UsersManagement />} />
               <Route path="/plans" element={<PlansManagement />} />
+              <Route path="/vouchers" element={<VouchersManagement />} />
               <Route path="/sessions" element={<SessionsManagement />} />
               <Route path="/payments" element={<PaymentsManagement />} />
               <Route path="/routers" element={<RoutersManagement />} />

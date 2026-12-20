@@ -1,0 +1,408 @@
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import toast from 'react-hot-toast'
+import VouchersManagement from './VouchersManagement'
+import type { HttpTransport, HttpTransportRequest } from '../modules/http'
+import { createRuntime, RuntimeProvider } from '../runtime'
+
+vi.mock('react-hot-toast', () => ({
+  default: {
+    success: vi.fn(),
+    error: vi.fn(),
+  },
+}))
+
+const mockRouters = [
+  {
+    id: 'router-1',
+    name: 'Lobby Router',
+    location: 'Ground Floor',
+    host: '10.250.0.2',
+    port: 8728,
+    username: 'admin',
+    isActive: true,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  },
+  {
+    id: 'router-2',
+    name: 'Rooftop Router',
+    location: 'Floor 3',
+    host: '10.250.0.3',
+    port: 8728,
+    username: 'admin',
+    isActive: true,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  },
+]
+
+const mockPlans = [
+  {
+    id: 'plan-scoped',
+    name: '24h Pass',
+    price: 500,
+    duration: 24,
+    dataLimit: 'Unlimited',
+    speedLimit: '10Mbps',
+    isActive: true,
+    routerId: 'router-1',
+    router: { id: 'router-1', name: 'Lobby Router', location: 'Ground Floor' },
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  },
+  {
+    id: 'plan-global',
+    name: 'Global Weekly',
+    price: 2000,
+    duration: 168,
+    dataLimit: 'Unlimited',
+    speedLimit: '15Mbps',
+    isActive: true,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  },
+]
+
+const initialVouchers = [
+  {
+    id: 'v-1',
+    operatorId: 'op-1',
+    batchId: 'batch-1',
+    planId: 'plan-scoped',
+    routerId: 'router-1',
+    code: 'AB23',
+    status: 'UNUSED',
+    effectiveStatus: 'UNUSED',
+    expiresAt: null,
+    redeemedAt: null,
+    sessionId: null,
+    createdAt: '2026-12-20T10:00:00.000Z',
+    plan: {
+      id: 'plan-scoped',
+      name: '24h Pass',
+      price: 500,
+      duration: 24,
+      dataLimit: 'Unlimited',
+      speedLimit: '10Mbps',
+    },
+    router: { id: 'router-1', name: 'Lobby Router', location: 'Ground Floor' },
+  },
+  {
+    id: 'v-2',
+    operatorId: 'op-1',
+    batchId: 'batch-1',
+    planId: 'plan-scoped',
+    routerId: 'router-1',
+    code: 'CD45',
+    status: 'UNUSED',
+    effectiveStatus: 'EXPIRED',
+    expiresAt: '2026-12-19T10:00:00.000Z',
+    redeemedAt: null,
+    sessionId: null,
+    createdAt: '2026-12-18T10:00:00.000Z',
+    plan: {
+      id: 'plan-scoped',
+      name: '24h Pass',
+      price: 500,
+      duration: 24,
+      dataLimit: 'Unlimited',
+      speedLimit: '10Mbps',
+    },
+    router: { id: 'router-1', name: 'Lobby Router', location: 'Ground Floor' },
+  },
+]
+
+const initialBatches = [
+  {
+    id: 'batch-1',
+    operatorId: 'op-1',
+    planId: 'plan-scoped',
+    routerId: 'router-1',
+    quantity: 2,
+    expiresAt: null,
+    createdAt: '2026-12-20T10:00:00.000Z',
+    plan: {
+      id: 'plan-scoped',
+      name: '24h Pass',
+      price: 500,
+      duration: 24,
+      dataLimit: 'Unlimited',
+      speedLimit: '10Mbps',
+    },
+    router: { id: 'router-1', name: 'Lobby Router', location: 'Ground Floor' },
+    totalCount: 2,
+    unusedCount: 1,
+    redeemedCount: 0,
+    expiredCount: 1,
+  },
+]
+
+function renderVouchers(transport?: HttpTransport) {
+  const defaultTransport: HttpTransport = async (req) => {
+    if (req.url === '/admin/vouchers') {
+      return {
+        status: 200,
+        data: {
+          success: true,
+          data: {
+            vouchers: initialVouchers,
+            pagination: { page: 1, limit: 50, total: 2, pages: 1 },
+          },
+        },
+      }
+    }
+    if (req.url === '/admin/vouchers/batches' && req.method === 'GET') {
+      return { status: 200, data: { success: true, data: initialBatches } }
+    }
+    if (req.url === '/admin/plans') {
+      return { status: 200, data: { success: true, data: mockPlans } }
+    }
+    if (req.url === '/admin/routers') {
+      return { status: 200, data: { success: true, data: mockRouters } }
+    }
+    return { status: 404, data: { success: false, error: 'Not found' } }
+  }
+
+  const runtime = createRuntime({
+    transport: transport ?? defaultTransport,
+    storage: {
+      read: () => ({
+        token: 'test-token',
+        userJson: null,
+        lastVerifiedRaw: null,
+      }),
+      write: () => {},
+      clear: () => {},
+    },
+    clock: { now: () => 1_700_000_000_000 },
+  })
+
+  return render(
+    <RuntimeProvider runtime={runtime}>
+      <VouchersManagement />
+    </RuntimeProvider>
+  )
+}
+
+describe('VouchersManagement Component', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('loads and displays vouchers in All codes tab and batches in Batches tab', async () => {
+    renderVouchers()
+
+    await waitFor(() => {
+      expect(screen.getByText('AB23')).toBeInTheDocument()
+      expect(screen.getByText('CD45')).toBeInTheDocument()
+    })
+    expect(screen.getByText('Unused')).toBeInTheDocument()
+    expect(screen.getByText('Expired')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /batches/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/2 codes/i)).toBeInTheDocument()
+      expect(screen.getByText(/1 ready/i)).toBeInTheDocument()
+    })
+  })
+
+  it('completes 2-step Generate vouchers wizard, sends payload, and renders post-generation banner', async () => {
+    const requests: HttpTransportRequest[] = []
+    let currentVouchers = [...initialVouchers]
+    let currentBatches = [...initialBatches]
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    renderVouchers(async (req) => {
+      requests.push(req)
+      if (req.method === 'POST' && req.url === '/admin/vouchers/batches') {
+        const createdVouchers = [
+          {
+            id: 'v-3',
+            operatorId: 'op-1',
+            batchId: 'batch-2',
+            planId: 'plan-global',
+            routerId: 'router-2',
+            code: 'EF67',
+            status: 'UNUSED',
+            effectiveStatus: 'UNUSED',
+            expiresAt: null,
+            redeemedAt: null,
+            sessionId: null,
+            createdAt: '2026-12-20T12:00:00.000Z',
+            plan: {
+              id: 'plan-global',
+              name: 'Global Weekly',
+              price: 2000,
+              duration: 168,
+              dataLimit: 'Unlimited',
+              speedLimit: '15Mbps',
+            },
+            router: {
+              id: 'router-2',
+              name: 'Rooftop Router',
+              location: 'Floor 3',
+            },
+          },
+          {
+            id: 'v-4',
+            operatorId: 'op-1',
+            batchId: 'batch-2',
+            planId: 'plan-global',
+            routerId: 'router-2',
+            code: 'GH89',
+            status: 'UNUSED',
+            effectiveStatus: 'UNUSED',
+            expiresAt: null,
+            redeemedAt: null,
+            sessionId: null,
+            createdAt: '2026-12-20T12:00:00.000Z',
+            plan: {
+              id: 'plan-global',
+              name: 'Global Weekly',
+              price: 2000,
+              duration: 168,
+              dataLimit: 'Unlimited',
+              speedLimit: '15Mbps',
+            },
+            router: {
+              id: 'router-2',
+              name: 'Rooftop Router',
+              location: 'Floor 3',
+            },
+          },
+        ]
+        const createdBatch = {
+          id: 'batch-2',
+          operatorId: 'op-1',
+          planId: 'plan-global',
+          routerId: 'router-2',
+          quantity: 2,
+          expiresAt: null,
+          createdAt: '2026-12-20T12:00:00.000Z',
+          plan: createdVouchers[0].plan,
+          router: createdVouchers[0].router,
+        }
+        currentVouchers = [...createdVouchers, ...currentVouchers]
+        currentBatches = [
+          {
+            ...createdBatch,
+            totalCount: 2,
+            unusedCount: 2,
+            redeemedCount: 0,
+            expiredCount: 0,
+          },
+          ...currentBatches,
+        ]
+        return {
+          status: 201,
+          data: {
+            success: true,
+            data: { batch: createdBatch, vouchers: createdVouchers },
+          },
+        }
+      }
+      if (req.url === '/admin/vouchers') {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              vouchers: currentVouchers,
+              pagination: {
+                page: 1,
+                limit: 50,
+                total: currentVouchers.length,
+                pages: 1,
+              },
+            },
+          },
+        }
+      }
+      if (req.url === '/admin/vouchers/batches') {
+        return { status: 200, data: { success: true, data: currentBatches } }
+      }
+      if (req.url === '/admin/plans') {
+        return { status: 200, data: { success: true, data: mockPlans } }
+      }
+      if (req.url === '/admin/routers') {
+        return { status: 200, data: { success: true, data: mockRouters } }
+      }
+      return { status: 404, data: { success: false, error: 'Not found' } }
+    })
+
+    await waitFor(() => expect(screen.getByText('AB23')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /generate vouchers/i }))
+
+    const planSelect = await screen.findByLabelText(/^plan$/i)
+    fireEvent.change(planSelect, { target: { value: 'plan-global' } })
+
+    const routerSelect = await screen.findByLabelText(/^router$/i)
+    fireEvent.change(routerSelect, { target: { value: 'router-2' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /next/i }))
+
+    const quantityInput = await screen.findByLabelText(/^quantity$/i)
+    fireEvent.change(quantityInput, { target: { value: '2' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /generate 2 vouchers/i }))
+
+    await waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          method: 'POST',
+          url: '/admin/vouchers/batches',
+          data: {
+            planId: 'plan-global',
+            routerId: 'router-2',
+            quantity: 2,
+            expiresAt: null,
+          },
+        })
+      )
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(
+        /Generated 2 vouchers for Global Weekly/i
+      )
+      expect(screen.getByText('EF67')).toBeInTheDocument()
+      expect(screen.getByText('GH89')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /copy as message/i })
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: /print now/i })
+      ).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /copy as message/i }))
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1)
+      expect(writeText.mock.calls[0][0]).toContain('EF67')
+      expect(writeText.mock.calls[0][0]).toContain('GH89')
+      expect(toast.success).toHaveBeenCalled()
+    })
+  })
+
+  it('auto-inherits router when selecting a router-scoped plan in the wizard', async () => {
+    renderVouchers()
+
+    await waitFor(() => expect(screen.getByText('AB23')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /generate vouchers/i }))
+
+    const planSelect = (await screen.findByLabelText(
+      /^plan$/i
+    )) as HTMLSelectElement
+    expect(planSelect.value).toBe('plan-scoped')
+    expect(screen.queryByLabelText(/^router$/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/Lobby Router — Ground Floor/i)).toBeInTheDocument()
+  })
+})
