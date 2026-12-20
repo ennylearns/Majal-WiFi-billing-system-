@@ -251,6 +251,18 @@ const CustomerPortal: React.FC = () => {
                 </button>
               )}
             </div>
+            {session.transferred && (
+              <div
+                role="status"
+                data-testid="voucher-transferred-notice"
+                className="flex items-center gap-2 px-2.5 py-2 rounded-control bg-admin-canvas/60 border border-admin-accent/30 text-[11px] text-admin-text-secondary"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 text-admin-accent shrink-0" />
+                <span>
+                  Voucher transferred to this device — previous device disconnected.
+                </span>
+              </div>
+            )}
             {session.voucherCode && (
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-admin-accent/20">
                 <div className="flex items-center gap-2 min-w-0">

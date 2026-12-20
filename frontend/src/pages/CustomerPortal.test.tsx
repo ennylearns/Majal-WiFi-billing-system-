@@ -888,4 +888,125 @@ describe("CustomerPortal", () => {
       );
     });
   });
+
+  it("displays transfer feedback when an active voucher is moved from another device", async () => {
+    const store = new Map<string, string>();
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          store.set(key, value);
+        },
+        removeItem: (key: string) => {
+          store.delete(key);
+        },
+        clear: () => {
+          store.clear();
+        },
+      },
+    });
+    const endTime = new Date(Date.now() + 2 * 3_600_000).toISOString();
+    const { transport } = createPortalTransport({
+      handler: (req) => {
+        if (req.url === "/public/vouchers/redeem" && req.method === "POST") {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                sessionToken: "tok-voucher-handover",
+                plan: {
+                  id: "plan-1",
+                  name: "1 Hour Pass",
+                  price: 50,
+                  duration: 1,
+                  dataLimit: "Unlimited",
+                  speedLimit: "15 Mbps",
+                },
+                startTime: new Date().toISOString(),
+                endTime,
+                voucherCode: "HND1",
+                transferred: true,
+              },
+            },
+          };
+        }
+        return null;
+      },
+    });
+
+    renderWithRuntime({
+      initialEntry: "/?routerId=router-1&mac=AA:BB:CC:DD:EE:20&voucher=HND1",
+      transport,
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("tab", { name: /Use a voucher/i })
+      ).toHaveAttribute("aria-selected", "true");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("voucher-transferred-notice")
+      ).toHaveTextContent(/transferred to this device/i);
+    });
+    expect(screen.getByTestId("active-voucher-code")).toHaveTextContent("HND1");
+  });
+
+  it("displays descriptive inline error when voucher session was terminated", async () => {
+    const store = new Map<string, string>();
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          store.set(key, value);
+        },
+        removeItem: (key: string) => {
+          store.delete(key);
+        },
+        clear: () => {
+          store.clear();
+        },
+      },
+    });
+    const { transport } = createPortalTransport({
+      handler: (req) => {
+        if (req.url === "/public/vouchers/redeem" && req.method === "POST") {
+          return {
+            status: 410,
+            data: {
+              success: false,
+              code: "VOUCHER_SESSION_TERMINATED",
+              error: "This voucher session has been terminated by the operator",
+            },
+          };
+        }
+        return null;
+      },
+    });
+
+    renderWithRuntime({
+      initialEntry: "/?routerId=router-1&voucher=TRM1",
+      transport,
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("tab", { name: /Use a voucher/i })
+      ).toHaveAttribute("aria-selected", "true");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "This voucher session has been terminated by the operator"
+      );
+    });
+  });
 });

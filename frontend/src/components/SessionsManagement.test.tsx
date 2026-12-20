@@ -28,7 +28,7 @@ const mockSessions = [
   },
 ]
 
-function renderWithRuntime(transport?: HttpTransport) {
+function renderWithRuntime(transport?: HttpTransport, initialEntry = '/admin/sessions') {
   const defaultTransport: HttpTransport = async () => ({
     status: 200,
     data: { success: true, data: { sessions: mockSessions, pagination: { page: 1, limit: 10, total: 1, pages: 1 } } },
@@ -40,7 +40,7 @@ function renderWithRuntime(transport?: HttpTransport) {
   })
   return render(
     <RuntimeProvider runtime={runtime}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <SessionsManagement />
       </MemoryRouter>
     </RuntimeProvider>
@@ -95,5 +95,20 @@ describe('SessionsManagement Component', () => {
       expect(toast.error).toHaveBeenCalledWith('MikroTik router unreachable')
     })
     confirmSpy.mockRestore()
+  })
+
+  it('auto-opens session details drawer and highlights row when sessionId query param is present', async () => {
+    renderWithRuntime(undefined, '/admin/sessions?sessionId=sess-1')
+
+    await waitFor(() => {
+      expect(screen.getByText('Session Details')).toBeInTheDocument()
+    })
+    expect(screen.getByText('tok-1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /disconnect session/i })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /close drawer/i }))
+    await waitFor(() => {
+      expect(screen.queryByText('Session Details')).not.toBeInTheDocument()
+    })
   })
 })

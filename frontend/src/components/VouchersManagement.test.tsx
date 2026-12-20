@@ -1,4 +1,5 @@
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import toast from "react-hot-toast";
 import VouchersManagement from "./VouchersManagement";
@@ -228,7 +229,9 @@ function renderVouchers(transport?: HttpTransport) {
 
   return render(
     <RuntimeProvider runtime={runtime}>
-      <VouchersManagement />
+      <MemoryRouter>
+        <VouchersManagement />
+      </MemoryRouter>
     </RuntimeProvider>
   );
 }
@@ -934,5 +937,93 @@ describe("VouchersManagement Component", () => {
     expect(printSpy).toHaveBeenCalledTimes(1);
 
     printSpy.mockRestore();
+  });
+
+  it("renders a View session link for REDEEMED vouchers with a sessionId", async () => {
+    const vouchersWithRedeemed = [
+      ...initialVouchers,
+      {
+        id: "v-redeemed",
+        operatorId: "op-1",
+        batchId: "batch-1",
+        planId: "plan-scoped",
+        routerId: "router-1",
+        code: "RM89",
+        status: "REDEEMED",
+        effectiveStatus: "REDEEMED",
+        expiresAt: null,
+        redeemedAt: "2026-12-20T11:00:00.000Z",
+        sessionId: "sess-voucher-42",
+        createdAt: "2026-12-20T10:00:00.000Z",
+        plan: {
+          id: "plan-scoped",
+          name: "24h Pass",
+          price: 500,
+          duration: 24,
+          dataLimit: "Unlimited",
+          speedLimit: "10Mbps",
+        },
+        router: {
+          id: "router-1",
+          name: "Lobby Router",
+          location: "Ground Floor",
+        },
+      },
+    ];
+
+    renderVouchers(async (req) => {
+      if (req.url === "/admin/vouchers") {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              vouchers: vouchersWithRedeemed,
+              summary: initialSummary,
+              stockByPlan: initialStockByPlan,
+              pagination: { page: 1, limit: 50, total: 3, pages: 1 },
+            },
+          },
+        };
+      }
+      if (req.url === "/admin/vouchers/batches" && req.method === "GET") {
+        return { status: 200, data: { success: true, data: initialBatches } };
+      }
+      if (req.url === "/admin/plans") {
+        return { status: 200, data: { success: true, data: mockPlans } };
+      }
+      if (req.url === "/admin/routers") {
+        return { status: 200, data: { success: true, data: mockRouters } };
+      }
+      if (req.url === "/admin/onboarding") {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              gatewayConfigured: true,
+              routerProvisioned: true,
+              planCreated: true,
+              completed: true,
+              operatorSlug: "campus-wifi",
+            },
+          },
+        };
+      }
+      return { status: 404, data: { success: false, error: "Not found" } };
+    });
+
+    await waitFor(() => expect(screen.getByText("RM89")).toBeInTheDocument());
+
+    const viewSessionLink = screen.getByRole("link", {
+      name: /view session for rm89/i,
+    });
+    expect(viewSessionLink).toHaveAttribute(
+      "href",
+      "/admin/sessions?sessionId=sess-voucher-42"
+    );
+    expect(
+      screen.queryByRole("link", { name: /view session for ab23/i })
+    ).not.toBeInTheDocument();
   });
 });

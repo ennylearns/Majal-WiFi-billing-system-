@@ -31,6 +31,8 @@ import defaultVoucherService, {
   VoucherRouterMismatchError,
   VoucherRouterNotFoundError,
   VoucherService,
+  VoucherSessionExpiredError,
+  VoucherSessionTerminatedError,
   VoucherValidationError,
 } from "../services/voucherService";
 import { normalizeValidMac } from "../services/sessionService";
@@ -684,6 +686,20 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
           return res.status(404).json({
             success: false,
             code: "VOUCHER_NOT_FOUND",
+            error: error.message,
+          });
+        }
+        if (error instanceof VoucherSessionTerminatedError) {
+          return res.status(410).json({
+            success: false,
+            code: "VOUCHER_SESSION_TERMINATED",
+            error: error.message,
+          });
+        }
+        if (error instanceof VoucherSessionExpiredError) {
+          return res.status(410).json({
+            success: false,
+            code: "VOUCHER_SESSION_EXPIRED",
             error: error.message,
           });
         }

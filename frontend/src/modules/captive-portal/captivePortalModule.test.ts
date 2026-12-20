@@ -1963,4 +1963,59 @@ describe("captivePortalModule", () => {
     expect(portal.getSnapshot().voucherError).toBe("Voucher code not found");
     expect(portal.getSnapshot().session).toBeNull();
   });
+
+  it("sets transferred flag and notifies user when voucher session is transferred from another device", async () => {
+    const startNow = 1_700_000_000_000;
+    const endTime = new Date(startNow + 2 * 3_600_000).toISOString();
+    const { clock } = createFakeClock(startNow);
+    const notices: PortalNotice[] = [];
+
+    const portal = createCaptivePortalModule({
+      transport: {
+        getRouters: async () => [routerA],
+        getPlans: async () => [planA],
+        getTrialStatus: async () => ({
+          status: "ELIGIBLE",
+          isEligible: true,
+          inCooldown: false,
+        }),
+        startTrial: async () => ({ kind: "cooldown" }),
+        initiatePayment: async () => ({ kind: "poll", reference: "ref-1" }),
+        getPaymentStatus: async () => ({ status: "PENDING" }),
+        connect: async () => ({}),
+        redeemVoucher: async () => ({
+          sessionToken: "tok-handover",
+          plan: {
+            id: planA.id,
+            name: planA.name,
+            price: planA.price,
+            duration: planA.duration,
+            dataLimit: planA.dataLimit,
+            speedLimit: planA.speedLimit,
+          },
+          startTime: new Date(startNow - 3_600_000).toISOString(),
+          endTime,
+          voucherCode: "HND1",
+          transferred: true,
+        }),
+      },
+      navigation: { setRouterId: () => {}, redirectTo: () => {} },
+      clock,
+      notifier: (notice) => notices.push(notice),
+    });
+
+    await portal.syncQuery({
+      routerId: "router-1",
+      mac: "AA:BB:CC:DD:EE:20",
+      voucher: "HND1",
+    });
+    await portal.redeemVoucher();
+
+    expect(portal.getSnapshot().session?.transferred).toBe(true);
+    expect(notices).toContainEqual({
+      level: "success",
+      message:
+        "Voucher transferred to this device — previous device disconnected",
+    });
+  });
 });
