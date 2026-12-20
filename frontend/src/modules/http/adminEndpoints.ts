@@ -1,6 +1,8 @@
 import type {
   BillingCheckoutResult,
   DashboardStats,
+  DeleteUnusedBatchVouchersResponse,
+  DeleteVouchersResponse,
   GeneratedVoucherBatchResponse,
   GenerateVoucherBatchPayload,
   HealthCheckResponse,
@@ -75,6 +77,11 @@ export interface AdminEndpoints {
   generateVoucherBatch(
     payload: GenerateVoucherBatchPayload
   ): Promise<GeneratedVoucherBatchResponse>
+  deleteVoucher(id: string): Promise<DeleteVouchersResponse>
+  bulkDeleteVouchers(ids: string[]): Promise<DeleteVouchersResponse>
+  deleteUnusedBatchVouchers(
+    batchId: string
+  ): Promise<DeleteUnusedBatchVouchersResponse>
   getHealth(): Promise<HealthCheckResponse>
   getOnboardingStatus(): Promise<OnboardingStatus>
   getPaymentGatewaySettings(): Promise<PaymentGatewaySettings>
@@ -294,6 +301,34 @@ export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
         data: payload,
         authenticated: true,
         fallbackMessage: 'Failed to generate voucher batch',
+      })
+    },
+
+    deleteVoucher(id) {
+      return client.requestObject<DeleteVouchersResponse>({
+        method: 'DELETE',
+        url: `/admin/vouchers/${encodeURIComponent(id)}`,
+        authenticated: true,
+        fallbackMessage: 'Failed to delete voucher',
+      })
+    },
+
+    bulkDeleteVouchers(ids) {
+      return client.requestObject<DeleteVouchersResponse>({
+        method: 'POST',
+        url: '/admin/vouchers/bulk-delete',
+        data: { ids },
+        authenticated: true,
+        fallbackMessage: 'Failed to delete selected vouchers',
+      })
+    },
+
+    deleteUnusedBatchVouchers(batchId) {
+      return client.requestObject<DeleteUnusedBatchVouchersResponse>({
+        method: 'DELETE',
+        url: `/admin/vouchers/batches/${encodeURIComponent(batchId)}/unused`,
+        authenticated: true,
+        fallbackMessage: 'Failed to delete unused batch vouchers',
       })
     },
 

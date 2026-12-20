@@ -41,8 +41,11 @@ import defaultSubscriptionService, {
   SubscriptionService,
 } from "../services/subscriptionService";
 import defaultVoucherService, {
+  VoucherBatchNotFoundError,
   VoucherCodeExhaustedError,
+  VoucherNotFoundError,
   VoucherPlanNotFoundError,
+  VoucherRedeemedDeleteError,
   VoucherRouterNotFoundError,
   VoucherService,
   VoucherValidationError,
@@ -1353,6 +1356,7 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
       const status =
         statusParam === "ALL" ||
         statusParam === "UNUSED" ||
+        statusParam === "USED" ||
         statusParam === "REDEEMED" ||
         statusParam === "EXPIRED"
           ? statusParam
@@ -1465,6 +1469,124 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
       }
     }
   );
+
+  router.post(
+    "/vouchers/bulk-delete",
+    [body("ids").isArray({ min: 1 }), body("ids.*").isString().trim().notEmpty()],
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+          return res.status(400).json({
+            success: false,
+            error: "At least one voucher ID is required",
+            errors: errors.array(),
+          });
+        }
+
+        const operatorId = resolveScopedOperatorId(req);
+        if (!operatorId) {
+          return res
+            .status(400)
+            .json({ success: false, error: "Operator context required" });
+        }
+
+        const result = await voucherService.deleteUnusedVouchers(
+          operatorId,
+          req.body.ids
+        );
+        return res.json({
+          success: true,
+          data: result,
+          message: `Deleted ${result.deletedCount} voucher${result.deletedCount === 1 ? "" : "s"}`,
+        });
+      } catch (error: any) {
+        if (error instanceof VoucherValidationError) {
+          return res.status(400).json({ success: false, error: error.message });
+        }
+        if (error instanceof VoucherNotFoundError) {
+          return res.status(404).json({ success: false, error: error.message });
+        }
+        if (error instanceof VoucherRedeemedDeleteError) {
+          return res.status(409).json({ success: false, error: error.message });
+        }
+        return res.status(500).json({
+          success: false,
+          error: error?.message || "Failed to delete vouchers",
+        });
+      }
+    }
+  );
+
+  router.delete(
+    "/vouchers/batches/:id/unused",
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const operatorId = resolveScopedOperatorId(req);
+        if (!operatorId) {
+          return res
+            .status(400)
+            .json({ success: false, error: "Operator context required" });
+        }
+
+        const result = await voucherService.deleteUnusedBatchVouchers(
+          operatorId,
+          req.params.id
+        );
+        return res.json({
+          success: true,
+          data: result,
+          message: `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? "" : "s"}`,
+        });
+      } catch (error: any) {
+        if (error instanceof VoucherValidationError) {
+          return res.status(400).json({ success: false, error: error.message });
+        }
+        if (error instanceof VoucherBatchNotFoundError) {
+          return res.status(404).json({ success: false, error: error.message });
+        }
+        return res.status(500).json({
+          success: false,
+          error: error?.message || "Failed to delete unused batch vouchers",
+        });
+      }
+    }
+  );
+
+  router.delete("/vouchers/:id", async (req: AuthRequest, res: Response) => {
+    try {
+      const operatorId = resolveScopedOperatorId(req);
+      if (!operatorId) {
+        return res
+          .status(400)
+          .json({ success: false, error: "Operator context required" });
+      }
+
+      const result = await voucherService.deleteUnusedVoucher(
+        operatorId,
+        req.params.id
+      );
+      return res.json({
+        success: true,
+        data: result,
+        message: "Voucher deleted",
+      });
+    } catch (error: any) {
+      if (error instanceof VoucherValidationError) {
+        return res.status(400).json({ success: false, error: error.message });
+      }
+      if (error instanceof VoucherNotFoundError) {
+        return res.status(404).json({ success: false, error: error.message });
+      }
+      if (error instanceof VoucherRedeemedDeleteError) {
+        return res.status(409).json({ success: false, error: error.message });
+      }
+      return res.status(500).json({
+        success: false,
+        error: error?.message || "Failed to delete voucher",
+      });
+    }
+  });
 
   router.get("/billing", async (req: AuthRequest, res: Response) => {
     try {

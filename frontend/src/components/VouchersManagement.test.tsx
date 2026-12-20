@@ -138,6 +138,37 @@ const initialBatches = [
   },
 ]
 
+const initialSummary = {
+  totalGenerated: 3,
+  totalBatches: 1,
+  unusedCount: 1,
+  unusedValue: 500,
+  redeemedCount: 1,
+  redeemedPercentage: 33.3,
+  soldValue: 2000,
+}
+
+const initialStockByPlan = [
+  {
+    planId: 'plan-scoped',
+    planName: '24h Pass',
+    planPrice: 500,
+    total: 2,
+    unused: 1,
+    redeemed: 0,
+    expired: 1,
+  },
+  {
+    planId: 'plan-global',
+    planName: 'Global Weekly',
+    planPrice: 2000,
+    total: 1,
+    unused: 0,
+    redeemed: 1,
+    expired: 0,
+  },
+]
+
 function renderVouchers(transport?: HttpTransport) {
   const defaultTransport: HttpTransport = async (req) => {
     if (req.url === '/admin/vouchers') {
@@ -147,6 +178,8 @@ function renderVouchers(transport?: HttpTransport) {
           success: true,
           data: {
             vouchers: initialVouchers,
+            summary: initialSummary,
+            stockByPlan: initialStockByPlan,
             pagination: { page: 1, limit: 50, total: 2, pages: 1 },
           },
         },
@@ -197,13 +230,13 @@ describe('VouchersManagement Component', () => {
       expect(screen.getByText('AB23')).toBeInTheDocument()
       expect(screen.getByText('CD45')).toBeInTheDocument()
     })
-    expect(screen.getByText('Unused')).toBeInTheDocument()
-    expect(screen.getByText('Expired')).toBeInTheDocument()
+    expect(screen.getAllByText('Unused').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Expired').length).toBeGreaterThan(0)
 
     fireEvent.click(screen.getByRole('button', { name: /batches/i }))
     await waitFor(() => {
       expect(screen.getByText(/2 codes/i)).toBeInTheDocument()
-      expect(screen.getByText(/1 ready/i)).toBeInTheDocument()
+      expect(screen.getAllByText(/1 ready/i).length).toBeGreaterThan(0)
     })
   })
 
@@ -314,6 +347,8 @@ describe('VouchersManagement Component', () => {
             success: true,
             data: {
               vouchers: currentVouchers,
+              summary: initialSummary,
+              stockByPlan: initialStockByPlan,
               pagination: {
                 page: 1,
                 limit: 50,
@@ -404,5 +439,372 @@ describe('VouchersManagement Component', () => {
     expect(planSelect.value).toBe('plan-scoped')
     expect(screen.queryByLabelText(/^router$/i)).not.toBeInTheDocument()
     expect(screen.getByText(/Lobby Router — Ground Floor/i)).toBeInTheDocument()
+  })
+
+  it('displays 4 KPI cards and clickable Stock by plan bars that filter All codes', async () => {
+    const requests: HttpTransportRequest[] = []
+    renderVouchers(async (req) => {
+      requests.push(req)
+      if (req.url === '/admin/vouchers') {
+        const filtered =
+          req.params?.planId === 'plan-global'
+            ? []
+            : initialVouchers
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              vouchers: filtered,
+              summary: initialSummary,
+              stockByPlan: initialStockByPlan,
+              pagination: {
+                page: 1,
+                limit: 50,
+                total: filtered.length,
+                pages: 1,
+              },
+            },
+          },
+        }
+      }
+      if (req.url === '/admin/vouchers/batches') {
+        return { status: 200, data: { success: true, data: initialBatches } }
+      }
+      if (req.url === '/admin/plans') {
+        return { status: 200, data: { success: true, data: mockPlans } }
+      }
+      if (req.url === '/admin/routers') {
+        return { status: 200, data: { success: true, data: mockRouters } }
+      }
+      return { status: 404, data: { success: false, error: 'Not found' } }
+    })
+
+    await waitFor(() => expect(screen.getByText('AB23')).toBeInTheDocument())
+
+    expect(screen.getByText('Generated')).toBeInTheDocument()
+    expect(screen.getByText('Ready to sell')).toBeInTheDocument()
+    expect(screen.getByText('Redeemed')).toBeInTheDocument()
+    expect(screen.getByText('Sold through vouchers')).toBeInTheDocument()
+    expect(screen.getAllByText('₦500').length).toBeGreaterThan(0)
+    expect(screen.getByText('33.3%')).toBeInTheDocument()
+    expect(screen.getAllByText('₦2,000').length).toBeGreaterThan(0)
+    expect(screen.getByText('Stock by plan')).toBeInTheDocument()
+
+    const stockButton = screen.getByRole('button', {
+      name: /Global Weekly/i,
+    })
+    fireEvent.click(stockButton)
+
+    await waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          method: 'GET',
+          url: '/admin/vouchers',
+          params: expect.objectContaining({ planId: 'plan-global' }),
+        })
+      )
+    })
+  })
+
+  it('filters by status pills, plan select, sort dropdown, search input, and batch View codes', async () => {
+    const requests: HttpTransportRequest[] = []
+    renderVouchers(async (req) => {
+      requests.push(req)
+      if (req.url === '/admin/vouchers') {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              vouchers: initialVouchers,
+              summary: initialSummary,
+              stockByPlan: initialStockByPlan,
+              pagination: { page: 1, limit: 50, total: 2, pages: 1 },
+            },
+          },
+        }
+      }
+      if (req.url === '/admin/vouchers/batches') {
+        return { status: 200, data: { success: true, data: initialBatches } }
+      }
+      if (req.url === '/admin/plans') {
+        return { status: 200, data: { success: true, data: mockPlans } }
+      }
+      if (req.url === '/admin/routers') {
+        return { status: 200, data: { success: true, data: mockRouters } }
+      }
+      return { status: 404, data: { success: false, error: 'Not found' } }
+    })
+
+    await waitFor(() => expect(screen.getByText('AB23')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /^Used$/i }))
+    await waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          url: '/admin/vouchers',
+          params: expect.objectContaining({ status: 'USED' }),
+        })
+      )
+    })
+
+    fireEvent.change(screen.getByLabelText(/sort vouchers/i), {
+      target: { value: 'code_asc' },
+    })
+    await waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          url: '/admin/vouchers',
+          params: expect.objectContaining({ sort: 'code_asc' }),
+        })
+      )
+    })
+
+    fireEvent.change(screen.getByPlaceholderText(/search code/i), {
+      target: { value: 'ab2' },
+    })
+    await waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          url: '/admin/vouchers',
+          params: expect.objectContaining({ search: 'ab2' }),
+        })
+      )
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /batches/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /view codes/i }))
+    await waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          url: '/admin/vouchers',
+          params: expect.objectContaining({ batchId: 'batch-1' }),
+        })
+      )
+      expect(screen.getByLabelText(/clear batch filter/i)).toBeInTheDocument()
+    })
+  })
+
+  it('supports click-to-copy, per-row copy as message, bulk selection actions, and hides Delete on REDEEMED rows', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    const mixedVouchers = [
+      ...initialVouchers,
+      {
+        id: 'v-redeemed',
+        operatorId: 'op-1',
+        batchId: 'batch-1',
+        planId: 'plan-scoped',
+        routerId: 'router-1',
+        code: 'RE99',
+        status: 'REDEEMED',
+        effectiveStatus: 'REDEEMED',
+        expiresAt: null,
+        redeemedAt: '2026-12-20T11:00:00.000Z',
+        sessionId: 'sess-1',
+        createdAt: '2026-12-20T09:00:00.000Z',
+        plan: initialVouchers[0].plan,
+        router: initialVouchers[0].router,
+      },
+    ]
+
+    renderVouchers(async (req) => {
+      if (req.url === '/admin/vouchers') {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              vouchers: mixedVouchers,
+              summary: initialSummary,
+              stockByPlan: initialStockByPlan,
+              pagination: { page: 1, limit: 50, total: 3, pages: 1 },
+            },
+          },
+        }
+      }
+      if (req.url === '/admin/vouchers/batches') {
+        return { status: 200, data: { success: true, data: initialBatches } }
+      }
+      if (req.url === '/admin/plans') {
+        return { status: 200, data: { success: true, data: mockPlans } }
+      }
+      if (req.url === '/admin/routers') {
+        return { status: 200, data: { success: true, data: mockRouters } }
+      }
+      return { status: 404, data: { success: false, error: 'Not found' } }
+    })
+
+    await waitFor(() => expect(screen.getByText('RE99')).toBeInTheDocument())
+
+    expect(
+      screen.getByRole('button', { name: /delete voucher AB23/i })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /delete voucher RE99/i })
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /^AB23$/ }))
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('AB23')
+    })
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /copy AB23 as message/i })
+    )
+    await waitFor(() => {
+      expect(writeText).toHaveBeenLastCalledWith(
+        expect.stringContaining('AB23')
+      )
+      expect(writeText).toHaveBeenLastCalledWith(
+        expect.stringContaining('24h Pass')
+      )
+    })
+
+    fireEvent.click(screen.getByLabelText(/select voucher AB23/i))
+    fireEvent.click(screen.getByLabelText(/select voucher CD45/i))
+
+    expect(screen.getByText(/2 selected/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /copy codes/i }))
+    await waitFor(() => {
+      expect(writeText).toHaveBeenLastCalledWith('AB23\nCD45')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /^clear$/i }))
+    expect(screen.queryByText(/2 selected/i)).not.toBeInTheDocument()
+  })
+
+  it('requires confirmation before single delete, bulk delete, and batch delete unused', async () => {
+    const requests: HttpTransportRequest[] = []
+    let currentVouchers = [...initialVouchers]
+    let currentBatches = [...initialBatches]
+
+    renderVouchers(async (req) => {
+      requests.push(req)
+      if (req.method === 'DELETE' && req.url === '/admin/vouchers/v-1') {
+        currentVouchers = currentVouchers.filter((v) => v.id !== 'v-1')
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: { deletedCount: 1, deletedBatchIds: [] },
+          },
+        }
+      }
+      if (req.method === 'POST' && req.url === '/admin/vouchers/bulk-delete') {
+        const ids = (req.data as { ids: string[] }).ids
+        currentVouchers = currentVouchers.filter((v) => !ids.includes(v.id))
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: { deletedCount: ids.length, deletedBatchIds: [] },
+          },
+        }
+      }
+      if (
+        req.method === 'DELETE' &&
+        req.url === '/admin/vouchers/batches/batch-1/unused'
+      ) {
+        currentVouchers = []
+        currentBatches = []
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: { deletedCount: 2, remainingCount: 0, batchDeleted: true },
+          },
+        }
+      }
+      if (req.url === '/admin/vouchers') {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              vouchers: currentVouchers,
+              summary: initialSummary,
+              stockByPlan: initialStockByPlan,
+              pagination: {
+                page: 1,
+                limit: 50,
+                total: currentVouchers.length,
+                pages: 1,
+              },
+            },
+          },
+        }
+      }
+      if (req.url === '/admin/vouchers/batches') {
+        return { status: 200, data: { success: true, data: currentBatches } }
+      }
+      if (req.url === '/admin/plans') {
+        return { status: 200, data: { success: true, data: mockPlans } }
+      }
+      if (req.url === '/admin/routers') {
+        return { status: 200, data: { success: true, data: mockRouters } }
+      }
+      return { status: 404, data: { success: false, error: 'Not found' } }
+    })
+
+    await waitFor(() => expect(screen.getByText('AB23')).toBeInTheDocument())
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /delete voucher AB23/i })
+    )
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(
+      requests.some(
+        (r) => r.method === 'DELETE' && r.url === '/admin/vouchers/v-1'
+      )
+    ).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: /^confirm delete$/i }))
+    await waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          method: 'DELETE',
+          url: '/admin/vouchers/v-1',
+        })
+      )
+    })
+
+    await waitFor(() => expect(screen.queryByText('AB23')).not.toBeInTheDocument())
+
+    fireEvent.click(screen.getByLabelText(/select voucher CD45/i))
+    fireEvent.click(screen.getByRole('button', { name: /delete unused/i }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^confirm delete$/i }))
+
+    await waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          method: 'POST',
+          url: '/admin/vouchers/bulk-delete',
+          data: { ids: ['v-2'] },
+        })
+      )
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /batches/i }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: /delete unused/i })
+    )
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^confirm delete$/i }))
+
+    await waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          method: 'DELETE',
+          url: '/admin/vouchers/batches/batch-1/unused',
+        })
+      )
+    })
   })
 })

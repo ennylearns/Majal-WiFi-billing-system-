@@ -427,14 +427,47 @@ export interface VoucherBatch {
   expiredCount: number;
 }
 
+export interface VoucherSummaryKPIs {
+  totalGenerated: number;
+  totalBatches: number;
+  unusedCount: number;
+  unusedValue: number;
+  redeemedCount: number;
+  redeemedPercentage: number;
+  soldValue: number;
+}
+
+export interface VoucherStockByPlanItem {
+  planId: string;
+  planName: string;
+  planPrice: number;
+  total: number;
+  unused: number;
+  redeemed: number;
+  expired: number;
+}
+
 export interface VoucherListResponse {
   vouchers: Voucher[];
+  summary: VoucherSummaryKPIs;
+  stockByPlan: VoucherStockByPlanItem[];
   pagination: {
     page: number;
     limit: number;
     total: number;
     pages: number;
   };
+}
+
+export interface DeleteVouchersResponse {
+  deletedCount: number;
+  deletedBatchIds: string[];
+}
+
+export interface DeleteUnusedBatchVouchersResponse {
+  deletedCount: number;
+  remainingCount: number;
+  batchDeleted: boolean;
 }
 
 export interface GenerateVoucherBatchPayload {
