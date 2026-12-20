@@ -381,7 +381,15 @@ const AdminDashboard: React.FC = () => {
               />
               <Route path="/users" element={<UsersManagement />} />
               <Route path="/plans" element={<PlansManagement />} />
-              <Route path="/vouchers" element={<VouchersManagement />} />
+              <Route
+                path="/vouchers"
+                element={
+                  <VouchersManagement
+                    operatorName={operatorDisplayName}
+                    operatorSlug={onboarding?.operatorSlug}
+                  />
+                }
+              />
               <Route path="/sessions" element={<SessionsManagement />} />
               <Route path="/payments" element={<PaymentsManagement />} />
               <Route path="/routers" element={<RoutersManagement />} />

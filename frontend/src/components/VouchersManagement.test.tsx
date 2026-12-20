@@ -161,6 +161,21 @@ function renderVouchers(transport?: HttpTransport) {
     if (req.url === '/admin/routers') {
       return { status: 200, data: { success: true, data: mockRouters } }
     }
+    if (req.url === '/admin/onboarding') {
+      return {
+        status: 200,
+        data: {
+          success: true,
+          data: {
+            gatewayConfigured: true,
+            routerProvisioned: true,
+            planCreated: true,
+            completed: true,
+            operatorSlug: 'campus-wifi',
+          },
+        },
+      }
+    }
     return { status: 404, data: { success: false, error: 'Not found' } }
   }
 
@@ -389,6 +404,12 @@ describe('VouchersManagement Component', () => {
       expect(writeText.mock.calls[0][0]).toContain('GH89')
       expect(toast.success).toHaveBeenCalled()
     })
+
+    fireEvent.click(screen.getByRole('button', { name: /print now/i }))
+    const printDialog = await screen.findByRole('dialog')
+    expect(printDialog).toHaveTextContent('Print Studio')
+    expect(printDialog).toHaveTextContent('EF67')
+    expect(printDialog).toHaveTextContent('GH89')
   })
 
   it('auto-inherits router when selecting a router-scoped plan in the wizard', async () => {
@@ -404,5 +425,100 @@ describe('VouchersManagement Component', () => {
     expect(planSelect.value).toBe('plan-scoped')
     expect(screen.queryByLabelText(/^router$/i)).not.toBeInTheDocument()
     expect(screen.getByText(/Lobby Router — Ground Floor/i)).toBeInTheDocument()
+  })
+
+  it('opens Single QR modal for unused voucher and omits QR action on expired voucher', async () => {
+    renderVouchers()
+
+    await waitFor(() => expect(screen.getByText('AB23')).toBeInTheDocument())
+
+    expect(
+      screen.queryByRole('button', { name: /show qr for cd45/i })
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /show qr for ab23/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('AB23')
+    expect(dialog).toHaveTextContent('/p/campus-wifi?routerId=router-1&voucher=AB23')
+    expect(screen.getByTestId('voucher-qr-svg').querySelector('svg')).not.toBeNull()
+  })
+
+  it('opens Print Studio from Batches Print unused, bulk selection Print, and post-generation Print now', async () => {
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {})
+    const requests: HttpTransportRequest[] = []
+
+    renderVouchers(async (req) => {
+      requests.push(req)
+      if (req.url === '/admin/vouchers') {
+        const onlyUnused = req.params?.status === 'UNUSED'
+        const list = onlyUnused
+          ? initialVouchers.filter((v) => v.effectiveStatus === 'UNUSED')
+          : initialVouchers
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              vouchers: list,
+              pagination: { page: 1, limit: 50, total: list.length, pages: 1 },
+            },
+          },
+        }
+      }
+      if (req.url === '/admin/vouchers/batches' && req.method === 'GET') {
+        return { status: 200, data: { success: true, data: initialBatches } }
+      }
+      if (req.url === '/admin/plans') {
+        return { status: 200, data: { success: true, data: mockPlans } }
+      }
+      if (req.url === '/admin/routers') {
+        return { status: 200, data: { success: true, data: mockRouters } }
+      }
+      if (req.url === '/admin/onboarding') {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              gatewayConfigured: true,
+              routerProvisioned: true,
+              planCreated: true,
+              completed: true,
+              operatorSlug: 'campus-wifi',
+            },
+          },
+        }
+      }
+      return { status: 404, data: { success: false, error: 'Not found' } }
+    })
+
+    await waitFor(() => expect(screen.getByText('AB23')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByLabelText(/select voucher ab23/i))
+    fireEvent.click(screen.getByRole('button', { name: /^print$/i }))
+
+    const bulkDialog = await screen.findByRole('dialog')
+    expect(bulkDialog).toHaveTextContent('Print Studio')
+    expect(bulkDialog).toHaveTextContent('AB23')
+    fireEvent.click(screen.getByRole('button', { name: /close print studio/i }))
+
+    fireEvent.click(screen.getByRole('button', { name: /batches/i }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /print unused/i })
+      ).toBeInTheDocument()
+    )
+    fireEvent.click(screen.getByRole('button', { name: /print unused/i }))
+
+    const batchDialog = await screen.findByRole('dialog')
+    expect(batchDialog).toHaveTextContent('Print Studio')
+    expect(batchDialog).toHaveTextContent('AB23')
+    expect(batchDialog).not.toHaveTextContent('CD45')
+
+    fireEvent.click(screen.getByRole('button', { name: /^print$/i }))
+    expect(printSpy).toHaveBeenCalledTimes(1)
+
+    printSpy.mockRestore()
   })
 })

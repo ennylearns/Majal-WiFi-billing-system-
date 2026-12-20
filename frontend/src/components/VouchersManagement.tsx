@@ -4,6 +4,7 @@ import {
   RefreshCw,
   Copy,
   Printer,
+  QrCode,
   Ticket,
   Layers,
   X,
@@ -23,6 +24,8 @@ import type {
   VoucherBatch,
   VoucherEffectiveStatus,
 } from '../types'
+import VoucherQrModal from './VoucherQrModal'
+import VoucherPrintStudioModal from './VoucherPrintStudioModal'
 
 const ELEVATED_CARD =
   'bg-admin-surface border border-admin-border rounded-[10px] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
@@ -85,12 +88,16 @@ function StatusBadge({ status }: { status: VoucherEffectiveStatus }) {
 
 interface VouchersManagementProps {
   onPrintBatch?: (result: GeneratedVoucherBatchResponse) => void
+  operatorName?: string
+  operatorSlug?: string
 }
 
 const VouchersManagement: React.FC<VouchersManagementProps> = ({
   onPrintBatch,
+  operatorName,
+  operatorSlug,
 }) => {
-  const { adminEndpoints } = useRuntime()
+  const { adminAuth, adminEndpoints } = useRuntime()
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('all')
   const [vouchers, setVouchers] = useState<Voucher[]>([])
@@ -113,6 +120,31 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
 
   const [lastGenerated, setLastGenerated] =
     useState<GeneratedVoucherBatchResponse | null>(null)
+  const [fetchedOperatorSlug, setFetchedOperatorSlug] = useState<
+    string | undefined
+  >(undefined)
+  const [selectedVoucherIds, setSelectedVoucherIds] = useState<string[]>([])
+  const [qrVoucher, setQrVoucher] = useState<Voucher | null>(null)
+  const [printStudioState, setPrintStudioState] = useState<{
+    vouchers: Voucher[]
+    title?: string
+  } | null>(null)
+  const [printingBatchId, setPrintingBatchId] = useState<string | null>(null)
+
+  const resolvedOperatorName =
+    operatorName?.trim() ||
+    adminAuth.getSnapshot().user?.operatorName?.trim() ||
+    'MAJAL WiFi'
+  const resolvedOperatorSlug = operatorSlug?.trim() || fetchedOperatorSlug
+
+  const selectedUnusedVouchers = useMemo(
+    () =>
+      vouchers.filter(
+        (v) =>
+          selectedVoucherIds.includes(v.id) && v.effectiveStatus === 'UNUSED'
+      ),
+    [vouchers, selectedVoucherIds]
+  )
 
   const activePlans = useMemo(
     () => plans.filter((plan) => plan.isActive),
@@ -153,7 +185,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
         setErrorMessage(null)
         const effectiveBatchId =
           targetBatchId !== undefined ? targetBatchId : batchFilterId
-        const [vouchersRes, batchesRes, plansRes, routersRes] =
+        const [vouchersRes, batchesRes, plansRes, routersRes, onboardingRes] =
           await Promise.all([
             adminEndpoints.getVouchers(
               effectiveBatchId ? { batchId: effectiveBatchId } : undefined
@@ -161,11 +193,16 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             adminEndpoints.getVoucherBatches(),
             adminEndpoints.getPlans(),
             adminEndpoints.getRouters(),
+            adminEndpoints.getOnboardingStatus?.().catch(() => null) ??
+              Promise.resolve(null),
           ])
         setVouchers(vouchersRes.vouchers)
         setBatches(batchesRes)
         setPlans(plansRes)
         setRouters(routersRes)
+        if (onboardingRes?.operatorSlug) {
+          setFetchedOperatorSlug(onboardingRes.operatorSlug)
+        }
       } catch (error: unknown) {
         const message = getErrorMessage(error, 'Failed to load vouchers')
         setErrorMessage(message)
@@ -260,13 +297,44 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
     await copyText(message, 'Voucher message copied to clipboard')
   }
 
+  const openPrintStudio = (targetVouchers: Voucher[], title?: string) => {
+    setPrintStudioState({ vouchers: targetVouchers, title })
+  }
+
   const handlePrintGenerated = () => {
     if (!lastGenerated) return
     if (onPrintBatch) {
       onPrintBatch(lastGenerated)
       return
     }
-    toast.success('Print Studio will open here once enabled')
+    openPrintStudio(lastGenerated.vouchers, lastGenerated.batch.plan.name)
+  }
+
+  const handlePrintBatchUnused = async (batch: VoucherBatch) => {
+    try {
+      setPrintingBatchId(batch.id)
+      const response = await adminEndpoints.getVouchers({
+        batchId: batch.id,
+        status: 'UNUSED',
+        limit: 1000,
+      })
+      const unused = response.vouchers.filter(
+        (voucher) => voucher.effectiveStatus === 'UNUSED'
+      )
+      openPrintStudio(unused, batch.plan?.name)
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to load batch vouchers'))
+    } finally {
+      setPrintingBatchId(null)
+    }
+  }
+
+  const toggleVoucherSelection = (voucherId: string) => {
+    setSelectedVoucherIds((prev) =>
+      prev.includes(voucherId)
+        ? prev.filter((id) => id !== voucherId)
+        : [...prev, voucherId]
+    )
   }
 
   const handleViewBatchCodes = (batchId: string) => {
@@ -464,69 +532,132 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             </button>
           </div>
         ) : (
-          <div className={`${ELEVATED_CARD} overflow-hidden`}>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-admin-canvas border-b border-admin-border text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary h-10">
-                    <th className="px-4 font-medium">Code</th>
-                    <th className="px-4 font-medium">Plan</th>
-                    <th className="px-4 font-medium">Router</th>
-                    <th className="px-4 font-medium">Status</th>
-                    <th className="px-4 font-medium">Expires</th>
-                    <th className="px-4 font-medium">Created</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-admin-border text-[13px]">
-                  {vouchers.map((voucher) => (
-                    <tr
-                      key={voucher.id}
-                      className="h-12 hover:bg-admin-control/50 transition-colors"
-                    >
-                      <td className="px-4">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void copyText(
-                              voucher.code,
-                              `Copied ${voucher.code}`
-                            )
-                          }
-                          title="Click to copy code"
-                          className="inline-flex items-center gap-1.5 font-mono text-[13px] font-medium text-admin-text hover:text-admin-accent transition-colors"
-                        >
-                          <span>{voucher.code}</span>
-                          <Copy className="w-3 h-3 text-admin-text-muted" />
-                        </button>
-                      </td>
-                      <td className="px-4 text-admin-text">
-                        {voucher.plan ? (
-                          <span>
-                            {voucher.plan.name}{' '}
-                            <span className="text-admin-text-muted tabular-nums">
-                              ({formatCurrency(voucher.plan.price)})
-                            </span>
-                          </span>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="px-4 text-admin-text-secondary">
-                        {voucher.router?.name ?? '—'}
-                      </td>
-                      <td className="px-4">
-                        <StatusBadge status={voucher.effectiveStatus} />
-                      </td>
-                      <td className="px-4 text-admin-text-secondary tabular-nums">
-                        {formatDateTime(voucher.expiresAt)}
-                      </td>
-                      <td className="px-4 text-admin-text-muted tabular-nums">
-                        {formatDateTime(voucher.createdAt)}
-                      </td>
+          <div className="space-y-3">
+            {selectedUnusedVouchers.length > 0 && (
+              <div className={`${ELEVATED_CARD} px-4 py-2.5 flex flex-wrap items-center justify-between gap-3`}>
+                <span className="text-xs font-medium text-admin-text tabular-nums">
+                  {selectedUnusedVouchers.length} unused voucher
+                  {selectedUnusedVouchers.length === 1 ? '' : 's'} selected
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openPrintStudio(
+                        selectedUnusedVouchers,
+                        'Selected vouchers'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-accent text-admin-accent-on text-xs font-medium hover:opacity-90 transition-opacity"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Print</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedVoucherIds([])}
+                    className="px-2.5 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text-secondary hover:text-admin-text"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className={`${ELEVATED_CARD} overflow-hidden`}>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-admin-canvas border-b border-admin-border text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary h-10">
+                      <th className="pl-4 pr-2 w-10 font-medium">
+                        <span className="sr-only">Select</span>
+                      </th>
+                      <th className="px-4 font-medium">Code</th>
+                      <th className="px-4 font-medium">Plan</th>
+                      <th className="px-4 font-medium">Router</th>
+                      <th className="px-4 font-medium">Status</th>
+                      <th className="px-4 font-medium">Expires</th>
+                      <th className="px-4 font-medium">Created</th>
+                      <th className="px-4 font-medium text-right">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-admin-border text-[13px]">
+                    {vouchers.map((voucher) => (
+                      <tr
+                        key={voucher.id}
+                        className="h-12 hover:bg-admin-control/50 transition-colors"
+                      >
+                        <td className="pl-4 pr-2">
+                          {voucher.effectiveStatus === 'UNUSED' && (
+                            <input
+                              type="checkbox"
+                              aria-label={`Select voucher ${voucher.code}`}
+                              checked={selectedVoucherIds.includes(voucher.id)}
+                              onChange={() =>
+                                toggleVoucherSelection(voucher.id)
+                              }
+                              className="rounded border-admin-border bg-admin-control text-admin-accent focus:ring-admin-accent"
+                            />
+                          )}
+                        </td>
+                        <td className="px-4">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyText(
+                                voucher.code,
+                                `Copied ${voucher.code}`
+                              )
+                            }
+                            title="Click to copy code"
+                            className="inline-flex items-center gap-1.5 font-mono text-[13px] font-medium text-admin-text hover:text-admin-accent transition-colors"
+                          >
+                            <span>{voucher.code}</span>
+                            <Copy className="w-3 h-3 text-admin-text-muted" />
+                          </button>
+                        </td>
+                        <td className="px-4 text-admin-text">
+                          {voucher.plan ? (
+                            <span>
+                              {voucher.plan.name}{' '}
+                              <span className="text-admin-text-muted tabular-nums">
+                                ({formatCurrency(voucher.plan.price)})
+                              </span>
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-4 text-admin-text-secondary">
+                          {voucher.router?.name ?? '—'}
+                        </td>
+                        <td className="px-4">
+                          <StatusBadge status={voucher.effectiveStatus} />
+                        </td>
+                        <td className="px-4 text-admin-text-secondary tabular-nums">
+                          {formatDateTime(voucher.expiresAt)}
+                        </td>
+                        <td className="px-4 text-admin-text-muted tabular-nums">
+                          {formatDateTime(voucher.createdAt)}
+                        </td>
+                        <td className="px-4 text-right">
+                          {voucher.effectiveStatus === 'UNUSED' && (
+                            <button
+                              type="button"
+                              onClick={() => setQrVoucher(voucher)}
+                              aria-label={`Show QR for ${voucher.code}`}
+                              title="Show QR code"
+                              className="inline-flex items-center justify-center p-1.5 rounded-control text-admin-text-secondary hover:text-admin-text hover:bg-admin-control border border-transparent hover:border-admin-border transition-colors"
+                            >
+                              <QrCode className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )
@@ -585,17 +716,34 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center justify-between pt-3 border-t border-admin-border">
+              <div className="flex items-center justify-between gap-2 pt-3 border-t border-admin-border">
                 <span className="text-xs text-admin-text-muted">
                   Expires: {formatDateTime(batch.expiresAt)}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => handleViewBatchCodes(batch.id)}
-                  className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors"
-                >
-                  View codes
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={
+                      batch.unusedCount === 0 || printingBatchId === batch.id
+                    }
+                    onClick={() => void handlePrintBatchUnused(batch)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors disabled:opacity-50"
+                  >
+                    {printingBatchId === batch.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Printer className="w-3.5 h-3.5" />
+                    )}
+                    <span>Print unused</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleViewBatchCodes(batch.id)}
+                    className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors"
+                  >
+                    View codes
+                  </button>
+                </div>
               </div>
             </div>
           ))}
@@ -798,6 +946,25 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {qrVoucher && (
+        <VoucherQrModal
+          voucher={qrVoucher}
+          operatorName={resolvedOperatorName}
+          operatorSlug={resolvedOperatorSlug}
+          onClose={() => setQrVoucher(null)}
+        />
+      )}
+
+      {printStudioState && (
+        <VoucherPrintStudioModal
+          vouchers={printStudioState.vouchers}
+          title={printStudioState.title}
+          operatorName={resolvedOperatorName}
+          operatorSlug={resolvedOperatorSlug}
+          onClose={() => setPrintStudioState(null)}
+        />
       )}
     </div>
   )
