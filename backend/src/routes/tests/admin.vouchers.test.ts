@@ -482,4 +482,506 @@ describe("Admin Vouchers API - Integration Tests", () => {
       ["CD45", "EF67"]
     );
   });
+
+  test("GET /api/admin/vouchers returns accurate KPIs and stockByPlan without synthetic Payment rows", async () => {
+    const batch1Res = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({
+        planId: scopedPlanAId,
+        quantity: 4,
+      }),
+    });
+    assert.equal(batch1Res.status, 201);
+    const batch1Body = (await batch1Res.json()) as any;
+    const batch1Vouchers = batch1Body.data.vouchers;
+
+    await prisma.voucher.update({
+      where: { id: batch1Vouchers[0].id },
+      data: { status: "REDEEMED", redeemedAt: now },
+    });
+
+    const batch2Res = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({
+        planId: globalPlanAId,
+        routerId: routerA2Id,
+        quantity: 2,
+        expiresAt: "2026-12-20T12:30:00.000Z",
+      }),
+    });
+    assert.equal(batch2Res.status, 201);
+    const batch2Body = (await batch2Res.json()) as any;
+    await prisma.voucher.update({
+      where: { id: batch2Body.data.vouchers[0].id },
+      data: { status: "REDEEMED", redeemedAt: now },
+    });
+
+    const otherTenantRes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorBToken}`,
+      },
+      body: JSON.stringify({
+        planId: planBId,
+        quantity: 5,
+      }),
+    });
+    assert.equal(otherTenantRes.status, 201);
+
+    now = new Date("2026-12-20T13:00:00.000Z");
+
+    const res = await fetch(`${adminBaseUrl}/vouchers`, {
+      headers: { Authorization: `Bearer ${operatorAToken}` },
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+
+    assert.deepEqual(body.data.summary, {
+      totalGenerated: 6,
+      totalBatches: 2,
+      unusedCount: 3,
+      unusedValue: 1500,
+      redeemedCount: 2,
+      redeemedPercentage: 33.3,
+      soldValue: 2500,
+    });
+
+    assert.equal(body.data.stockByPlan.length, 2);
+    const scopedStock = body.data.stockByPlan.find(
+      (item: any) => item.planId === scopedPlanAId
+    );
+    const globalStock = body.data.stockByPlan.find(
+      (item: any) => item.planId === globalPlanAId
+    );
+    assert.deepEqual(scopedStock, {
+      planId: scopedPlanAId,
+      planName: "24h Pass",
+      planPrice: 500,
+      total: 4,
+      unused: 3,
+      redeemed: 1,
+      expired: 0,
+    });
+    assert.deepEqual(globalStock, {
+      planId: globalPlanAId,
+      planName: "Global Weekly",
+      planPrice: 2000,
+      total: 2,
+      unused: 0,
+      redeemed: 1,
+      expired: 1,
+    });
+
+    const paymentCount = await prisma.payment.count({
+      where: { operatorId: operatorAId },
+    });
+    assert.equal(paymentCount, 0);
+  });
+
+  test("GET /api/admin/vouchers filters by status (including USED), planId, batchId, case-insensitive search, and sorts by newest/oldest/code_asc", async () => {
+    const batch1 = await prisma.voucherBatch.create({
+      data: {
+        operatorId: operatorAId,
+        planId: scopedPlanAId,
+        routerId: routerA1Id,
+        quantity: 2,
+        createdAt: new Date("2026-12-20T09:00:00.000Z"),
+      },
+    });
+    const batch2 = await prisma.voucherBatch.create({
+      data: {
+        operatorId: operatorAId,
+        planId: globalPlanAId,
+        routerId: routerA2Id,
+        quantity: 2,
+        createdAt: new Date("2026-12-20T11:00:00.000Z"),
+      },
+    });
+
+    await prisma.voucher.create({
+      data: {
+        operatorId: operatorAId,
+        batchId: batch1.id,
+        planId: scopedPlanAId,
+        routerId: routerA1Id,
+        code: "ZZ99",
+        status: "UNUSED",
+        createdAt: new Date("2026-12-20T09:00:00.000Z"),
+      },
+    });
+    await prisma.voucher.create({
+      data: {
+        operatorId: operatorAId,
+        batchId: batch1.id,
+        planId: scopedPlanAId,
+        routerId: routerA1Id,
+        code: "AA22",
+        status: "REDEEMED",
+        redeemedAt: new Date("2026-12-20T09:30:00.000Z"),
+        createdAt: new Date("2026-12-20T09:05:00.000Z"),
+      },
+    });
+    await prisma.voucher.create({
+      data: {
+        operatorId: operatorAId,
+        batchId: batch2.id,
+        planId: globalPlanAId,
+        routerId: routerA2Id,
+        code: "MM55",
+        status: "UNUSED",
+        expiresAt: new Date("2026-12-20T11:30:00.000Z"),
+        createdAt: new Date("2026-12-20T11:00:00.000Z"),
+      },
+    });
+    await prisma.voucher.create({
+      data: {
+        operatorId: operatorAId,
+        batchId: batch2.id,
+        planId: globalPlanAId,
+        routerId: routerA2Id,
+        code: "BB33",
+        status: "UNUSED",
+        createdAt: new Date("2026-12-20T11:10:00.000Z"),
+      },
+    });
+
+    const usedRes = await fetch(`${adminBaseUrl}/vouchers?status=USED`, {
+      headers: { Authorization: `Bearer ${operatorAToken}` },
+    });
+    assert.equal(usedRes.status, 200);
+    const usedBody = (await usedRes.json()) as any;
+    assert.deepEqual(
+      usedBody.data.vouchers.map((v: any) => v.code),
+      ["AA22"]
+    );
+    assert.equal(usedBody.data.summary.totalGenerated, 4);
+
+    const expiredRes = await fetch(`${adminBaseUrl}/vouchers?status=EXPIRED`, {
+      headers: { Authorization: `Bearer ${operatorAToken}` },
+    });
+    const expiredBody = (await expiredRes.json()) as any;
+    assert.deepEqual(
+      expiredBody.data.vouchers.map((v: any) => v.code),
+      ["MM55"]
+    );
+
+    const unusedPlanRes = await fetch(
+      `${adminBaseUrl}/vouchers?status=UNUSED&planId=${globalPlanAId}`,
+      { headers: { Authorization: `Bearer ${operatorAToken}` } }
+    );
+    const unusedPlanBody = (await unusedPlanRes.json()) as any;
+    assert.deepEqual(
+      unusedPlanBody.data.vouchers.map((v: any) => v.code),
+      ["BB33"]
+    );
+
+    const batchRes = await fetch(
+      `${adminBaseUrl}/vouchers?batchId=${batch1.id}&sort=code_asc`,
+      { headers: { Authorization: `Bearer ${operatorAToken}` } }
+    );
+    const batchBody = (await batchRes.json()) as any;
+    assert.deepEqual(
+      batchBody.data.vouchers.map((v: any) => v.code),
+      ["AA22", "ZZ99"]
+    );
+
+    const searchRes = await fetch(`${adminBaseUrl}/vouchers?search=m5`, {
+      headers: { Authorization: `Bearer ${operatorAToken}` },
+    });
+    const searchBody = (await searchRes.json()) as any;
+    assert.deepEqual(
+      searchBody.data.vouchers.map((v: any) => v.code),
+      ["MM55"]
+    );
+
+    const oldestRes = await fetch(`${adminBaseUrl}/vouchers?sort=oldest`, {
+      headers: { Authorization: `Bearer ${operatorAToken}` },
+    });
+    const oldestBody = (await oldestRes.json()) as any;
+    assert.deepEqual(
+      oldestBody.data.vouchers.map((v: any) => v.code),
+      ["ZZ99", "AA22", "MM55", "BB33"]
+    );
+
+    const newestRes = await fetch(`${adminBaseUrl}/vouchers?sort=newest`, {
+      headers: { Authorization: `Bearer ${operatorAToken}` },
+    });
+    const newestBody = (await newestRes.json()) as any;
+    assert.deepEqual(
+      newestBody.data.vouchers.map((v: any) => v.code),
+      ["BB33", "MM55", "AA22", "ZZ99"]
+    );
+  });
+
+  test("DELETE /api/admin/vouchers/:id hard-deletes unused voucher, cleans up empty batch, refuses REDEEMED and cross-tenant", async () => {
+    const createARes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({ planId: scopedPlanAId, quantity: 2 }),
+    });
+    const batchABody = (await createARes.json()) as any;
+    const [v1, v2] = batchABody.data.vouchers;
+
+    const createSingleRes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({ planId: scopedPlanAId, quantity: 1 }),
+    });
+    const singleBody = (await createSingleRes.json()) as any;
+    const singleVoucher = singleBody.data.vouchers[0];
+
+    const createBRes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorBToken}`,
+      },
+      body: JSON.stringify({ planId: planBId, quantity: 1 }),
+    });
+    const batchBBody = (await createBRes.json()) as any;
+    const voucherB = batchBBody.data.vouchers[0];
+
+    await prisma.voucher.update({
+      where: { id: v1.id },
+      data: { status: "REDEEMED", redeemedAt: now },
+    });
+
+    const redeemedRes = await fetch(`${adminBaseUrl}/vouchers/${v1.id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${operatorAToken}` },
+    });
+    assert.equal(redeemedRes.status, 409);
+
+    const crossTenantRes = await fetch(
+      `${adminBaseUrl}/vouchers/${voucherB.id}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${operatorAToken}` },
+      }
+    );
+    assert.equal(crossTenantRes.status, 404);
+
+    const deleteUnusedRes = await fetch(`${adminBaseUrl}/vouchers/${v2.id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${operatorAToken}` },
+    });
+    assert.equal(deleteUnusedRes.status, 200);
+    const deleteUnusedBody = (await deleteUnusedRes.json()) as any;
+    assert.equal(deleteUnusedBody.data.deletedCount, 1);
+    assert.deepEqual(deleteUnusedBody.data.deletedBatchIds, []);
+
+    const deleteLastRes = await fetch(
+      `${adminBaseUrl}/vouchers/${singleVoucher.id}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${operatorAToken}` },
+      }
+    );
+    assert.equal(deleteLastRes.status, 200);
+    const deleteLastBody = (await deleteLastRes.json()) as any;
+    assert.equal(deleteLastBody.data.deletedCount, 1);
+    assert.deepEqual(deleteLastBody.data.deletedBatchIds, [
+      singleBody.data.batch.id,
+    ]);
+
+    const batchesRes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      headers: { Authorization: `Bearer ${operatorAToken}` },
+    });
+    const batchesBody = (await batchesRes.json()) as any;
+    assert.equal(batchesBody.data.length, 1);
+    assert.equal(batchesBody.data[0].id, batchABody.data.batch.id);
+    assert.equal(batchesBody.data[0].totalCount, 1);
+  });
+
+  test("POST /api/admin/vouchers/bulk-delete deletes selected unused vouchers, cleans up empty batches, and atomically refuses REDEEMED or cross-tenant", async () => {
+    const createARes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({ planId: scopedPlanAId, quantity: 3 }),
+    });
+    const batchABody = (await createARes.json()) as any;
+    const [v1, v2, v3] = batchABody.data.vouchers;
+
+    const createAllUnusedRes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({ planId: scopedPlanAId, quantity: 2 }),
+    });
+    const allUnusedBody = (await createAllUnusedRes.json()) as any;
+    const [u1, u2] = allUnusedBody.data.vouchers;
+
+    const createBRes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorBToken}`,
+      },
+      body: JSON.stringify({ planId: planBId, quantity: 1 }),
+    });
+    const voucherB = ((await createBRes.json()) as any).data.vouchers[0];
+
+    await prisma.voucher.update({
+      where: { id: v1.id },
+      data: { status: "REDEEMED", redeemedAt: now },
+    });
+
+    const emptyIdsRes = await fetch(`${adminBaseUrl}/vouchers/bulk-delete`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({ ids: [] }),
+    });
+    assert.equal(emptyIdsRes.status, 400);
+
+    const mixedRedeemedRes = await fetch(
+      `${adminBaseUrl}/vouchers/bulk-delete`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${operatorAToken}`,
+        },
+        body: JSON.stringify({ ids: [v1.id, v2.id] }),
+      }
+    );
+    assert.equal(mixedRedeemedRes.status, 409);
+
+    const crossTenantRes = await fetch(`${adminBaseUrl}/vouchers/bulk-delete`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({ ids: [v2.id, voucherB.id] }),
+    });
+    assert.equal(crossTenantRes.status, 404);
+
+    const validBulkRes = await fetch(`${adminBaseUrl}/vouchers/bulk-delete`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({ ids: [v2.id, v3.id, u1.id, u2.id] }),
+    });
+    assert.equal(validBulkRes.status, 200);
+    const validBulkBody = (await validBulkRes.json()) as any;
+    assert.equal(validBulkBody.data.deletedCount, 4);
+    assert.deepEqual(validBulkBody.data.deletedBatchIds, [
+      allUnusedBody.data.batch.id,
+    ]);
+
+    const remainingRes = await fetch(`${adminBaseUrl}/vouchers`, {
+      headers: { Authorization: `Bearer ${operatorAToken}` },
+    });
+    const remainingBody = (await remainingRes.json()) as any;
+    assert.deepEqual(
+      remainingBody.data.vouchers.map((v: any) => v.id),
+      [v1.id]
+    );
+  });
+
+  test("DELETE /api/admin/vouchers/batches/:id/unused preserves REDEEMED vouchers, deletes empty batches, and enforces tenant isolation", async () => {
+    const mixedBatchRes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({ planId: scopedPlanAId, quantity: 3 }),
+    });
+    const mixedBatchBody = (await mixedBatchRes.json()) as any;
+    const [m1] = mixedBatchBody.data.vouchers;
+    await prisma.voucher.update({
+      where: { id: m1.id },
+      data: { status: "REDEEMED", redeemedAt: now },
+    });
+
+    const unusedOnlyBatchRes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({ planId: scopedPlanAId, quantity: 2 }),
+    });
+    const unusedOnlyBatchBody = (await unusedOnlyBatchRes.json()) as any;
+
+    const batchBRes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorBToken}`,
+      },
+      body: JSON.stringify({ planId: planBId, quantity: 2 }),
+    });
+    const batchBId = ((await batchBRes.json()) as any).data.batch.id;
+
+    const crossTenantRes = await fetch(
+      `${adminBaseUrl}/vouchers/batches/${batchBId}/unused`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${operatorAToken}` },
+      }
+    );
+    assert.equal(crossTenantRes.status, 404);
+
+    const clearMixedRes = await fetch(
+      `${adminBaseUrl}/vouchers/batches/${mixedBatchBody.data.batch.id}/unused`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${operatorAToken}` },
+      }
+    );
+    assert.equal(clearMixedRes.status, 200);
+    const clearMixedBody = (await clearMixedRes.json()) as any;
+    assert.equal(clearMixedBody.data.deletedCount, 2);
+    assert.equal(clearMixedBody.data.remainingCount, 1);
+    assert.equal(clearMixedBody.data.batchDeleted, false);
+
+    const clearAllUnusedRes = await fetch(
+      `${adminBaseUrl}/vouchers/batches/${unusedOnlyBatchBody.data.batch.id}/unused`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${operatorAToken}` },
+      }
+    );
+    assert.equal(clearAllUnusedRes.status, 200);
+    const clearAllUnusedBody = (await clearAllUnusedRes.json()) as any;
+    assert.equal(clearAllUnusedBody.data.deletedCount, 2);
+    assert.equal(clearAllUnusedBody.data.remainingCount, 0);
+    assert.equal(clearAllUnusedBody.data.batchDeleted, true);
+
+    const batchesRes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      headers: { Authorization: `Bearer ${operatorAToken}` },
+    });
+    const batchesBody = (await batchesRes.json()) as any;
+    assert.equal(batchesBody.data.length, 1);
+    assert.equal(batchesBody.data[0].id, mixedBatchBody.data.batch.id);
+    assert.equal(batchesBody.data[0].redeemedCount, 1);
+    assert.equal(batchesBody.data[0].unusedCount, 0);
+  });
 });

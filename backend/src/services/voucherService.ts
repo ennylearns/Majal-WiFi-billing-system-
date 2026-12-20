@@ -40,6 +40,27 @@ export class VoucherCodeExhaustedError extends Error {
   }
 }
 
+export class VoucherNotFoundError extends Error {
+  constructor(message = "Voucher not found") {
+    super(message);
+    this.name = "VoucherNotFoundError";
+  }
+}
+
+export class VoucherBatchNotFoundError extends Error {
+  constructor(message = "Voucher batch not found") {
+    super(message);
+    this.name = "VoucherBatchNotFoundError";
+  }
+}
+
+export class VoucherRedeemedDeleteError extends Error {
+  constructor(message = "Redeemed vouchers cannot be deleted") {
+    super(message);
+    this.name = "VoucherRedeemedDeleteError";
+  }
+}
+
 export interface VoucherServiceOptions {
   now?: () => Date;
   generateCode?: () => string;
@@ -53,7 +74,7 @@ export interface GenerateVoucherBatchInput {
 }
 
 export interface ListVouchersFilters {
-  status?: "ALL" | VoucherEffectiveStatus;
+  status?: "ALL" | "USED" | VoucherEffectiveStatus;
   planId?: string;
   batchId?: string;
   search?: string;
@@ -125,14 +146,47 @@ export interface GeneratedVoucherBatchResult {
   vouchers: VoucherRecordDTO[];
 }
 
+export interface VoucherSummaryKPIs {
+  totalGenerated: number;
+  totalBatches: number;
+  unusedCount: number;
+  unusedValue: number;
+  redeemedCount: number;
+  redeemedPercentage: number;
+  soldValue: number;
+}
+
+export interface VoucherStockByPlanItem {
+  planId: string;
+  planName: string;
+  planPrice: number;
+  total: number;
+  unused: number;
+  redeemed: number;
+  expired: number;
+}
+
 export interface ListVouchersResult {
   vouchers: VoucherRecordDTO[];
+  summary: VoucherSummaryKPIs;
+  stockByPlan: VoucherStockByPlanItem[];
   pagination: {
     page: number;
     limit: number;
     total: number;
     pages: number;
   };
+}
+
+export interface DeleteVouchersResult {
+  deletedCount: number;
+  deletedBatchIds: string[];
+}
+
+export interface DeleteUnusedBatchVouchersResult {
+  deletedCount: number;
+  remainingCount: number;
+  batchDeleted: boolean;
 }
 
 export function generateVoucherCode(): string {
@@ -389,29 +443,52 @@ export class VoucherService {
           ? { code: "asc" as const }
           : { createdAt: "desc" as const };
 
-    const rows = await this.prisma.voucher.findMany({
-      where,
-      orderBy,
-      include: {
-        plan: {
-          select: {
-            id: true,
-            name: true,
-            price: true,
-            duration: true,
-            dataLimit: true,
-            speedLimit: true,
+    const [rows, allOperatorVouchers, totalBatches] = await Promise.all([
+      this.prisma.voucher.findMany({
+        where,
+        orderBy,
+        include: {
+          plan: {
+            select: {
+              id: true,
+              name: true,
+              price: true,
+              duration: true,
+              dataLimit: true,
+              speedLimit: true,
+            },
+          },
+          router: {
+            select: {
+              id: true,
+              name: true,
+              location: true,
+            },
           },
         },
-        router: {
-          select: {
-            id: true,
-            name: true,
-            location: true,
+      }),
+      this.prisma.voucher.findMany({
+        where: { operatorId },
+        include: {
+          plan: {
+            select: {
+              id: true,
+              name: true,
+              price: true,
+            },
           },
         },
-      },
-    });
+      }),
+      this.prisma.voucherBatch.count({
+        where: { operatorId },
+      }),
+    ]);
+
+    const { summary, stockByPlan } = this.computeInventoryMetrics(
+      allOperatorVouchers,
+      totalBatches,
+      currentTime
+    );
 
     const mapped: VoucherRecordDTO[] = rows.map((voucher) => ({
       id: voucher.id,
@@ -434,9 +511,11 @@ export class VoucherService {
       router: voucher.router ?? undefined,
     }));
 
+    const normalizedStatus =
+      filters.status === "USED" ? "REDEEMED" : filters.status;
     const filtered =
-      filters.status && filters.status !== "ALL"
-        ? mapped.filter((v) => v.effectiveStatus === filters.status)
+      normalizedStatus && normalizedStatus !== "ALL"
+        ? mapped.filter((v) => v.effectiveStatus === normalizedStatus)
         : mapped;
 
     const total = filtered.length;
@@ -446,12 +525,96 @@ export class VoucherService {
 
     return {
       vouchers: paged,
+      summary,
+      stockByPlan,
       pagination: {
         page,
         limit,
         total,
         pages,
       },
+    };
+  }
+
+  private computeInventoryMetrics(
+    vouchers: Array<{
+      planId: string;
+      status: string;
+      expiresAt: Date | null;
+      plan?: { id: string; name: string; price: number } | null;
+    }>,
+    totalBatches: number,
+    now: Date
+  ): {
+    summary: VoucherSummaryKPIs;
+    stockByPlan: VoucherStockByPlanItem[];
+  } {
+    let unusedCount = 0;
+    let unusedValue = 0;
+    let redeemedCount = 0;
+    let soldValue = 0;
+
+    const planMap = new Map<string, VoucherStockByPlanItem>();
+
+    for (const voucher of vouchers) {
+      const effective = deriveVoucherEffectiveStatus(
+        voucher.status,
+        voucher.expiresAt,
+        now
+      );
+      const planPrice = voucher.plan?.price ?? 0;
+      const planName = voucher.plan?.name ?? "Unknown Plan";
+
+      let bucket = planMap.get(voucher.planId);
+      if (!bucket) {
+        bucket = {
+          planId: voucher.planId,
+          planName,
+          planPrice,
+          total: 0,
+          unused: 0,
+          redeemed: 0,
+          expired: 0,
+        };
+        planMap.set(voucher.planId, bucket);
+      }
+
+      bucket.total++;
+      if (effective === "REDEEMED") {
+        redeemedCount++;
+        soldValue += planPrice;
+        bucket.redeemed++;
+      } else if (effective === "EXPIRED") {
+        bucket.expired++;
+      } else {
+        unusedCount++;
+        unusedValue += planPrice;
+        bucket.unused++;
+      }
+    }
+
+    const totalGenerated = vouchers.length;
+    const redeemedPercentage =
+      totalGenerated === 0
+        ? 0
+        : Math.round((redeemedCount / totalGenerated) * 1000) / 10;
+
+    const stockByPlan = Array.from(planMap.values()).sort((a, b) => {
+      if (b.total !== a.total) return b.total - a.total;
+      return a.planName.localeCompare(b.planName);
+    });
+
+    return {
+      summary: {
+        totalGenerated,
+        totalBatches,
+        unusedCount,
+        unusedValue,
+        redeemedCount,
+        redeemedPercentage,
+        soldValue,
+      },
+      stockByPlan,
     };
   }
 
@@ -521,6 +684,115 @@ export class VoucherService {
         unusedCount,
         redeemedCount,
         expiredCount,
+      };
+    });
+  }
+
+  async deleteUnusedVoucher(
+    operatorId: string,
+    voucherId: string
+  ): Promise<DeleteVouchersResult> {
+    const trimmedId = typeof voucherId === "string" ? voucherId.trim() : "";
+    if (!trimmedId) {
+      throw new VoucherValidationError("voucherId is required");
+    }
+    return this.deleteUnusedVouchers(operatorId, [trimmedId]);
+  }
+
+  async deleteUnusedVouchers(
+    operatorId: string,
+    voucherIds: string[]
+  ): Promise<DeleteVouchersResult> {
+    const uniqueIds = Array.from(
+      new Set(
+        (Array.isArray(voucherIds) ? voucherIds : [])
+          .filter((id): id is string => typeof id === "string")
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0)
+      )
+    );
+
+    if (uniqueIds.length === 0) {
+      throw new VoucherValidationError("At least one voucher ID is required");
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const vouchers = await tx.voucher.findMany({
+        where: { id: { in: uniqueIds }, operatorId },
+        select: { id: true, status: true, batchId: true },
+      });
+
+      if (vouchers.length !== uniqueIds.length) {
+        throw new VoucherNotFoundError();
+      }
+
+      if (vouchers.some((voucher) => voucher.status === "REDEEMED")) {
+        throw new VoucherRedeemedDeleteError();
+      }
+
+      await tx.voucher.deleteMany({
+        where: { id: { in: uniqueIds }, operatorId },
+      });
+
+      const affectedBatchIds = Array.from(
+        new Set(vouchers.map((voucher) => voucher.batchId))
+      );
+      const deletedBatchIds: string[] = [];
+
+      for (const batchId of affectedBatchIds) {
+        const remaining = await tx.voucher.count({
+          where: { batchId, operatorId },
+        });
+        if (remaining === 0) {
+          await tx.voucherBatch.delete({ where: { id: batchId } });
+          deletedBatchIds.push(batchId);
+        }
+      }
+
+      return {
+        deletedCount: vouchers.length,
+        deletedBatchIds,
+      };
+    });
+  }
+
+  async deleteUnusedBatchVouchers(
+    operatorId: string,
+    batchId: string
+  ): Promise<DeleteUnusedBatchVouchersResult> {
+    const trimmedBatchId = typeof batchId === "string" ? batchId.trim() : "";
+    if (!trimmedBatchId) {
+      throw new VoucherValidationError("batchId is required");
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const batch = await tx.voucherBatch.findFirst({
+        where: { id: trimmedBatchId, operatorId },
+        select: { id: true },
+      });
+
+      if (!batch) {
+        throw new VoucherBatchNotFoundError();
+      }
+
+      const deleteResult = await tx.voucher.deleteMany({
+        where: { batchId: trimmedBatchId, operatorId, status: "UNUSED" },
+      });
+
+      const remainingCount = await tx.voucher.count({
+        where: { batchId: trimmedBatchId, operatorId },
+      });
+
+      let batchDeleted = false;
+      if (remainingCount === 0) {
+        await tx.voucherBatch.delete({ where: { id: trimmedBatchId } });
+        batchDeleted = true;
+      }
+
+      return {
+        deletedCount: deleteResult.count,
+        remainingCount,
+        batchDeleted,
       };
     });
   }

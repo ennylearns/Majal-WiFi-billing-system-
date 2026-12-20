@@ -11,6 +11,9 @@ import {
   ArrowRight,
   Loader2,
   CheckCircle2,
+  Search,
+  Trash2,
+  MessageSquare,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useRuntime } from '../runtime'
@@ -22,6 +25,8 @@ import type {
   Voucher,
   VoucherBatch,
   VoucherEffectiveStatus,
+  VoucherStockByPlanItem,
+  VoucherSummaryKPIs,
 } from '../types'
 
 const ELEVATED_CARD =
@@ -30,6 +35,25 @@ const ELEVATED_CARD =
 const QUANTITY_PRESETS = [10, 25, 50, 100]
 
 type ActiveTab = 'all' | 'batches'
+type StatusFilter = 'ALL' | 'UNUSED' | 'USED' | 'EXPIRED'
+type SortOrder = 'newest' | 'oldest' | 'code_asc'
+
+const STATUS_PILLS: Array<{ value: StatusFilter; label: string }> = [
+  { value: 'ALL', label: 'All' },
+  { value: 'UNUSED', label: 'Unused' },
+  { value: 'USED', label: 'Used' },
+  { value: 'EXPIRED', label: 'Expired' },
+]
+
+const EMPTY_SUMMARY: VoucherSummaryKPIs = {
+  totalGenerated: 0,
+  totalBatches: 0,
+  unusedCount: 0,
+  unusedValue: 0,
+  redeemedCount: 0,
+  redeemedPercentage: 0,
+  soldValue: 0,
+}
 
 function formatCurrency(amount: number): string {
   return `₦${amount.toLocaleString()}`
@@ -83,21 +107,54 @@ function StatusBadge({ status }: { status: VoucherEffectiveStatus }) {
   )
 }
 
+function buildBulkShareMessage(vouchers: Voucher[]): string {
+  if (vouchers.length === 0) return ''
+  const firstPlan = vouchers[0].plan?.name ?? 'WiFi'
+  const firstRouter = vouchers[0].router?.name ?? 'Hotspot'
+  const allSame = vouchers.every(
+    (v) =>
+      (v.plan?.name ?? 'WiFi') === firstPlan &&
+      (v.router?.name ?? 'Hotspot') === firstRouter
+  )
+  if (allSame) {
+    return buildShareMessage(firstPlan, firstRouter, vouchers)
+  }
+  const lines = vouchers.map(
+    (v) =>
+      `${v.code} (${v.plan?.name ?? 'WiFi'}${v.router?.name ? ` · ${v.router.name}` : ''})`
+  )
+  return `WiFi Vouchers (${vouchers.length} codes):\n${lines.join('\n')}`
+}
+
+type DeleteConfirmationState =
+  | { kind: 'single'; voucher: Voucher }
+  | { kind: 'bulk'; vouchers: Voucher[] }
+  | { kind: 'batch'; batch: VoucherBatch }
+  | null
+
 interface VouchersManagementProps {
   onPrintBatch?: (result: GeneratedVoucherBatchResponse) => void
+  onPrintVouchers?: (vouchers: Voucher[]) => void
 }
 
 const VouchersManagement: React.FC<VouchersManagementProps> = ({
   onPrintBatch,
+  onPrintVouchers,
 }) => {
   const { adminEndpoints } = useRuntime()
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('all')
   const [vouchers, setVouchers] = useState<Voucher[]>([])
+  const [summary, setSummary] = useState<VoucherSummaryKPIs>(EMPTY_SUMMARY)
+  const [stockByPlan, setStockByPlan] = useState<VoucherStockByPlanItem[]>([])
   const [batches, setBatches] = useState<VoucherBatch[]>([])
   const [plans, setPlans] = useState<Plan[]>([])
   const [routers, setRouters] = useState<Router[]>([])
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL')
+  const [planFilterId, setPlanFilterId] = useState('')
   const [batchFilterId, setBatchFilterId] = useState<string | null>(null)
+  const [sortOrder, setSortOrder] = useState<SortOrder>('newest')
+  const [searchInput, setSearchInput] = useState('')
 
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -113,6 +170,10 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
 
   const [lastGenerated, setLastGenerated] =
     useState<GeneratedVoucherBatchResponse | null>(null)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [confirmDelete, setConfirmDelete] =
+    useState<DeleteConfirmationState>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const activePlans = useMemo(
     () => plans.filter((plan) => plan.isActive),
@@ -143,7 +204,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
   }, [selectedPlan, activeRouters])
 
   const loadData = useCallback(
-    async (isRefresh = false, targetBatchId?: string | null) => {
+    async (isRefresh = false) => {
       try {
         if (isRefresh) {
           setRefreshing(true)
@@ -151,18 +212,44 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
           setLoading(true)
         }
         setErrorMessage(null)
-        const effectiveBatchId =
-          targetBatchId !== undefined ? targetBatchId : batchFilterId
+        const queryParams: {
+          status?: string
+          planId?: string
+          batchId?: string
+          search?: string
+          sort?: string
+        } = {}
+        if (statusFilter !== 'ALL') {
+          queryParams.status = statusFilter
+        }
+        if (planFilterId) {
+          queryParams.planId = planFilterId
+        }
+        if (batchFilterId) {
+          queryParams.batchId = batchFilterId
+        }
+        if (searchInput.trim() !== '') {
+          queryParams.search = searchInput.trim()
+        }
+        if (sortOrder !== 'newest') {
+          queryParams.sort = sortOrder
+        }
         const [vouchersRes, batchesRes, plansRes, routersRes] =
           await Promise.all([
             adminEndpoints.getVouchers(
-              effectiveBatchId ? { batchId: effectiveBatchId } : undefined
+              Object.keys(queryParams).length > 0 ? queryParams : undefined
             ),
             adminEndpoints.getVoucherBatches(),
             adminEndpoints.getPlans(),
             adminEndpoints.getRouters(),
           ])
         setVouchers(vouchersRes.vouchers)
+        setSelectedIds((prev) => {
+          const validIds = new Set(vouchersRes.vouchers.map((v) => v.id))
+          return prev.filter((id) => validIds.has(id))
+        })
+        setSummary(vouchersRes.summary ?? EMPTY_SUMMARY)
+        setStockByPlan(vouchersRes.stockByPlan ?? [])
         setBatches(batchesRes)
         setPlans(plansRes)
         setRouters(routersRes)
@@ -175,7 +262,14 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
         setRefreshing(false)
       }
     },
-    [adminEndpoints, batchFilterId]
+    [
+      adminEndpoints,
+      statusFilter,
+      planFilterId,
+      batchFilterId,
+      searchInput,
+      sortOrder,
+    ]
   )
 
   useEffect(() => {
@@ -278,6 +372,126 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
     setBatchFilterId(null)
   }
 
+  const handleStockPlanClick = (targetPlanId: string) => {
+    setPlanFilterId((prev) => (prev === targetPlanId ? '' : targetPlanId))
+    setActiveTab('all')
+  }
+
+  const hasActiveFilters = Boolean(
+    statusFilter !== 'ALL' ||
+      planFilterId ||
+      batchFilterId ||
+      searchInput.trim() !== ''
+  )
+
+  const clearAllFilters = () => {
+    setStatusFilter('ALL')
+    setPlanFilterId('')
+    setBatchFilterId(null)
+    setSearchInput('')
+    setSortOrder('newest')
+  }
+
+  const selectedVouchers = useMemo(() => {
+    const idSet = new Set(selectedIds)
+    return vouchers.filter((v) => idSet.has(v.id))
+  }, [vouchers, selectedIds])
+
+  const selectedUnusedVouchers = useMemo(
+    () => selectedVouchers.filter((v) => v.status !== 'REDEEMED'),
+    [selectedVouchers]
+  )
+
+  const allVisibleSelected =
+    vouchers.length > 0 && selectedIds.length === vouchers.length
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedIds([])
+    } else {
+      setSelectedIds(vouchers.map((v) => v.id))
+    }
+  }
+
+  const toggleSelectVoucher = (voucherId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(voucherId)
+        ? prev.filter((id) => id !== voucherId)
+        : [...prev, voucherId]
+    )
+  }
+
+  const handleCopyRowMessage = async (voucher: Voucher) => {
+    const message = buildShareMessage(
+      voucher.plan?.name ?? 'WiFi',
+      voucher.router?.name ?? 'Hotspot',
+      [voucher]
+    )
+    await copyText(message, `Copied message for ${voucher.code}`)
+  }
+
+  const handleBulkCopyCodes = async () => {
+    if (selectedVouchers.length === 0) return
+    await copyText(
+      selectedVouchers.map((v) => v.code).join('\n'),
+      `Copied ${selectedVouchers.length} code${selectedVouchers.length === 1 ? '' : 's'}`
+    )
+  }
+
+  const handleBulkCopyMessage = async () => {
+    if (selectedVouchers.length === 0) return
+    await copyText(
+      buildBulkShareMessage(selectedVouchers),
+      'Selected voucher message copied'
+    )
+  }
+
+  const handleBulkPrint = () => {
+    if (selectedVouchers.length === 0) return
+    if (onPrintVouchers) {
+      onPrintVouchers(selectedVouchers)
+      return
+    }
+    toast.success('Print Studio will open here once enabled')
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDelete) return
+    try {
+      setDeleting(true)
+      if (confirmDelete.kind === 'single') {
+        await adminEndpoints.deleteVoucher(confirmDelete.voucher.id)
+        setSelectedIds((prev) =>
+          prev.filter((id) => id !== confirmDelete.voucher.id)
+        )
+        toast.success(`Deleted voucher ${confirmDelete.voucher.code}`)
+      } else if (confirmDelete.kind === 'bulk') {
+        const ids = confirmDelete.vouchers.map((v) => v.id)
+        const result = await adminEndpoints.bulkDeleteVouchers(ids)
+        setSelectedIds([])
+        toast.success(
+          `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? '' : 's'}`
+        )
+      } else {
+        const result = await adminEndpoints.deleteUnusedBatchVouchers(
+          confirmDelete.batch.id
+        )
+        if (batchFilterId === confirmDelete.batch.id && result.batchDeleted) {
+          setBatchFilterId(null)
+        }
+        toast.success(
+          `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? '' : 's'}`
+        )
+      }
+      setConfirmDelete(null)
+      await loadData(true)
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to delete voucher'))
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -313,6 +527,135 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
           </button>
         </div>
       </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className={`${ELEVATED_CARD} p-5`}>
+          <p className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+            Generated
+          </p>
+          <p className="mt-2 text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] text-admin-text tabular-nums">
+            {summary.totalGenerated.toLocaleString()}
+          </p>
+          <p className="mt-1.5 text-xs text-admin-text-muted tabular-nums">
+            {summary.totalBatches}{' '}
+            {summary.totalBatches === 1 ? 'batch' : 'batches'}
+          </p>
+        </div>
+
+        <div className={`${ELEVATED_CARD} p-5`}>
+          <p className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+            Ready to sell
+          </p>
+          <p className="mt-2 text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] text-admin-text tabular-nums">
+            {formatCurrency(summary.unusedValue)}
+          </p>
+          <p className="mt-1.5 text-xs text-admin-text-muted tabular-nums">
+            {summary.unusedCount.toLocaleString()} unused
+          </p>
+        </div>
+
+        <div className={`${ELEVATED_CARD} p-5`}>
+          <p className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+            Redeemed
+          </p>
+          <p className="mt-2 text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] text-admin-text tabular-nums">
+            {summary.redeemedPercentage}%
+          </p>
+          <p className="mt-1.5 text-xs text-admin-text-muted tabular-nums">
+            {summary.redeemedCount.toLocaleString()} redeemed
+          </p>
+        </div>
+
+        <div className={`${ELEVATED_CARD} p-5`}>
+          <p className="text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-muted">
+            Sold through vouchers
+          </p>
+          <p className="mt-2 text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] text-admin-text tabular-nums">
+            {formatCurrency(summary.soldValue)}
+          </p>
+          <p className="mt-1.5 text-xs text-admin-text-muted">
+            Tracked separately from online payments
+          </p>
+        </div>
+      </div>
+
+      {stockByPlan.length > 0 && (
+        <div className={`${ELEVATED_CARD} p-5 space-y-3`}>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary">
+              Stock by plan
+            </h2>
+            {planFilterId && (
+              <button
+                type="button"
+                onClick={() => setPlanFilterId('')}
+                className="text-xs text-admin-accent hover:underline"
+              >
+                Show all plans
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {stockByPlan.map((item) => {
+              const isSelected = planFilterId === item.planId
+              const unusedPct =
+                item.total > 0 ? (item.unused / item.total) * 100 : 0
+              const redeemedPct =
+                item.total > 0 ? (item.redeemed / item.total) * 100 : 0
+              const expiredPct =
+                item.total > 0 ? (item.expired / item.total) * 100 : 0
+              return (
+                <button
+                  key={item.planId}
+                  type="button"
+                  onClick={() => handleStockPlanClick(item.planId)}
+                  className={`text-left p-3.5 rounded-control border transition-colors ${
+                    isSelected
+                      ? 'bg-admin-control border-admin-accent'
+                      : 'bg-admin-canvas border-admin-border hover:border-admin-border-strong'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-medium text-admin-text truncate">
+                      {item.planName}
+                    </span>
+                    <span className="text-xs font-mono tabular-nums text-admin-text-muted shrink-0">
+                      {formatCurrency(item.planPrice)}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 h-1.5 w-full rounded-full bg-admin-border overflow-hidden flex">
+                    {unusedPct > 0 && (
+                      <div
+                        className="bg-admin-accent h-full"
+                        style={{ width: `${unusedPct}%` }}
+                      />
+                    )}
+                    {redeemedPct > 0 && (
+                      <div
+                        className="bg-emerald-500 h-full"
+                        style={{ width: `${redeemedPct}%` }}
+                      />
+                    )}
+                    {expiredPct > 0 && (
+                      <div
+                        className="bg-admin-warning h-full"
+                        style={{ width: `${expiredPct}%` }}
+                      />
+                    )}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between text-[11px] font-mono tabular-nums text-admin-text-muted">
+                    <span>{item.unused} ready</span>
+                    <span>
+                      {item.redeemed} used
+                      {item.expired > 0 ? ` · ${item.expired} expired` : ''}
+                    </span>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {lastGenerated && (
         <div
@@ -418,6 +761,136 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
         )}
       </div>
 
+      {activeTab === 'all' && (
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {STATUS_PILLS.map((pill) => (
+              <button
+                key={pill.value}
+                type="button"
+                onClick={() => setStatusFilter(pill.value)}
+                className={`px-3 py-1.5 rounded-control text-xs font-medium transition-colors ${
+                  statusFilter === pill.value
+                    ? 'bg-admin-accent text-admin-accent-on'
+                    : 'bg-admin-control border border-admin-border text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong'
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by plan"
+              value={planFilterId}
+              onChange={(e) => setPlanFilterId(e.target.value)}
+              className="h-9 px-2.5 rounded-control bg-admin-control border border-admin-border text-xs text-admin-text focus:outline-none focus:border-admin-border-strong"
+            >
+              <option value="">All plans</option>
+              {plans.map((plan) => (
+                <option key={plan.id} value={plan.id}>
+                  {plan.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Sort vouchers"
+              value={sortOrder}
+              onChange={(e) => setSortOrder(e.target.value as SortOrder)}
+              className="h-9 px-2.5 rounded-control bg-admin-control border border-admin-border text-xs text-admin-text focus:outline-none focus:border-admin-border-strong"
+            >
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="code_asc">Code A–Z</option>
+            </select>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-admin-text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search code…"
+                className="h-9 pl-8 pr-3 w-40 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-border-strong"
+              />
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="h-9 px-2.5 rounded-control bg-admin-control border border-admin-border text-xs text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'all' && selectedVouchers.length > 0 && (
+        <div
+          className={`${ELEVATED_CARD} px-4 py-3 border-admin-accent/40 flex flex-wrap items-center justify-between gap-3`}
+        >
+          <span className="text-xs font-mono text-admin-text tabular-nums">
+            {selectedVouchers.length} selected
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleBulkCopyCodes()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>Copy codes</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleBulkCopyMessage()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Copy as message</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleBulkPrint}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Print</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={selectedUnusedVouchers.length === 0}
+              onClick={() =>
+                setConfirmDelete({
+                  kind: 'bulk',
+                  vouchers: selectedUnusedVouchers,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs font-medium text-admin-danger hover:border-admin-danger disabled:opacity-40"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete unused</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="px-2.5 py-1.5 rounded-control text-xs font-medium text-admin-text-muted hover:text-admin-text"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div
           className={`${ELEVATED_CARD} p-12 flex flex-col items-center justify-center gap-3`}
@@ -469,62 +942,112 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-admin-canvas border-b border-admin-border text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary h-10">
+                    <th className="pl-4 pr-2 w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all vouchers"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAll}
+                        className="rounded border-admin-border bg-admin-control accent-admin-accent"
+                      />
+                    </th>
                     <th className="px-4 font-medium">Code</th>
                     <th className="px-4 font-medium">Plan</th>
                     <th className="px-4 font-medium">Router</th>
                     <th className="px-4 font-medium">Status</th>
                     <th className="px-4 font-medium">Expires</th>
                     <th className="px-4 font-medium">Created</th>
+                    <th className="px-4 font-medium text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-admin-border text-[13px]">
-                  {vouchers.map((voucher) => (
-                    <tr
-                      key={voucher.id}
-                      className="h-12 hover:bg-admin-control/50 transition-colors"
-                    >
-                      <td className="px-4">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void copyText(
-                              voucher.code,
-                              `Copied ${voucher.code}`
-                            )
-                          }
-                          title="Click to copy code"
-                          className="inline-flex items-center gap-1.5 font-mono text-[13px] font-medium text-admin-text hover:text-admin-accent transition-colors"
-                        >
-                          <span>{voucher.code}</span>
-                          <Copy className="w-3 h-3 text-admin-text-muted" />
-                        </button>
-                      </td>
-                      <td className="px-4 text-admin-text">
-                        {voucher.plan ? (
-                          <span>
-                            {voucher.plan.name}{' '}
-                            <span className="text-admin-text-muted tabular-nums">
-                              ({formatCurrency(voucher.plan.price)})
+                  {vouchers.map((voucher) => {
+                    const isSelected = selectedIds.includes(voucher.id)
+                    return (
+                      <tr
+                        key={voucher.id}
+                        className={`h-12 hover:bg-admin-control/50 transition-colors ${
+                          isSelected ? 'bg-admin-control/40' : ''
+                        }`}
+                      >
+                        <td className="pl-4 pr-2">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select voucher ${voucher.code}`}
+                            checked={isSelected}
+                            onChange={() => toggleSelectVoucher(voucher.id)}
+                            className="rounded border-admin-border bg-admin-control accent-admin-accent"
+                          />
+                        </td>
+                        <td className="px-4">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyText(
+                                voucher.code,
+                                `Copied ${voucher.code}`
+                              )
+                            }
+                            title="Click to copy code"
+                            className="inline-flex items-center gap-1.5 font-mono text-[13px] font-medium text-admin-text hover:text-admin-accent transition-colors"
+                          >
+                            <span>{voucher.code}</span>
+                            <Copy className="w-3 h-3 text-admin-text-muted" />
+                          </button>
+                        </td>
+                        <td className="px-4 text-admin-text">
+                          {voucher.plan ? (
+                            <span>
+                              {voucher.plan.name}{' '}
+                              <span className="text-admin-text-muted tabular-nums">
+                                ({formatCurrency(voucher.plan.price)})
+                              </span>
                             </span>
-                          </span>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="px-4 text-admin-text-secondary">
-                        {voucher.router?.name ?? '—'}
-                      </td>
-                      <td className="px-4">
-                        <StatusBadge status={voucher.effectiveStatus} />
-                      </td>
-                      <td className="px-4 text-admin-text-secondary tabular-nums">
-                        {formatDateTime(voucher.expiresAt)}
-                      </td>
-                      <td className="px-4 text-admin-text-muted tabular-nums">
-                        {formatDateTime(voucher.createdAt)}
-                      </td>
-                    </tr>
-                  ))}
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-4 text-admin-text-secondary">
+                          {voucher.router?.name ?? '—'}
+                        </td>
+                        <td className="px-4">
+                          <StatusBadge status={voucher.effectiveStatus} />
+                        </td>
+                        <td className="px-4 text-admin-text-secondary tabular-nums">
+                          {formatDateTime(voucher.expiresAt)}
+                        </td>
+                        <td className="px-4 text-admin-text-muted tabular-nums">
+                          {formatDateTime(voucher.createdAt)}
+                        </td>
+                        <td className="px-4 text-right">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              aria-label={`Copy ${voucher.code} as message`}
+                              title="Copy as message"
+                              onClick={() => void handleCopyRowMessage(voucher)}
+                              className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                            </button>
+                            {voucher.status !== 'REDEEMED' && (
+                              <button
+                                type="button"
+                                aria-label={`Delete voucher ${voucher.code}`}
+                                title="Delete unused voucher"
+                                onClick={() =>
+                                  setConfirmDelete({ kind: 'single', voucher })
+                                }
+                                className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-danger hover:bg-admin-danger-bg transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
@@ -585,20 +1108,91 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center justify-between pt-3 border-t border-admin-border">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-admin-border">
                 <span className="text-xs text-admin-text-muted">
                   Expires: {formatDateTime(batch.expiresAt)}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => handleViewBatchCodes(batch.id)}
-                  className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors"
-                >
-                  View codes
-                </button>
+                <div className="flex items-center gap-2">
+                  {batch.unusedCount + batch.expiredCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmDelete({ kind: 'batch', batch })
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs font-medium text-admin-danger hover:border-admin-danger transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete unused</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleViewBatchCodes(batch.id)}
+                    className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors"
+                  >
+                    View codes
+                  </button>
+                </div>
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {confirmDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-delete-vouchers-title"
+            className={`${ELEVATED_CARD} w-full max-w-md overflow-hidden`}
+          >
+            <div className="px-5 py-4 border-b border-admin-border flex items-center justify-between">
+              <h2
+                id="confirm-delete-vouchers-title"
+                className="font-display text-base font-semibold text-admin-text"
+              >
+                Delete unused{' '}
+                {confirmDelete.kind === 'single' ? 'voucher' : 'vouchers'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(null)}
+                aria-label="Close confirmation"
+                className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-[13px] text-admin-text-secondary">
+                {confirmDelete.kind === 'single'
+                  ? `Permanently delete unused voucher ${confirmDelete.voucher.code}? This cannot be undone.`
+                  : confirmDelete.kind === 'bulk'
+                    ? `Permanently delete ${confirmDelete.vouchers.length} selected unused voucher${confirmDelete.vouchers.length === 1 ? '' : 's'}? Redeemed vouchers will not be affected.`
+                    : `Permanently delete all ${confirmDelete.batch.unusedCount + confirmDelete.batch.expiredCount} unused voucher${confirmDelete.batch.unusedCount + confirmDelete.batch.expiredCount === 1 ? '' : 's'} in this ${confirmDelete.batch.plan?.name ?? 'voucher'} batch? Already-redeemed vouchers will remain intact.`}
+              </p>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-admin-border">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setConfirmDelete(null)}
+                  className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-[13px] font-medium text-admin-text hover:border-admin-border-strong disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => void handleConfirmDelete()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control bg-admin-danger text-white text-[13px] font-medium hover:opacity-90 disabled:opacity-50"
+                >
+                  {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Confirm delete</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
