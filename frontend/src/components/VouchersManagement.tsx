@@ -9,8 +9,6 @@ import {
   Ticket,
   Layers,
   X,
-  ArrowLeft,
-  ArrowRight,
   Loader2,
   CheckCircle2,
   Search,
@@ -23,6 +21,7 @@ import { useRuntime } from "../runtime";
 import { getErrorMessage } from "../modules/http";
 import type {
   GeneratedVoucherBatchResponse,
+  GenerateVoucherBatchPayload,
   Plan,
   Router,
   Voucher,
@@ -33,11 +32,16 @@ import type {
 } from "../types";
 import VoucherQrModal from "./VoucherQrModal";
 import VoucherPrintStudioModal from "./VoucherPrintStudioModal";
+import VoucherStockByPlan from "./VoucherStockByPlan";
+import VoucherBatchesGrid from "./VoucherBatchesGrid";
+import VoucherGenerateModal from "./VoucherGenerateModal";
+import VoucherDeleteConfirmModal, {
+  type DeleteConfirmationState,
+} from "./VoucherDeleteConfirmModal";
+import { formatVoucherPrice } from "./voucherQrUrl";
 
 const ELEVATED_CARD =
   "bg-admin-surface border border-admin-border rounded-[10px] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]";
-
-const QUANTITY_PRESETS = [10, 25, 50, 100];
 
 type ActiveTab = "all" | "batches";
 type StatusFilter = "ALL" | "UNUSED" | "USED" | "EXPIRED";
@@ -60,9 +64,12 @@ const EMPTY_SUMMARY: VoucherSummaryKPIs = {
   soldValue: 0,
 };
 
-function formatCurrency(amount: number): string {
-  return `₦${amount.toLocaleString()}`;
-}
+const EMPTY_PAGINATION = {
+  page: 1,
+  limit: 50,
+  total: 0,
+  pages: 1,
+};
 
 function formatDateTime(value: string | null | undefined): string {
   if (!value) return "Never";
@@ -90,28 +97,6 @@ function buildShareMessage(
   return `${header}\n${codes}`;
 }
 
-function StatusBadge({ status }: { status: VoucherEffectiveStatus }) {
-  if (status === "UNUSED") {
-    return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-badge text-[11px] font-mono uppercase tracking-[0.05em] bg-admin-accent/15 text-admin-text border border-admin-accent/30">
-        Unused
-      </span>
-    );
-  }
-  if (status === "REDEEMED") {
-    return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-badge text-[11px] font-mono uppercase tracking-[0.05em] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-        Redeemed
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded-badge text-[11px] font-mono uppercase tracking-[0.05em] bg-admin-warning-bg text-admin-warning border border-admin-warning/30">
-      Expired
-    </span>
-  );
-}
-
 function buildBulkShareMessage(vouchers: Voucher[]): string {
   if (vouchers.length === 0) return "";
   const firstPlan = vouchers[0].plan?.name ?? "WiFi";
@@ -131,11 +116,27 @@ function buildBulkShareMessage(vouchers: Voucher[]): string {
   return `WiFi Vouchers (${vouchers.length} codes):\n${lines.join("\n")}`;
 }
 
-type DeleteConfirmationState =
-  | { kind: "single"; voucher: Voucher }
-  | { kind: "bulk"; vouchers: Voucher[] }
-  | { kind: "batch"; batch: VoucherBatch }
-  | null;
+function StatusBadge({ status }: { status: VoucherEffectiveStatus }) {
+  if (status === "UNUSED") {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-badge text-[11px] font-mono uppercase tracking-[0.05em] bg-admin-accent-bg text-admin-accent-on border border-admin-accent/40">
+        Unused
+      </span>
+    );
+  }
+  if (status === "REDEEMED") {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-badge text-[11px] font-mono uppercase tracking-[0.05em] bg-admin-control text-admin-text border border-admin-border-strong">
+        Redeemed
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center px-2 py-0.5 rounded-badge text-[11px] font-mono uppercase tracking-[0.05em] bg-admin-warning-bg text-admin-warning border border-admin-warning/30">
+      Expired
+    </span>
+  );
+}
 
 interface VouchersManagementProps {
   onPrintBatch?: (result: GeneratedVoucherBatchResponse) => void;
@@ -156,6 +157,8 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
   const [summary, setSummary] = useState<VoucherSummaryKPIs>(EMPTY_SUMMARY);
   const [stockByPlan, setStockByPlan] = useState<VoucherStockByPlanItem[]>([]);
+  const [pagination, setPagination] = useState(EMPTY_PAGINATION);
+  const [page, setPage] = useState(1);
   const [batches, setBatches] = useState<VoucherBatch[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [routers, setRouters] = useState<Router[]>([]);
@@ -170,18 +173,13 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [wizardOpen, setWizardOpen] = useState(false);
-  const [wizardStep, setWizardStep] = useState<1 | 2>(1);
-  const [selectedPlanId, setSelectedPlanId] = useState("");
-  const [selectedRouterId, setSelectedRouterId] = useState("");
-  const [quantityInput, setQuantityInput] = useState("10");
-  const [expiresAtInput, setExpiresAtInput] = useState("");
   const [generating, setGenerating] = useState(false);
 
   const [lastGenerated, setLastGenerated] =
     useState<GeneratedVoucherBatchResponse | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] =
-    useState<DeleteConfirmationState>(null);
+    useState<DeleteConfirmationState | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [fetchedOperatorSlug, setFetchedOperatorSlug] = useState<
     string | undefined
@@ -208,25 +206,6 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
     [routers]
   );
 
-  const selectedPlan = useMemo(
-    () => activePlans.find((p) => p.id === selectedPlanId) ?? null,
-    [activePlans, selectedPlanId]
-  );
-
-  const inheritedRouter = useMemo(() => {
-    if (!selectedPlan?.routerId) return null;
-    return (
-      activeRouters.find((r) => r.id === selectedPlan.routerId) ??
-      (selectedPlan.router
-        ? {
-            id: selectedPlan.router.id,
-            name: selectedPlan.router.name,
-            location: selectedPlan.router.location,
-          }
-        : null)
-    );
-  }, [selectedPlan, activeRouters]);
-
   const loadData = useCallback(
     async (isRefresh = false) => {
       try {
@@ -242,6 +221,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
           batchId?: string;
           search?: string;
           sort?: string;
+          page?: number;
         } = {};
         if (statusFilter !== "ALL") {
           queryParams.status = statusFilter;
@@ -258,6 +238,9 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
         if (sortOrder !== "newest") {
           queryParams.sort = sortOrder;
         }
+        if (page > 1) {
+          queryParams.page = page;
+        }
         const [vouchersRes, batchesRes, plansRes, routersRes, onboardingRes] =
           await Promise.all([
             adminEndpoints.getVouchers(
@@ -270,6 +253,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
               Promise.resolve(null),
           ]);
         setVouchers(vouchersRes.vouchers);
+        setPagination(vouchersRes.pagination ?? EMPTY_PAGINATION);
         setSelectedIds((prev) => {
           const validIds = new Set(vouchersRes.vouchers.map((v) => v.id));
           return prev.filter((id) => validIds.has(id));
@@ -298,6 +282,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
       batchFilterId,
       searchInput,
       sortOrder,
+      page,
     ]
   );
 
@@ -305,52 +290,13 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
     void loadData(false);
   }, [loadData]);
 
-  const openWizard = () => {
-    const defaultPlan = activePlans[0];
-    setSelectedPlanId(defaultPlan?.id ?? "");
-    setSelectedRouterId(defaultPlan?.routerId ?? activeRouters[0]?.id ?? "");
-    setQuantityInput("10");
-    setExpiresAtInput("");
-    setWizardStep(1);
-    setWizardOpen(true);
-  };
-
-  const handlePlanChange = (planId: string) => {
-    setSelectedPlanId(planId);
-    const plan = activePlans.find((p) => p.id === planId);
-    if (plan?.routerId) {
-      setSelectedRouterId(plan.routerId);
-    } else {
-      setSelectedRouterId((prev) => prev || activeRouters[0]?.id || "");
-    }
-  };
-
-  const parsedQuantity = Number(quantityInput);
-  const quantityValid =
-    Number.isInteger(parsedQuantity) &&
-    parsedQuantity >= 1 &&
-    parsedQuantity <= 1000;
-
-  const effectiveWizardRouterId = selectedPlan?.routerId || selectedRouterId;
-  const canProceedToStep2 = Boolean(selectedPlanId && effectiveWizardRouterId);
-
-  const handleGenerate = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!canProceedToStep2 || !quantityValid) return;
-
+  const handleGenerate = async (payload: GenerateVoucherBatchPayload) => {
     try {
       setGenerating(true);
-      const expiresAtIso = expiresAtInput
-        ? new Date(expiresAtInput).toISOString()
-        : null;
-      const result = await adminEndpoints.generateVoucherBatch({
-        planId: selectedPlanId,
-        routerId: effectiveWizardRouterId,
-        quantity: parsedQuantity,
-        expiresAt: expiresAtIso,
-      });
+      const result = await adminEndpoints.generateVoucherBatch(payload);
       setLastGenerated(result);
       setWizardOpen(false);
+      setPage(1);
       toast.success(
         `Generated ${result.vouchers.length} voucher${result.vouchers.length === 1 ? "" : "s"}`
       );
@@ -413,17 +359,40 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
     }
   };
 
+  const handleStatusFilterChange = (nextStatus: StatusFilter) => {
+    setStatusFilter(nextStatus);
+    setPage(1);
+  };
+
+  const handlePlanFilterChange = (nextPlanId: string) => {
+    setPlanFilterId(nextPlanId);
+    setPage(1);
+  };
+
+  const handleSortOrderChange = (nextSort: SortOrder) => {
+    setSortOrder(nextSort);
+    setPage(1);
+  };
+
+  const handleSearchInputChange = (nextSearch: string) => {
+    setSearchInput(nextSearch);
+    setPage(1);
+  };
+
   const handleViewBatchCodes = (batchId: string) => {
     setBatchFilterId(batchId);
+    setPage(1);
     setActiveTab("all");
   };
 
   const clearBatchFilter = () => {
     setBatchFilterId(null);
+    setPage(1);
   };
 
   const handleStockPlanClick = (targetPlanId: string) => {
     setPlanFilterId((prev) => (prev === targetPlanId ? "" : targetPlanId));
+    setPage(1);
     setActiveTab("all");
   };
 
@@ -440,6 +409,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
     setBatchFilterId(null);
     setSearchInput("");
     setSortOrder("newest");
+    setPage(1);
   };
 
   const selectedVouchers = useMemo(() => {
@@ -578,7 +548,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
 
           <button
             type="button"
-            onClick={openWizard}
+            onClick={() => setWizardOpen(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control bg-admin-accent text-admin-accent-on text-[13px] font-medium hover:opacity-90 transition-opacity"
           >
             <Plus className="w-4 h-4" />
@@ -606,7 +576,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             Ready to sell
           </p>
           <p className="mt-2 text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] text-admin-text tabular-nums">
-            {formatCurrency(summary.unusedValue)}
+            {formatVoucherPrice(summary.unusedValue)}
           </p>
           <p className="mt-1.5 text-xs text-admin-text-muted tabular-nums">
             {summary.unusedCount.toLocaleString()} unused
@@ -630,7 +600,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             Sold through vouchers
           </p>
           <p className="mt-2 text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] text-admin-text tabular-nums">
-            {formatCurrency(summary.soldValue)}
+            {formatVoucherPrice(summary.soldValue)}
           </p>
           <p className="mt-1.5 text-xs text-admin-text-muted">
             Tracked separately from online payments
@@ -638,83 +608,12 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
         </div>
       </div>
 
-      {stockByPlan.length > 0 && (
-        <div className={`${ELEVATED_CARD} p-5 space-y-3`}>
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary">
-              Stock by plan
-            </h2>
-            {planFilterId && (
-              <button
-                type="button"
-                onClick={() => setPlanFilterId("")}
-                className="text-xs text-admin-accent hover:underline"
-              >
-                Show all plans
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {stockByPlan.map((item) => {
-              const isSelected = planFilterId === item.planId;
-              const unusedPct =
-                item.total > 0 ? (item.unused / item.total) * 100 : 0;
-              const redeemedPct =
-                item.total > 0 ? (item.redeemed / item.total) * 100 : 0;
-              const expiredPct =
-                item.total > 0 ? (item.expired / item.total) * 100 : 0;
-              return (
-                <button
-                  key={item.planId}
-                  type="button"
-                  onClick={() => handleStockPlanClick(item.planId)}
-                  className={`text-left p-3.5 rounded-control border transition-colors ${
-                    isSelected
-                      ? "bg-admin-control border-admin-accent"
-                      : "bg-admin-canvas border-admin-border hover:border-admin-border-strong"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] font-medium text-admin-text truncate">
-                      {item.planName}
-                    </span>
-                    <span className="text-xs font-mono tabular-nums text-admin-text-muted shrink-0">
-                      {formatCurrency(item.planPrice)}
-                    </span>
-                  </div>
-                  <div className="mt-2.5 h-1.5 w-full rounded-full bg-admin-border overflow-hidden flex">
-                    {unusedPct > 0 && (
-                      <div
-                        className="bg-admin-accent h-full"
-                        style={{ width: `${unusedPct}%` }}
-                      />
-                    )}
-                    {redeemedPct > 0 && (
-                      <div
-                        className="bg-emerald-500 h-full"
-                        style={{ width: `${redeemedPct}%` }}
-                      />
-                    )}
-                    {expiredPct > 0 && (
-                      <div
-                        className="bg-admin-warning h-full"
-                        style={{ width: `${expiredPct}%` }}
-                      />
-                    )}
-                  </div>
-                  <div className="mt-2 flex items-center justify-between text-[11px] font-mono tabular-nums text-admin-text-muted">
-                    <span>{item.unused} ready</span>
-                    <span>
-                      {item.redeemed} used
-                      {item.expired > 0 ? ` · ${item.expired} expired` : ""}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      <VoucherStockByPlan
+        stockByPlan={stockByPlan}
+        planFilterId={planFilterId}
+        onSelectPlan={handleStockPlanClick}
+        onClearPlanFilter={() => handlePlanFilterChange("")}
+      />
 
       {lastGenerated && (
         <div
@@ -829,7 +728,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
               <button
                 key={pill.value}
                 type="button"
-                onClick={() => setStatusFilter(pill.value)}
+                onClick={() => handleStatusFilterChange(pill.value)}
                 className={`px-3 py-1.5 rounded-control text-xs font-medium transition-colors ${
                   statusFilter === pill.value
                     ? "bg-admin-accent text-admin-accent-on"
@@ -845,7 +744,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             <select
               aria-label="Filter by plan"
               value={planFilterId}
-              onChange={(e) => setPlanFilterId(e.target.value)}
+              onChange={(e) => handlePlanFilterChange(e.target.value)}
               className="h-9 px-2.5 rounded-control bg-admin-control border border-admin-border text-xs text-admin-text focus:outline-none focus:border-admin-border-strong"
             >
               <option value="">All plans</option>
@@ -859,7 +758,9 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             <select
               aria-label="Sort vouchers"
               value={sortOrder}
-              onChange={(e) => setSortOrder(e.target.value as SortOrder)}
+              onChange={(e) =>
+                handleSortOrderChange(e.target.value as SortOrder)
+              }
               className="h-9 px-2.5 rounded-control bg-admin-control border border-admin-border text-xs text-admin-text focus:outline-none focus:border-admin-border-strong"
             >
               <option value="newest">Newest first</option>
@@ -872,7 +773,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
               <input
                 type="search"
                 value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
+                onChange={(e) => handleSearchInputChange(e.target.value)}
                 placeholder="Search code…"
                 className="h-9 pl-8 pr-3 w-40 rounded-control bg-admin-control border border-admin-border text-xs font-mono text-admin-text placeholder:text-admin-text-muted focus:outline-none focus:border-admin-border-strong"
               />
@@ -993,7 +894,7 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             </div>
             <button
               type="button"
-              onClick={openWizard}
+              onClick={() => setWizardOpen(true)}
               className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control bg-admin-accent text-admin-accent-on text-[13px] font-medium hover:opacity-90"
             >
               <Plus className="w-4 h-4" />
@@ -1001,497 +902,211 @@ const VouchersManagement: React.FC<VouchersManagementProps> = ({
             </button>
           </div>
         ) : (
-          <div className={`${ELEVATED_CARD} overflow-hidden`}>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-admin-canvas border-b border-admin-border text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary h-10">
-                    <th className="pl-4 pr-2 w-10">
-                      <input
-                        type="checkbox"
-                        aria-label="Select all vouchers"
-                        checked={allVisibleSelected}
-                        onChange={toggleSelectAll}
-                        className="rounded border-admin-border bg-admin-control accent-admin-accent"
-                      />
-                    </th>
-                    <th className="px-4 font-medium">Code</th>
-                    <th className="px-4 font-medium">Plan</th>
-                    <th className="px-4 font-medium">Router</th>
-                    <th className="px-4 font-medium">Status</th>
-                    <th className="px-4 font-medium">Expires</th>
-                    <th className="px-4 font-medium">Created</th>
-                    <th className="px-4 font-medium text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-admin-border text-[13px]">
-                  {vouchers.map((voucher) => {
-                    const isSelected = selectedIds.includes(voucher.id);
-                    return (
-                      <tr
-                        key={voucher.id}
-                        className={`h-12 hover:bg-admin-control/50 transition-colors ${
-                          isSelected ? "bg-admin-control/40" : ""
-                        }`}
-                      >
-                        <td className="pl-4 pr-2">
-                          <input
-                            type="checkbox"
-                            aria-label={`Select voucher ${voucher.code}`}
-                            checked={isSelected}
-                            onChange={() => toggleSelectVoucher(voucher.id)}
-                            className="rounded border-admin-border bg-admin-control accent-admin-accent"
-                          />
-                        </td>
-                        <td className="px-4">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void copyText(
-                                voucher.code,
-                                `Copied ${voucher.code}`
-                              )
-                            }
-                            title="Click to copy code"
-                            className="inline-flex items-center gap-1.5 font-mono text-[13px] font-medium text-admin-text hover:text-admin-accent transition-colors"
-                          >
-                            <span>{voucher.code}</span>
-                            <Copy className="w-3 h-3 text-admin-text-muted" />
-                          </button>
-                        </td>
-                        <td className="px-4 text-admin-text">
-                          {voucher.plan ? (
-                            <span>
-                              {voucher.plan.name}{" "}
-                              <span className="text-admin-text-muted tabular-nums">
-                                ({formatCurrency(voucher.plan.price)})
-                              </span>
-                            </span>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td className="px-4 text-admin-text-secondary">
-                          {voucher.router?.name ?? "—"}
-                        </td>
-                        <td className="px-4">
-                          <StatusBadge status={voucher.effectiveStatus} />
-                        </td>
-                        <td className="px-4 text-admin-text-secondary tabular-nums">
-                          {formatDateTime(voucher.expiresAt)}
-                        </td>
-                        <td className="px-4 text-admin-text-muted tabular-nums">
-                          {formatDateTime(voucher.createdAt)}
-                        </td>
-                        <td className="px-4 text-right">
-                          <div className="inline-flex items-center justify-end gap-1">
-                            {voucher.effectiveStatus === "UNUSED" && (
-                              <button
-                                type="button"
-                                onClick={() => setQrVoucher(voucher)}
-                                aria-label={`Show QR for ${voucher.code}`}
-                                title="Show QR code"
-                                className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
-                              >
-                                <QrCode className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+          <div className="space-y-4">
+            <div className={`${ELEVATED_CARD} overflow-hidden`}>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-admin-canvas border-b border-admin-border text-[11px] font-mono uppercase tracking-[0.05em] text-admin-text-secondary h-10">
+                      <th className="pl-4 pr-2 w-10">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all vouchers"
+                          checked={allVisibleSelected}
+                          onChange={toggleSelectAll}
+                          className="rounded border-admin-border bg-admin-control accent-admin-accent"
+                        />
+                      </th>
+                      <th className="px-4 font-medium">Code</th>
+                      <th className="px-4 font-medium">Plan</th>
+                      <th className="px-4 font-medium">Router</th>
+                      <th className="px-4 font-medium">Status</th>
+                      <th className="px-4 font-medium">Expires</th>
+                      <th className="px-4 font-medium">Created</th>
+                      <th className="px-4 font-medium text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-admin-border text-[13px]">
+                    {vouchers.map((voucher) => {
+                      const isSelected = selectedIds.includes(voucher.id);
+                      return (
+                        <tr
+                          key={voucher.id}
+                          className={`h-12 hover:bg-admin-control/50 transition-colors ${
+                            isSelected ? "bg-admin-control/40" : ""
+                          }`}
+                        >
+                          <td className="pl-4 pr-2">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select voucher ${voucher.code}`}
+                              checked={isSelected}
+                              onChange={() => toggleSelectVoucher(voucher.id)}
+                              className="rounded border-admin-border bg-admin-control accent-admin-accent"
+                            />
+                          </td>
+                          <td className="px-4">
                             <button
                               type="button"
-                              aria-label={`Copy ${voucher.code} as message`}
-                              title="Copy as message"
-                              onClick={() => void handleCopyRowMessage(voucher)}
-                              className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
+                              onClick={() =>
+                                void copyText(
+                                  voucher.code,
+                                  `Copied ${voucher.code}`
+                                )
+                              }
+                              title="Click to copy code"
+                              className="inline-flex items-center gap-1.5 font-mono text-[13px] font-medium text-admin-text hover:text-admin-accent transition-colors"
                             >
-                              <MessageSquare className="w-3.5 h-3.5" />
+                              <span>{voucher.code}</span>
+                              <Copy className="w-3 h-3 text-admin-text-muted" />
                             </button>
-                            {voucher.status === "REDEEMED" &&
-                              voucher.sessionId && (
-                                <Link
-                                  to={`/admin/sessions?sessionId=${encodeURIComponent(voucher.sessionId)}`}
-                                  aria-label={`View session for ${voucher.code}`}
-                                  title="View linked session"
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-control text-xs font-medium text-admin-accent hover:bg-admin-control transition-colors"
+                          </td>
+                          <td className="px-4 text-admin-text">
+                            {voucher.plan ? (
+                              <span>
+                                {voucher.plan.name}{" "}
+                                <span className="text-admin-text-muted tabular-nums">
+                                  ({formatVoucherPrice(voucher.plan.price)})
+                                </span>
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="px-4 text-admin-text-secondary">
+                            {voucher.router?.name ?? "—"}
+                          </td>
+                          <td className="px-4">
+                            <StatusBadge status={voucher.effectiveStatus} />
+                          </td>
+                          <td className="px-4 text-admin-text-secondary tabular-nums">
+                            {formatDateTime(voucher.expiresAt)}
+                          </td>
+                          <td className="px-4 text-admin-text-muted tabular-nums">
+                            {formatDateTime(voucher.createdAt)}
+                          </td>
+                          <td className="px-4 text-right">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              {voucher.effectiveStatus === "UNUSED" && (
+                                <button
+                                  type="button"
+                                  onClick={() => setQrVoucher(voucher)}
+                                  aria-label={`Show QR for ${voucher.code}`}
+                                  title="Show QR code"
+                                  className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
                                 >
-                                  <span>View session</span>
-                                  <ExternalLink className="w-3 h-3" />
-                                </Link>
+                                  <QrCode className="w-3.5 h-3.5" />
+                                </button>
                               )}
-                            {voucher.status !== "REDEEMED" && (
                               <button
                                 type="button"
-                                aria-label={`Delete voucher ${voucher.code}`}
-                                title="Delete unused voucher"
+                                aria-label={`Copy ${voucher.code} as message`}
+                                title="Copy as message"
                                 onClick={() =>
-                                  setConfirmDelete({ kind: "single", voucher })
+                                  void handleCopyRowMessage(voucher)
                                 }
-                                className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-danger hover:bg-admin-danger-bg transition-colors"
+                                className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control transition-colors"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <MessageSquare className="w-3.5 h-3.5" />
                               </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                              {voucher.status === "REDEEMED" &&
+                                voucher.sessionId && (
+                                  <Link
+                                    to={`/admin/sessions?sessionId=${encodeURIComponent(voucher.sessionId)}`}
+                                    aria-label={`View session for ${voucher.code}`}
+                                    title="View linked session"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-control text-xs font-medium text-admin-accent hover:bg-admin-control transition-colors"
+                                  >
+                                    <span>View session</span>
+                                    <ExternalLink className="w-3 h-3" />
+                                  </Link>
+                                )}
+                              {voucher.status !== "REDEEMED" && (
+                                <button
+                                  type="button"
+                                  aria-label={`Delete voucher ${voucher.code}`}
+                                  title="Delete unused voucher"
+                                  onClick={() =>
+                                    setConfirmDelete({
+                                      kind: "single",
+                                      voucher,
+                                    })
+                                  }
+                                  className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-danger hover:bg-admin-danger-bg transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
+
+            {pagination.pages > 1 && (
+              <div className="flex items-center justify-between text-xs text-admin-text-muted pt-1">
+                <span className="font-mono tabular-nums">
+                  Page {pagination.page} of {pagination.pages} ·{" "}
+                  {pagination.total.toLocaleString()} total
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+                    disabled={page <= 1}
+                    className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-admin-text text-xs font-medium hover:border-admin-border-strong disabled:opacity-40 transition-colors"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPage((prev) => Math.min(pagination.pages, prev + 1))
+                    }
+                    disabled={page >= pagination.pages}
+                    className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-admin-text text-xs font-medium hover:border-admin-border-strong disabled:opacity-40 transition-colors"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )
-      ) : batches.length === 0 ? (
-        <div
-          className={`${ELEVATED_CARD} p-12 flex flex-col items-center justify-center text-center gap-3`}
-        >
-          <Layers className="w-8 h-8 text-admin-text-muted" />
-          <div>
-            <p className="text-[14px] font-medium text-admin-text">
-              No voucher batches yet
-            </p>
-            <p className="text-[13px] text-admin-text-muted mt-1">
-              Batches appear here whenever you generate prepaid codes.
-            </p>
-          </div>
-        </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {batches.map((batch) => (
-            <div
-              key={batch.id}
-              className={`${ELEVATED_CARD} p-5 flex flex-col justify-between gap-4`}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="font-display text-[15px] font-semibold text-admin-text">
-                    {batch.plan?.name ?? "Unknown Plan"}
-                  </h2>
-                  <p className="text-xs text-admin-text-muted mt-0.5">
-                    {batch.router?.name ?? "Unknown Router"} ·{" "}
-                    {formatDateTime(batch.createdAt)}
-                  </p>
-                </div>
-                {batch.plan && (
-                  <span className="text-xs font-mono tabular-nums text-admin-text-secondary">
-                    {formatCurrency(batch.plan.price)}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
-                <span className="text-admin-text font-medium">
-                  {batch.totalCount} codes
-                </span>
-                <span className="text-admin-text-secondary">
-                  {batch.unusedCount} ready
-                </span>
-                <span className="text-emerald-300">
-                  {batch.redeemedCount} redeemed
-                </span>
-                {batch.expiredCount > 0 && (
-                  <span className="text-admin-warning">
-                    {batch.expiredCount} expired
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-admin-border">
-                <span className="text-xs text-admin-text-muted">
-                  Expires: {formatDateTime(batch.expiresAt)}
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={
-                      batch.unusedCount === 0 || printingBatchId === batch.id
-                    }
-                    onClick={() => void handlePrintBatchUnused(batch)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors disabled:opacity-50"
-                  >
-                    {printingBatchId === batch.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Printer className="w-3.5 h-3.5" />
-                    )}
-                    <span>Print unused</span>
-                  </button>
-                  {batch.unusedCount + batch.expiredCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete({ kind: "batch", batch })}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-control bg-admin-danger-bg border border-admin-danger/30 text-xs font-medium text-admin-danger hover:border-admin-danger transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Delete unused</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => handleViewBatchCodes(batch.id)}
-                    className="px-3 py-1.5 rounded-control bg-admin-control border border-admin-border text-xs font-medium text-admin-text hover:border-admin-border-strong transition-colors"
-                  >
-                    View codes
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+        <VoucherBatchesGrid
+          batches={batches}
+          printingBatchId={printingBatchId}
+          formatDateTime={formatDateTime}
+          onPrintBatchUnused={(batch) => void handlePrintBatchUnused(batch)}
+          onRequestDeleteBatchUnused={(batch) =>
+            setConfirmDelete({ kind: "batch", batch })
+          }
+          onViewBatchCodes={handleViewBatchCodes}
+        />
       )}
 
       {confirmDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-delete-vouchers-title"
-            className={`${ELEVATED_CARD} w-full max-w-md overflow-hidden`}
-          >
-            <div className="px-5 py-4 border-b border-admin-border flex items-center justify-between">
-              <h2
-                id="confirm-delete-vouchers-title"
-                className="font-display text-base font-semibold text-admin-text"
-              >
-                Delete unused{" "}
-                {confirmDelete.kind === "single" ? "voucher" : "vouchers"}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(null)}
-                aria-label="Close confirmation"
-                className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-5 space-y-4">
-              <p className="text-[13px] text-admin-text-secondary">
-                {confirmDelete.kind === "single"
-                  ? `Permanently delete unused voucher ${confirmDelete.voucher.code}? This cannot be undone.`
-                  : confirmDelete.kind === "bulk"
-                    ? `Permanently delete ${confirmDelete.vouchers.length} selected unused voucher${confirmDelete.vouchers.length === 1 ? "" : "s"}? Redeemed vouchers will not be affected.`
-                    : `Permanently delete all ${confirmDelete.batch.unusedCount + confirmDelete.batch.expiredCount} unused voucher${confirmDelete.batch.unusedCount + confirmDelete.batch.expiredCount === 1 ? "" : "s"} in this ${confirmDelete.batch.plan?.name ?? "voucher"} batch? Already-redeemed vouchers will remain intact.`}
-              </p>
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-admin-border">
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={() => setConfirmDelete(null)}
-                  className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-[13px] font-medium text-admin-text hover:border-admin-border-strong disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={() => void handleConfirmDelete()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control bg-admin-danger text-white text-[13px] font-medium hover:opacity-90 disabled:opacity-50"
-                >
-                  {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Confirm delete</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <VoucherDeleteConfirmModal
+          confirmation={confirmDelete}
+          deleting={deleting}
+          onCancel={() => setConfirmDelete(null)}
+          onConfirm={() => void handleConfirmDelete()}
+        />
       )}
 
       {wizardOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="generate-vouchers-title"
-            className={`${ELEVATED_CARD} w-full max-w-lg overflow-hidden`}
-          >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-admin-border">
-              <div>
-                <h2
-                  id="generate-vouchers-title"
-                  className="font-display text-base font-semibold text-admin-text"
-                >
-                  Generate vouchers
-                </h2>
-                <p className="text-xs font-mono uppercase tracking-[0.05em] text-admin-text-muted mt-0.5">
-                  Step {wizardStep} of 2 ·{" "}
-                  {wizardStep === 1 ? "Plan & Router" : "Quantity & Expiry"}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setWizardOpen(false)}
-                aria-label="Close modal"
-                className="p-1.5 rounded-control text-admin-text-muted hover:text-admin-text hover:bg-admin-control"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleGenerate} className="p-5 space-y-5">
-              {wizardStep === 1 ? (
-                <>
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="voucher-plan-select"
-                      className="block text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary"
-                    >
-                      Plan
-                    </label>
-                    <select
-                      id="voucher-plan-select"
-                      value={selectedPlanId}
-                      onChange={(e) => handlePlanChange(e.target.value)}
-                      required
-                      className="w-full h-10 px-3 rounded-control bg-admin-control border border-admin-border text-[13px] text-admin-text focus:outline-none focus:border-admin-border-strong"
-                    >
-                      <option value="">Select an active plan</option>
-                      {activePlans.map((plan) => (
-                        <option key={plan.id} value={plan.id}>
-                          {plan.name} — {formatCurrency(plan.price)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {selectedPlan?.routerId ? (
-                    <div className="p-3 rounded-control bg-admin-canvas border border-admin-border text-xs text-admin-text-secondary">
-                      <span className="font-mono uppercase tracking-[0.05em] text-admin-text-muted block mb-1">
-                        Router (Inherited from plan)
-                      </span>
-                      <span className="text-[13px] text-admin-text font-medium">
-                        {inheritedRouter
-                          ? `${inheritedRouter.name} — ${inheritedRouter.location}`
-                          : selectedPlan.routerId}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="voucher-router-select"
-                        className="block text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary"
-                      >
-                        Router
-                      </label>
-                      <select
-                        id="voucher-router-select"
-                        value={selectedRouterId}
-                        onChange={(e) => setSelectedRouterId(e.target.value)}
-                        required
-                        className="w-full h-10 px-3 rounded-control bg-admin-control border border-admin-border text-[13px] text-admin-text focus:outline-none focus:border-admin-border-strong"
-                      >
-                        <option value="">Select a router</option>
-                        {activeRouters.map((router) => (
-                          <option key={router.id} value={router.id}>
-                            {router.name} — {router.location}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-admin-border">
-                    <button
-                      type="button"
-                      onClick={() => setWizardOpen(false)}
-                      className="px-3.5 py-2 rounded-control bg-admin-control border border-admin-border text-[13px] font-medium text-admin-text hover:border-admin-border-strong"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canProceedToStep2}
-                      onClick={() => setWizardStep(2)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control bg-admin-accent text-admin-accent-on text-[13px] font-medium hover:opacity-90 disabled:opacity-50"
-                    >
-                      <span>Next</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="space-y-2">
-                    <label
-                      htmlFor="voucher-quantity-input"
-                      className="block text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary"
-                    >
-                      Quantity
-                    </label>
-                    <input
-                      id="voucher-quantity-input"
-                      type="number"
-                      min={1}
-                      max={1000}
-                      value={quantityInput}
-                      onChange={(e) => setQuantityInput(e.target.value)}
-                      required
-                      className="w-full h-10 px-3 rounded-control bg-admin-control border border-admin-border text-[13px] text-admin-text tabular-nums focus:outline-none focus:border-admin-border-strong"
-                    />
-                    <div className="flex items-center gap-1.5">
-                      {QUANTITY_PRESETS.map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setQuantityInput(String(preset))}
-                          className="px-2.5 py-1 rounded-badge bg-admin-canvas border border-admin-border text-xs font-mono tabular-nums text-admin-text-secondary hover:text-admin-text hover:border-admin-border-strong"
-                        >
-                          {preset}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="text-xs text-admin-text-muted">
-                      Between 1 and 1,000 unique 4-character codes per batch.
-                    </p>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="voucher-expiry-input"
-                      className="block text-xs font-mono uppercase tracking-[0.05em] text-admin-text-secondary"
-                    >
-                      Expiry date (Optional)
-                    </label>
-                    <input
-                      id="voucher-expiry-input"
-                      type="datetime-local"
-                      value={expiresAtInput}
-                      onChange={(e) => setExpiresAtInput(e.target.value)}
-                      className="w-full h-10 px-3 rounded-control bg-admin-control border border-admin-border text-[13px] text-admin-text focus:outline-none focus:border-admin-border-strong"
-                    />
-                    <p className="text-xs text-admin-text-muted">
-                      Unused codes past this date cannot be redeemed.
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-admin-border">
-                    <button
-                      type="button"
-                      onClick={() => setWizardStep(1)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-control bg-admin-control border border-admin-border text-[13px] font-medium text-admin-text hover:border-admin-border-strong"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>Back</span>
-                    </button>
-
-                    <button
-                      type="submit"
-                      disabled={generating || !quantityValid}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-[13px] font-medium hover:opacity-90 disabled:opacity-50"
-                    >
-                      {generating && (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      )}
-                      <span>
-                        Generate {quantityValid ? parsedQuantity : ""}{" "}
-                        {parsedQuantity === 1 ? "voucher" : "vouchers"}
-                      </span>
-                    </button>
-                  </div>
-                </>
-              )}
-            </form>
-          </div>
-        </div>
+        <VoucherGenerateModal
+          activePlans={activePlans}
+          activeRouters={activeRouters}
+          generating={generating}
+          onClose={() => setWizardOpen(false)}
+          onSubmit={handleGenerate}
+        />
       )}
 
       {qrVoucher && (

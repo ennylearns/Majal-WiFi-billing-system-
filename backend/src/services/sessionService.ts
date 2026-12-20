@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { PrismaClient, Session } from "@prisma/client";
+import { Plan, PrismaClient, Router, Session, User } from "@prisma/client";
 import {
   HotspotClientFactory,
   HotspotRouterRecord,
@@ -216,8 +216,14 @@ export interface ActivateVoucherSessionParams {
   now?: Date;
 }
 
+export type VoucherSessionRecord = Session & {
+  user?: User | null;
+  plan?: Plan | null;
+  router?: Router | null;
+};
+
 export interface ActivateVoucherSessionResult {
-  session: any;
+  session: VoucherSessionRecord;
   outcome: "upgraded" | "created";
 }
 
@@ -230,8 +236,20 @@ export interface HandoverVoucherSessionParams {
 }
 
 export interface HandoverVoucherSessionResult {
-  session: any;
+  session: VoucherSessionRecord;
   transferred: boolean;
+}
+
+export interface UpgradeTrialSessionParams {
+  sessionId: string;
+  planId: string;
+  userId?: string;
+  phone?: string;
+  email?: string;
+  macAddress?: string | null;
+  ipAddress?: string | null;
+  overrideRouterId?: string;
+  now?: Date;
 }
 
 export interface UserSessionRecord extends UserSessionSummary {
@@ -516,22 +534,13 @@ export class SessionService {
       const hotspot = this.hotspotClientFactory(
         toHotspotCredentials(plan.router)
       );
-      const profileName = `plan_${plan.id}`;
-      const speedLimit = this.parseSpeedLimit(plan.speedLimit);
-      const sessionTimeout = hotspot.formatSessionTimeout(plan.duration);
-      const hotspotCredentials = toHotspotUserCredentials(
+      await this.provisionHotspotForSession(hotspot, {
         sessionToken,
-        normalizedMac
-      );
-
-      await hotspot.provisionHotspotSession({
-        profileName,
-        rateLimit: speedLimit,
-        sessionTimeout,
-        username: hotspotCredentials.username,
-        password: hotspotCredentials.password,
-        ipAddress: normalizedIp,
+        profileName: `plan_${plan.id}`,
+        rateLimit: this.parseSpeedLimit(plan.speedLimit),
+        sessionTimeout: hotspot.formatSessionTimeout(plan.duration),
         macAddress: normalizedMac,
+        ipAddress: normalizedIp,
       });
 
       return session;
@@ -725,20 +734,13 @@ export class SessionService {
       const normalizedIp = ipAddress?.trim() || null;
 
       const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
-      const profileName = `trial_${durationMinutes}m`;
-      const hotspotCredentials = toHotspotUserCredentials(
+      await this.provisionHotspotForSession(hotspot, {
         sessionToken,
-        normalizedMac
-      );
-
-      await hotspot.provisionHotspotSession({
-        profileName,
+        profileName: `trial_${durationMinutes}m`,
         rateLimit: "2M/1M",
         sessionTimeout: `${durationMinutes}m`,
-        username: hotspotCredentials.username,
-        password: hotspotCredentials.password,
-        ipAddress: normalizedIp,
         macAddress: normalizedMac,
+        ipAddress: normalizedIp,
       });
 
       const session = await this.prisma.session.create({
@@ -793,17 +795,14 @@ export class SessionService {
       });
 
       if (activeTrial) {
-        const upgradedSession = await this.upgradeTrialSession(
-          activeTrial.id,
+        const upgradedSession = await this.upgradeTrialSessionWithOptions({
+          sessionId: activeTrial.id,
           planId,
-          undefined,
-          undefined,
-          undefined,
-          normalizedMac,
-          normalizedIp,
-          routerId,
-          currentTime
-        );
+          macAddress: normalizedMac,
+          ipAddress: normalizedIp,
+          overrideRouterId: routerId,
+          now: currentTime,
+        });
         return {
           session: upgradedSession,
           outcome: "upgraded",
@@ -854,22 +853,13 @@ export class SessionService {
     });
 
     const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
-    const profileName = `plan_${plan.id}`;
-    const speedLimit = this.parseSpeedLimit(plan.speedLimit);
-    const sessionTimeout = hotspot.formatSessionTimeout(plan.duration);
-    const hotspotCredentials = toHotspotUserCredentials(
+    await this.provisionHotspotForSession(hotspot, {
       sessionToken,
-      normalizedMac
-    );
-
-    await hotspot.provisionHotspotSession({
-      profileName,
-      rateLimit: speedLimit,
-      sessionTimeout,
-      username: hotspotCredentials.username,
-      password: hotspotCredentials.password,
-      ipAddress: normalizedIp,
+      profileName: `plan_${plan.id}`,
+      rateLimit: this.parseSpeedLimit(plan.speedLimit),
+      sessionTimeout: hotspot.formatSessionTimeout(plan.duration),
       macAddress: normalizedMac,
+      ipAddress: normalizedIp,
     });
 
     return {
@@ -944,18 +934,13 @@ export class SessionService {
         },
       });
 
-      const newCredentials = toHotspotUserCredentials(
-        session.sessionToken,
-        incomingMac
-      );
-      await hotspot.provisionHotspotSession({
+      await this.provisionHotspotForSession(hotspot, {
+        sessionToken: session.sessionToken,
         profileName,
         rateLimit,
         sessionTimeout,
-        username: newCredentials.username,
-        password: newCredentials.password,
-        ipAddress: incomingIp,
         macAddress: incomingMac,
+        ipAddress: incomingIp,
       });
 
       return {
@@ -966,23 +951,22 @@ export class SessionService {
 
     const effectiveMac = incomingMac ?? previousMac;
     const effectiveIp = incomingIp ?? session.ipAddress ?? null;
-    const credentials = toHotspotUserCredentials(
-      session.sessionToken,
-      effectiveMac
-    );
 
     if (incomingIp && session.ipAddress && incomingIp !== session.ipAddress) {
+      const credentials = toHotspotUserCredentials(
+        session.sessionToken,
+        effectiveMac
+      );
       await hotspot.disconnectHotspotUser(credentials.username);
     }
 
-    await hotspot.provisionHotspotSession({
+    await this.provisionHotspotForSession(hotspot, {
+      sessionToken: session.sessionToken,
       profileName,
       rateLimit,
       sessionTimeout,
-      username: credentials.username,
-      password: credentials.password,
-      ipAddress: effectiveIp,
       macAddress: effectiveMac,
+      ipAddress: effectiveIp,
     });
 
     if (incomingIp && incomingIp !== session.ipAddress) {
@@ -1006,6 +990,48 @@ export class SessionService {
     };
   }
 
+  private async provisionHotspotForSession(
+    hotspot: ReturnType<HotspotClientFactory>,
+    params: {
+      sessionToken: string;
+      profileName: string;
+      rateLimit: string;
+      sessionTimeout: string;
+      macAddress?: string | null;
+      ipAddress?: string | null;
+    }
+  ): Promise<void> {
+    const credentials = toHotspotUserCredentials(
+      params.sessionToken,
+      params.macAddress
+    );
+    await hotspot.provisionHotspotSession({
+      profileName: params.profileName,
+      rateLimit: params.rateLimit,
+      sessionTimeout: params.sessionTimeout,
+      username: credentials.username,
+      password: credentials.password,
+      ipAddress: params.ipAddress ?? null,
+      macAddress: params.macAddress ?? null,
+    });
+  }
+
+  async upgradeTrialSessionWithOptions(
+    params: UpgradeTrialSessionParams
+  ): Promise<VoucherSessionRecord> {
+    return this.upgradeTrialSession(
+      params.sessionId,
+      params.planId,
+      params.userId,
+      params.phone,
+      params.email,
+      params.macAddress,
+      params.ipAddress,
+      params.overrideRouterId,
+      params.now
+    );
+  }
+
   async upgradeTrialSession(
     sessionId: string,
     planId: string,
@@ -1016,7 +1042,7 @@ export class SessionService {
     ipAddress?: string | null,
     overrideRouterId?: string,
     now?: Date
-  ): Promise<any> {
+  ): Promise<VoucherSessionRecord> {
     const session = await this.prisma.session.findUnique({
       where: { id: sessionId },
       include: { router: true },
@@ -1539,6 +1565,39 @@ export class SessionService {
         pages: Math.ceil(total / limit),
       },
     };
+  }
+
+  async getSessionById(
+    sessionId: string,
+    operatorId?: string
+  ): Promise<SessionListItem | null> {
+    const trimmedId = typeof sessionId === "string" ? sessionId.trim() : "";
+    if (!trimmedId) {
+      return null;
+    }
+
+    const session = await this.prisma.session.findUnique({
+      where: { id: trimmedId },
+      include: {
+        user: {
+          select: {
+            phone: true,
+          },
+        },
+        plan: {
+          select: {
+            name: true,
+            price: true,
+          },
+        },
+      },
+    });
+
+    if (!session || (operatorId && session.operatorId !== operatorId)) {
+      return null;
+    }
+
+    return session;
   }
 
   async listUserSessions(userId: string): Promise<UserSessionRecord[]> {

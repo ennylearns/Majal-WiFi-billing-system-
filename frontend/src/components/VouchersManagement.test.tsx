@@ -1026,4 +1026,76 @@ describe("VouchersManagement Component", () => {
       screen.queryByRole("link", { name: /view session for ab23/i })
     ).not.toBeInTheDocument();
   });
+
+  it("renders pagination controls for multi-page voucher lists and resets to page 1 when filters change", async () => {
+    const requests: HttpTransportRequest[] = [];
+    const page2Voucher = {
+      ...initialVouchers[0],
+      id: "v-page-2",
+      code: "PG22",
+    };
+
+    renderVouchers(async (req) => {
+      requests.push(req);
+      if (req.url === "/admin/vouchers") {
+        const requestedPage = Number(req.params?.page ?? 1);
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              vouchers: requestedPage === 2 ? [page2Voucher] : initialVouchers,
+              summary: initialSummary,
+              stockByPlan: initialStockByPlan,
+              pagination: {
+                page: requestedPage,
+                limit: 50,
+                total: 75,
+                pages: 2,
+              },
+            },
+          },
+        };
+      }
+      if (req.url === "/admin/vouchers/batches" && req.method === "GET") {
+        return { status: 200, data: { success: true, data: initialBatches } };
+      }
+      if (req.url === "/admin/plans") {
+        return { status: 200, data: { success: true, data: mockPlans } };
+      }
+      if (req.url === "/admin/routers") {
+        return { status: 200, data: { success: true, data: mockRouters } };
+      }
+      return { status: 404, data: { success: false, error: "Not found" } };
+    });
+
+    await waitFor(() => expect(screen.getByText("AB23")).toBeInTheDocument());
+    expect(screen.getByText(/Page 1 of 2 · 75 total/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^previous$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^next$/i })).not.toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^next$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("PG22")).toBeInTheDocument();
+      expect(screen.getByText(/Page 2 of 2 · 75 total/i)).toBeInTheDocument();
+    });
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        url: "/admin/vouchers",
+        params: expect.objectContaining({ page: 2 }),
+      })
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Used$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Page 1 of 2 · 75 total/i)).toBeInTheDocument();
+    });
+    const lastVoucherReq = [...requests]
+      .reverse()
+      .find((r) => r.url === "/admin/vouchers");
+    expect(lastVoucherReq?.params?.status).toBe("USED");
+    expect(lastVoucherReq?.params?.page).toBeUndefined();
+  });
 });

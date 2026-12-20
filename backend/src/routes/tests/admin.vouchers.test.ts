@@ -477,10 +477,10 @@ describe("Admin Vouchers API - Integration Tests", () => {
       planId: scopedPlanAId,
       quantity: 2,
     });
-    assert.deepEqual(
-      second.vouchers.map((v) => v.code).sort(),
-      ["CD45", "EF67"]
-    );
+    assert.deepEqual(second.vouchers.map((v) => v.code).sort(), [
+      "CD45",
+      "EF67",
+    ]);
   });
 
   test("GET /api/admin/vouchers returns accurate KPIs and stockByPlan without synthetic Payment rows", async () => {
@@ -983,5 +983,32 @@ describe("Admin Vouchers API - Integration Tests", () => {
     assert.equal(batchesBody.data[0].id, mixedBatchBody.data.batch.id);
     assert.equal(batchesBody.data[0].redeemedCount, 1);
     assert.equal(batchesBody.data[0].unusedCount, 0);
+  });
+
+  test("GET /api/admin/vouchers allows limit up to 1000 without truncating batches over 200 codes", async () => {
+    const createRes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({ planId: scopedPlanAId, quantity: 250 }),
+    });
+    assert.equal(createRes.status, 201);
+    const createdBody = (await createRes.json()) as any;
+    const batchId = createdBody.data.batch.id;
+
+    const listRes = await fetch(
+      `${adminBaseUrl}/vouchers?batchId=${batchId}&status=UNUSED&limit=1000`,
+      {
+        headers: { Authorization: `Bearer ${operatorAToken}` },
+      }
+    );
+    assert.equal(listRes.status, 200);
+    const listBody = (await listRes.json()) as any;
+    assert.equal(listBody.data.vouchers.length, 250);
+    assert.equal(listBody.data.pagination.limit, 1000);
+    assert.equal(listBody.data.pagination.total, 250);
+    assert.equal(listBody.data.pagination.pages, 1);
   });
 });

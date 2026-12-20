@@ -41,14 +41,8 @@ import defaultSubscriptionService, {
   SubscriptionService,
 } from "../services/subscriptionService";
 import defaultVoucherService, {
-  VoucherBatchNotFoundError,
-  VoucherCodeExhaustedError,
-  VoucherNotFoundError,
-  VoucherPlanNotFoundError,
-  VoucherRedeemedDeleteError,
-  VoucherRouterNotFoundError,
+  VoucherError,
   VoucherService,
-  VoucherValidationError,
 } from "../services/voucherService";
 
 export interface AdminRouterDeps {
@@ -642,6 +636,26 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
     } catch (error) {
       console.error("Failed to get sessions:", error);
       res.status(500).json({ success: false, error: "Failed to get sessions" });
+    }
+  });
+
+  router.get("/sessions/:id", async (req: AuthRequest, res: Response) => {
+    try {
+      const session = await sessionService.getSessionById(
+        req.params.id,
+        resolveScopedOperatorId(req)
+      );
+      if (!session) {
+        return res
+          .status(404)
+          .json({ success: false, error: "Session not found" });
+      }
+      return res.json({ success: true, data: session });
+    } catch (error) {
+      console.error("Failed to get session:", error);
+      return res
+        .status(500)
+        .json({ success: false, error: "Failed to get session" });
     }
   });
 
@@ -1415,6 +1429,26 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
     }
   });
 
+  function handleVoucherActionError(
+    res: Response,
+    error: unknown,
+    fallbackMessage: string
+  ) {
+    if (error instanceof VoucherError) {
+      return res.status(error.httpStatus).json({
+        success: false,
+        ...(error.code ? { code: error.code } : {}),
+        error: error.message,
+      });
+    }
+    const message =
+      error instanceof Error && error.message ? error.message : fallbackMessage;
+    return res.status(500).json({
+      success: false,
+      error: message,
+    });
+  }
+
   router.post(
     "/vouchers/batches",
     [
@@ -1449,30 +1483,22 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
         });
 
         return res.status(201).json({ success: true, data: result });
-      } catch (error: any) {
-        if (error instanceof VoucherValidationError) {
-          return res.status(400).json({ success: false, error: error.message });
-        }
-        if (
-          error instanceof VoucherPlanNotFoundError ||
-          error instanceof VoucherRouterNotFoundError
-        ) {
-          return res.status(404).json({ success: false, error: error.message });
-        }
-        if (error instanceof VoucherCodeExhaustedError) {
-          return res.status(409).json({ success: false, error: error.message });
-        }
-        return res.status(500).json({
-          success: false,
-          error: error?.message || "Failed to generate voucher batch",
-        });
+      } catch (error: unknown) {
+        return handleVoucherActionError(
+          res,
+          error,
+          "Failed to generate voucher batch"
+        );
       }
     }
   );
 
   router.post(
     "/vouchers/bulk-delete",
-    [body("ids").isArray({ min: 1 }), body("ids.*").isString().trim().notEmpty()],
+    [
+      body("ids").isArray({ min: 1 }),
+      body("ids.*").isString().trim().notEmpty(),
+    ],
     async (req: AuthRequest, res: Response) => {
       try {
         const errors = validationResult(req);
@@ -1500,20 +1526,12 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
           data: result,
           message: `Deleted ${result.deletedCount} voucher${result.deletedCount === 1 ? "" : "s"}`,
         });
-      } catch (error: any) {
-        if (error instanceof VoucherValidationError) {
-          return res.status(400).json({ success: false, error: error.message });
-        }
-        if (error instanceof VoucherNotFoundError) {
-          return res.status(404).json({ success: false, error: error.message });
-        }
-        if (error instanceof VoucherRedeemedDeleteError) {
-          return res.status(409).json({ success: false, error: error.message });
-        }
-        return res.status(500).json({
-          success: false,
-          error: error?.message || "Failed to delete vouchers",
-        });
+      } catch (error: unknown) {
+        return handleVoucherActionError(
+          res,
+          error,
+          "Failed to delete vouchers"
+        );
       }
     }
   );
@@ -1538,17 +1556,12 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
           data: result,
           message: `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? "" : "s"}`,
         });
-      } catch (error: any) {
-        if (error instanceof VoucherValidationError) {
-          return res.status(400).json({ success: false, error: error.message });
-        }
-        if (error instanceof VoucherBatchNotFoundError) {
-          return res.status(404).json({ success: false, error: error.message });
-        }
-        return res.status(500).json({
-          success: false,
-          error: error?.message || "Failed to delete unused batch vouchers",
-        });
+      } catch (error: unknown) {
+        return handleVoucherActionError(
+          res,
+          error,
+          "Failed to delete unused batch vouchers"
+        );
       }
     }
   );
@@ -1571,20 +1584,8 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
         data: result,
         message: "Voucher deleted",
       });
-    } catch (error: any) {
-      if (error instanceof VoucherValidationError) {
-        return res.status(400).json({ success: false, error: error.message });
-      }
-      if (error instanceof VoucherNotFoundError) {
-        return res.status(404).json({ success: false, error: error.message });
-      }
-      if (error instanceof VoucherRedeemedDeleteError) {
-        return res.status(409).json({ success: false, error: error.message });
-      }
-      return res.status(500).json({
-        success: false,
-        error: error?.message || "Failed to delete voucher",
-      });
+    } catch (error: unknown) {
+      return handleVoucherActionError(res, error, "Failed to delete voucher");
     }
   });
 

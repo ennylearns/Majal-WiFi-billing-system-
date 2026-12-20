@@ -27,11 +27,13 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
   let globalPlanId: string;
   let sessionService: SessionService;
   let voucherService: VoucherService;
+  let rateLimitStore: Map<string, number[]>;
 
   before(async () => {
     prisma = createMockPrisma();
     fakeHotspot = new FakeHotspot();
     now = new Date("2026-12-20T12:00:00.000Z");
+    rateLimitStore = new Map<string, number[]>();
 
     const subscriptionService = new SubscriptionService(prisma);
     sessionService = new SessionService(
@@ -55,6 +57,7 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
         subscriptionService,
         voucherService,
         now: () => now,
+        voucherRedeemRateLimitStore: rateLimitStore,
       })
     );
 
@@ -76,6 +79,7 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
   beforeEach(async () => {
     prisma._reset();
     fakeHotspot.reset();
+    rateLimitStore.clear();
     now = new Date("2026-12-20T12:00:00.000Z");
 
     const operator = await prisma.operator.create({
@@ -147,13 +151,15 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
     globalPlanId = globalPlan.id;
   });
 
-  async function seedVoucher(overrides: {
-    code?: string;
-    routerId?: string;
-    planId?: string;
-    status?: "UNUSED" | "REDEEMED";
-    expiresAt?: Date | null;
-  } = {}) {
+  async function seedVoucher(
+    overrides: {
+      code?: string;
+      routerId?: string;
+      planId?: string;
+      status?: "UNUSED" | "REDEEMED";
+      expiresAt?: Date | null;
+    } = {}
+  ) {
     const targetRouterId = overrides.routerId ?? router1Id;
     const targetPlanId = overrides.planId ?? planId;
     const batch = await prisma.voucherBatch.create({
@@ -236,7 +242,11 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
   });
 
   test("redeems a voucher bound to a global plan using the voucher's explicit routerId", async () => {
-    await seedVoucher({ code: "GLB2", planId: globalPlanId, routerId: router2Id });
+    await seedVoucher({
+      code: "GLB2",
+      planId: globalPlanId,
+      routerId: router2Id,
+    });
 
     const res = await fetch(`${baseUrl}/vouchers/redeem`, {
       method: "POST",
@@ -331,7 +341,11 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
   });
 
   test("rejects voucher belonging to a different router with 400", async () => {
-    await seedVoucher({ code: "RTR2", routerId: router2Id, planId: globalPlanId });
+    await seedVoucher({
+      code: "RTR2",
+      routerId: router2Id,
+      planId: globalPlanId,
+    });
 
     const res = await fetch(`${baseUrl}/vouchers/redeem`, {
       method: "POST",
@@ -462,6 +476,36 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
       }),
     });
     assert.equal(afterWindowRes.status, 200);
+  });
+
+  test("enforces 10 attempts per minute rate limit on client IP even when macAddress is rotated on every request", async () => {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const hex = attempt.toString(16).padStart(2, "0");
+      const res = await fetch(`${baseUrl}/vouchers/redeem`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: "NOPE",
+          routerId: router1Id,
+          macAddress: `aa:bb:cc:dd:ee:${hex}`,
+        }),
+      });
+      assert.equal(res.status, 404);
+    }
+
+    const blockedRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "NOPE",
+        routerId: router1Id,
+        macAddress: "aa:bb:cc:dd:ee:ff",
+      }),
+    });
+    assert.equal(blockedRes.status, 429);
+    const blockedBody = (await blockedRes.json()) as any;
+    assert.equal(blockedBody.success, false);
+    assert.equal(blockedBody.code, "RATE_LIMITED");
   });
 
   test("transfers an ACTIVE redeemed voucher to a second device, evicting the previous MAC binding and preserving endTime", async () => {
@@ -633,7 +677,10 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
     const updatedVoucher = await prisma.voucher.findUnique({
       where: { id: voucher.id },
     });
-    await sessionService.terminateSession(updatedVoucher!.sessionId!, operatorId);
+    await sessionService.terminateSession(
+      updatedVoucher!.sessionId!,
+      operatorId
+    );
 
     assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:51"), false);
     assert.equal((await fakeHotspot.getActiveUsers()).length, 0);

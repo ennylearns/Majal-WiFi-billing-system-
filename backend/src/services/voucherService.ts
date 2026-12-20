@@ -21,88 +21,100 @@ const MAX_TRANSACTION_RETRIES = 3;
 export type VoucherStoredStatus = "UNUSED" | "REDEEMED";
 export type VoucherEffectiveStatus = "UNUSED" | "REDEEMED" | "EXPIRED";
 
-export class VoucherValidationError extends Error {
-  constructor(message: string) {
+export class VoucherError extends Error {
+  public readonly httpStatus: number;
+  public readonly code?: string;
+
+  constructor(message: string, httpStatus: number, code?: string) {
     super(message);
+    this.name = "VoucherError";
+    this.httpStatus = httpStatus;
+    this.code = code;
+  }
+}
+
+export class VoucherValidationError extends VoucherError {
+  constructor(message: string) {
+    super(message, 400);
     this.name = "VoucherValidationError";
   }
 }
 
-export class VoucherPlanNotFoundError extends Error {
+export class VoucherPlanNotFoundError extends VoucherError {
   constructor(message = "Plan not found or inactive") {
-    super(message);
+    super(message, 404, "PLAN_NOT_FOUND");
     this.name = "VoucherPlanNotFoundError";
   }
 }
 
-export class VoucherRouterNotFoundError extends Error {
+export class VoucherRouterNotFoundError extends VoucherError {
   constructor(message = "Router not found or inactive") {
-    super(message);
+    super(message, 404, "ROUTER_NOT_FOUND");
     this.name = "VoucherRouterNotFoundError";
   }
 }
 
-export class VoucherCodeExhaustedError extends Error {
+export class VoucherCodeExhaustedError extends VoucherError {
   constructor(message = "Unable to generate unique voucher codes") {
-    super(message);
+    super(message, 409, "VOUCHER_CODE_EXHAUSTED");
     this.name = "VoucherCodeExhaustedError";
   }
 }
 
-export class VoucherNotFoundError extends Error {
+export class VoucherNotFoundError extends VoucherError {
   constructor(message = "Voucher code not found") {
-    super(message);
+    super(message, 404, "VOUCHER_NOT_FOUND");
     this.name = "VoucherNotFoundError";
   }
 }
 
-export class VoucherBatchNotFoundError extends Error {
+export class VoucherBatchNotFoundError extends VoucherError {
   constructor(message = "Voucher batch not found") {
-    super(message);
+    super(message, 404, "VOUCHER_BATCH_NOT_FOUND");
     this.name = "VoucherBatchNotFoundError";
   }
 }
 
-export class VoucherRedeemedDeleteError extends Error {
+export class VoucherRedeemedDeleteError extends VoucherError {
   constructor(message = "Redeemed vouchers cannot be deleted") {
-    super(message);
+    super(message, 409, "VOUCHER_REDEEMED_DELETE");
     this.name = "VoucherRedeemedDeleteError";
   }
 }
 
-export class VoucherRouterMismatchError extends Error {
+export class VoucherRouterMismatchError extends VoucherError {
   constructor(message = "This voucher is not valid for this router") {
-    super(message);
+    super(message, 400, "VOUCHER_ROUTER_MISMATCH");
     this.name = "VoucherRouterMismatchError";
   }
 }
 
-export class VoucherExpiredError extends Error {
+export class VoucherExpiredError extends VoucherError {
   constructor(message = "This voucher has expired") {
-    super(message);
+    super(message, 400, "VOUCHER_EXPIRED");
     this.name = "VoucherExpiredError";
   }
 }
 
-export class VoucherAlreadyRedeemedError extends Error {
+export class VoucherAlreadyRedeemedError extends VoucherError {
   constructor(message = "This voucher has already been redeemed") {
-    super(message);
+    super(message, 409, "VOUCHER_ALREADY_REDEEMED");
     this.name = "VoucherAlreadyRedeemedError";
   }
 }
 
-export class VoucherSessionExpiredError extends Error {
+export class VoucherSessionExpiredError extends VoucherError {
   constructor(message = "This voucher session has expired") {
-    super(message);
+    super(message, 410, "VOUCHER_SESSION_EXPIRED");
     this.name = "VoucherSessionExpiredError";
   }
 }
 
-export class VoucherSessionTerminatedError extends Error {
+export class VoucherSessionTerminatedError extends VoucherError {
   constructor(
     message = "This voucher session has been terminated by the operator"
   ) {
-    super(message);
+    super(message, 410, "VOUCHER_SESSION_TERMINATED");
     this.name = "VoucherSessionTerminatedError";
   }
 }
@@ -319,6 +331,47 @@ export class VoucherService {
     operatorId: string,
     input: GenerateVoucherBatchInput
   ): Promise<GeneratedVoucherBatchResult> {
+    const currentTime = this.now();
+    const { quantity, planId, parsedExpiresAt, requestedRouterId } =
+      this.validateBatchInput(input, currentTime);
+    const { planSummary, routerSummary } = await this.resolveBatchTargets(
+      operatorId,
+      planId,
+      requestedRouterId
+    );
+
+    for (let attempt = 0; attempt < MAX_TRANSACTION_RETRIES; attempt++) {
+      try {
+        return await this.createBatchTransaction(
+          operatorId,
+          planSummary,
+          routerSummary,
+          quantity,
+          parsedExpiresAt
+        );
+      } catch (error) {
+        if (
+          isUniqueConstraintError(error) &&
+          attempt < MAX_TRANSACTION_RETRIES - 1
+        ) {
+          continue;
+        }
+        throw error;
+      }
+    }
+
+    throw new VoucherCodeExhaustedError();
+  }
+
+  private validateBatchInput(
+    input: GenerateVoucherBatchInput,
+    currentTime: Date
+  ): {
+    quantity: number;
+    planId: string;
+    parsedExpiresAt: Date | null;
+    requestedRouterId: string | null;
+  } {
     const quantity = Number(input.quantity);
     if (
       !Number.isInteger(quantity) ||
@@ -335,9 +388,23 @@ export class VoucherService {
       throw new VoucherValidationError("planId is required");
     }
 
-    const currentTime = this.now();
     const parsedExpiresAt = this.parseExpiresAt(input.expiresAt, currentTime);
+    const requestedRouterId =
+      typeof input.routerId === "string" && input.routerId.trim() !== ""
+        ? input.routerId.trim()
+        : null;
 
+    return { quantity, planId, parsedExpiresAt, requestedRouterId };
+  }
+
+  private async resolveBatchTargets(
+    operatorId: string,
+    planId: string,
+    requestedRouterId: string | null
+  ): Promise<{
+    planSummary: VoucherPlanSummary;
+    routerSummary: VoucherRouterSummary;
+  }> {
     const plan = await this.prisma.plan.findFirst({
       where: { id: planId, operatorId, isActive: true },
       select: {
@@ -354,11 +421,6 @@ export class VoucherService {
     if (!plan) {
       throw new VoucherPlanNotFoundError();
     }
-
-    const requestedRouterId =
-      typeof input.routerId === "string" && input.routerId.trim() !== ""
-        ? input.routerId.trim()
-        : null;
 
     let effectiveRouterId: string;
     if (plan.routerId) {
@@ -390,105 +452,128 @@ export class VoucherService {
       throw new VoucherRouterNotFoundError();
     }
 
-    const planSummary: VoucherPlanSummary = {
-      id: plan.id,
-      name: plan.name,
-      price: plan.price,
-      duration: plan.duration,
-      dataLimit: plan.dataLimit,
-      speedLimit: plan.speedLimit,
+    return {
+      planSummary: {
+        id: plan.id,
+        name: plan.name,
+        price: plan.price,
+        duration: plan.duration,
+        dataLimit: plan.dataLimit,
+        speedLimit: plan.speedLimit,
+      },
+      routerSummary: {
+        id: router.id,
+        name: router.name,
+        location: router.location,
+      },
     };
+  }
 
-    const routerSummary: VoucherRouterSummary = {
-      id: router.id,
-      name: router.name,
-      location: router.location,
+  private async createBatchTransaction(
+    operatorId: string,
+    planSummary: VoucherPlanSummary,
+    routerSummary: VoucherRouterSummary,
+    quantity: number,
+    parsedExpiresAt: Date | null
+  ): Promise<GeneratedVoucherBatchResult> {
+    return this.prisma.$transaction(async (tx) => {
+      const existingRows = await tx.voucher.findMany({
+        where: { operatorId },
+        select: { code: true },
+      });
+      const existingCodes = new Set(existingRows.map((row) => row.code));
+      const codes = this.allocateUniqueCodes(quantity, existingCodes);
+
+      const batch = await tx.voucherBatch.create({
+        data: {
+          operatorId,
+          planId: planSummary.id,
+          routerId: routerSummary.id,
+          quantity,
+          expiresAt: parsedExpiresAt,
+        },
+      });
+
+      await tx.voucher.createMany({
+        data: codes.map((code) => ({
+          operatorId,
+          batchId: batch.id,
+          planId: planSummary.id,
+          routerId: routerSummary.id,
+          code,
+          status: "UNUSED",
+          expiresAt: parsedExpiresAt,
+        })),
+      });
+
+      const createdVouchers = await tx.voucher.findMany({
+        where: { batchId: batch.id, operatorId },
+        orderBy: { code: "asc" },
+      });
+
+      const nowAfterCreate = this.now();
+      return {
+        batch: {
+          id: batch.id,
+          operatorId: batch.operatorId,
+          planId: batch.planId,
+          routerId: batch.routerId,
+          quantity: batch.quantity,
+          expiresAt: batch.expiresAt,
+          createdAt: batch.createdAt,
+          plan: planSummary,
+          router: routerSummary,
+        },
+        vouchers: createdVouchers.map((voucher) =>
+          this.toVoucherRecordDTO(
+            voucher,
+            nowAfterCreate,
+            planSummary,
+            routerSummary
+          )
+        ),
+      };
+    });
+  }
+
+  private toVoucherRecordDTO(
+    voucher: {
+      id: string;
+      operatorId: string;
+      batchId: string;
+      planId: string;
+      routerId: string;
+      code: string;
+      status: string;
+      expiresAt: Date | null;
+      redeemedAt: Date | null;
+      sessionId: string | null;
+      createdAt: Date;
+    },
+    now: Date,
+    plan?: VoucherPlanSummary,
+    router?: VoucherRouterSummary
+  ): VoucherRecordDTO {
+    return {
+      id: voucher.id,
+      operatorId: voucher.operatorId,
+      batchId: voucher.batchId,
+      planId: voucher.planId,
+      routerId: voucher.routerId,
+      code: voucher.code,
+      status: voucher.status as VoucherStoredStatus,
+      effectiveStatus: deriveVoucherEffectiveStatus(
+        voucher.status,
+        voucher.expiresAt,
+        now
+      ),
+      expiresAt: voucher.expiresAt,
+      redeemedAt: voucher.redeemedAt,
+      sessionId: voucher.sessionId,
+      createdAt: voucher.createdAt,
+      plan,
+      router,
     };
-
-    for (let attempt = 0; attempt < MAX_TRANSACTION_RETRIES; attempt++) {
-      try {
-        return await this.prisma.$transaction(async (tx) => {
-          const existingRows = await tx.voucher.findMany({
-            where: { operatorId },
-            select: { code: true },
-          });
-          const existingCodes = new Set(existingRows.map((row) => row.code));
-          const codes = this.allocateUniqueCodes(quantity, existingCodes);
-
-          const batch = await tx.voucherBatch.create({
-            data: {
-              operatorId,
-              planId: plan.id,
-              routerId: router.id,
-              quantity,
-              expiresAt: parsedExpiresAt,
-            },
-          });
-
-          await tx.voucher.createMany({
-            data: codes.map((code) => ({
-              operatorId,
-              batchId: batch.id,
-              planId: plan.id,
-              routerId: router.id,
-              code,
-              status: "UNUSED",
-              expiresAt: parsedExpiresAt,
-            })),
-          });
-
-          const createdVouchers = await tx.voucher.findMany({
-            where: { batchId: batch.id, operatorId },
-            orderBy: { code: "asc" },
-          });
-
-          const nowAfterCreate = this.now();
-          return {
-            batch: {
-              id: batch.id,
-              operatorId: batch.operatorId,
-              planId: batch.planId,
-              routerId: batch.routerId,
-              quantity: batch.quantity,
-              expiresAt: batch.expiresAt,
-              createdAt: batch.createdAt,
-              plan: planSummary,
-              router: routerSummary,
-            },
-            vouchers: createdVouchers.map((voucher) => ({
-              id: voucher.id,
-              operatorId: voucher.operatorId,
-              batchId: voucher.batchId,
-              planId: voucher.planId,
-              routerId: voucher.routerId,
-              code: voucher.code,
-              status: voucher.status as VoucherStoredStatus,
-              effectiveStatus: deriveVoucherEffectiveStatus(
-                voucher.status,
-                voucher.expiresAt,
-                nowAfterCreate
-              ),
-              expiresAt: voucher.expiresAt,
-              redeemedAt: voucher.redeemedAt,
-              sessionId: voucher.sessionId,
-              createdAt: voucher.createdAt,
-              plan: planSummary,
-              router: routerSummary,
-            })),
-          };
-        });
-      } catch (error) {
-        if (
-          isUniqueConstraintError(error) &&
-          attempt < MAX_TRANSACTION_RETRIES - 1
-        ) {
-          continue;
-        }
-        throw error;
-      }
-    }
-
-    throw new VoucherCodeExhaustedError();
   }
 
   async listVouchers(
@@ -497,7 +582,10 @@ export class VoucherService {
   ): Promise<ListVouchersResult> {
     const currentTime = this.now();
     const page = Math.max(1, Number(filters.page) || 1);
-    const limit = Math.min(200, Math.max(1, Number(filters.limit) || 50));
+    const limit = Math.min(
+      MAX_BATCH_QUANTITY,
+      Math.max(1, Number(filters.limit) || 50)
+    );
 
     const where: Record<string, unknown> = { operatorId };
     if (filters.planId) {
@@ -567,26 +655,14 @@ export class VoucherService {
       currentTime
     );
 
-    const mapped: VoucherRecordDTO[] = rows.map((voucher) => ({
-      id: voucher.id,
-      operatorId: voucher.operatorId,
-      batchId: voucher.batchId,
-      planId: voucher.planId,
-      routerId: voucher.routerId,
-      code: voucher.code,
-      status: voucher.status as VoucherStoredStatus,
-      effectiveStatus: deriveVoucherEffectiveStatus(
-        voucher.status,
-        voucher.expiresAt,
-        currentTime
-      ),
-      expiresAt: voucher.expiresAt,
-      redeemedAt: voucher.redeemedAt,
-      sessionId: voucher.sessionId,
-      createdAt: voucher.createdAt,
-      plan: voucher.plan ?? undefined,
-      router: voucher.router ?? undefined,
-    }));
+    const mapped: VoucherRecordDTO[] = rows.map((voucher) =>
+      this.toVoucherRecordDTO(
+        voucher,
+        currentTime,
+        voucher.plan ?? undefined,
+        voucher.router ?? undefined
+      )
+    );
 
     const normalizedStatus =
       filters.status === "USED" ? "REDEEMED" : filters.status;
@@ -875,61 +951,12 @@ export class VoucherService {
   }
 
   async redeemVoucher(input: RedeemVoucherInput): Promise<RedeemVoucherResult> {
-    const normalizedCode =
-      typeof input.code === "string" ? input.code.trim().toUpperCase() : "";
-    if (!normalizedCode) {
-      throw new VoucherValidationError("Voucher code is required");
-    }
-
-    const routerId =
-      typeof input.routerId === "string" ? input.routerId.trim() : "";
-    if (!routerId) {
-      throw new VoucherValidationError("routerId is required");
-    }
-
-    const rawMac =
-      typeof input.macAddress === "string" ? input.macAddress.trim() : "";
-    if (rawMac && !isValidMac(rawMac)) {
-      throw new VoucherValidationError("Valid macAddress is required");
-    }
-
-    const router = await this.prisma.router.findUnique({
-      where: { id: routerId },
-      select: {
-        id: true,
-        operatorId: true,
-        isActive: true,
-      },
-    });
-
-    if (!router || !router.isActive) {
-      throw new VoucherRouterNotFoundError();
-    }
-
-    const operator = await this.prisma.operator.findUnique({
-      where: { id: router.operatorId },
-      select: {
-        id: true,
-        slug: true,
-        billingExempt: true,
-        subscriptionStatus: true,
-        trialEndsAt: true,
-        subscriptionExpiresAt: true,
-        graceEndsAt: true,
-      },
-    });
-
-    if (!operator) {
-      throw new VoucherRouterNotFoundError();
-    }
-
-    const normalizedSlug =
-      typeof input.slug === "string" ? input.slug.trim().toLowerCase() : "";
-    if (normalizedSlug && operator.slug.toLowerCase() !== normalizedSlug) {
-      throw new VoucherRouterMismatchError(
-        "This voucher is not valid for this portal"
-      );
-    }
+    const { normalizedCode, routerId, rawMac, normalizedSlug } =
+      this.validateRedeemInput(input);
+    const { router, operator } = await this.resolveRedemptionContext(
+      routerId,
+      normalizedSlug
+    );
 
     const voucher = await this.prisma.voucher.findUnique({
       where: {
@@ -964,60 +991,176 @@ export class VoucherService {
     const currentTime = this.now();
 
     if (voucher.status === "REDEEMED") {
-      if (!voucher.sessionId) {
-        throw new VoucherAlreadyRedeemedError();
-      }
-
-      const linkedSession = await this.prisma.session.findUnique({
-        where: { id: voucher.sessionId },
-      });
-
-      if (!linkedSession) {
-        throw new VoucherAlreadyRedeemedError();
-      }
-
-      if (linkedSession.status === "TERMINATED") {
-        throw new VoucherSessionTerminatedError();
-      }
-
-      if (
-        linkedSession.status === "EXPIRED" ||
-        (linkedSession.endTime &&
-          linkedSession.endTime.getTime() <= currentTime.getTime())
-      ) {
-        throw new VoucherSessionExpiredError();
-      }
-
-      if (!voucher.plan) {
-        throw new VoucherPlanNotFoundError();
-      }
-
-      const { session, transferred } =
-        await this.sessionService.handoverVoucherSession({
-          sessionId: linkedSession.id,
-          routerId: router.id,
-          macAddress: rawMac || null,
-          ipAddress: input.ipAddress ?? null,
-          now: currentTime,
-        });
-
-      return {
-        sessionToken: session.sessionToken,
-        plan: {
-          id: voucher.plan.id,
-          name: voucher.plan.name,
-          price: voucher.plan.price,
-          duration: voucher.plan.duration,
-          dataLimit: voucher.plan.dataLimit,
-          speedLimit: voucher.plan.speedLimit,
-        },
-        startTime: session.startTime,
-        endTime: session.endTime,
-        voucherCode: voucher.code,
-        transferred,
-      };
+      return this.handoverRedeemedVoucher(
+        voucher,
+        router.id,
+        rawMac,
+        input.ipAddress ?? null,
+        currentTime
+      );
     }
 
+    return this.redeemUnusedVoucher(
+      voucher,
+      operator,
+      router.id,
+      rawMac,
+      input.ipAddress ?? null,
+      currentTime
+    );
+  }
+
+  private validateRedeemInput(input: RedeemVoucherInput): {
+    normalizedCode: string;
+    routerId: string;
+    rawMac: string;
+    normalizedSlug: string;
+  } {
+    const normalizedCode =
+      typeof input.code === "string" ? input.code.trim().toUpperCase() : "";
+    if (!normalizedCode) {
+      throw new VoucherValidationError("Voucher code is required");
+    }
+
+    const routerId =
+      typeof input.routerId === "string" ? input.routerId.trim() : "";
+    if (!routerId) {
+      throw new VoucherValidationError("routerId is required");
+    }
+
+    const rawMac =
+      typeof input.macAddress === "string" ? input.macAddress.trim() : "";
+    if (rawMac && !isValidMac(rawMac)) {
+      throw new VoucherValidationError("Valid macAddress is required");
+    }
+
+    const normalizedSlug =
+      typeof input.slug === "string" ? input.slug.trim().toLowerCase() : "";
+
+    return { normalizedCode, routerId, rawMac, normalizedSlug };
+  }
+
+  private async resolveRedemptionContext(
+    routerId: string,
+    normalizedSlug: string
+  ) {
+    const router = await this.prisma.router.findUnique({
+      where: { id: routerId },
+      select: {
+        id: true,
+        operatorId: true,
+        isActive: true,
+      },
+    });
+
+    if (!router || !router.isActive) {
+      throw new VoucherRouterNotFoundError();
+    }
+
+    const operator = await this.prisma.operator.findUnique({
+      where: { id: router.operatorId },
+      select: {
+        id: true,
+        slug: true,
+        billingExempt: true,
+        subscriptionStatus: true,
+        trialEndsAt: true,
+        subscriptionExpiresAt: true,
+        graceEndsAt: true,
+      },
+    });
+
+    if (!operator) {
+      throw new VoucherRouterNotFoundError();
+    }
+
+    if (normalizedSlug && operator.slug.toLowerCase() !== normalizedSlug) {
+      throw new VoucherRouterMismatchError(
+        "This voucher is not valid for this portal"
+      );
+    }
+
+    return { router, operator };
+  }
+
+  private async handoverRedeemedVoucher(
+    voucher: {
+      code: string;
+      sessionId: string | null;
+      plan: (VoucherPlanSummary & { isActive: boolean }) | null;
+    },
+    routerId: string,
+    rawMac: string,
+    ipAddress: string | null,
+    currentTime: Date
+  ): Promise<RedeemVoucherResult> {
+    if (!voucher.sessionId) {
+      throw new VoucherAlreadyRedeemedError();
+    }
+
+    const linkedSession = await this.prisma.session.findUnique({
+      where: { id: voucher.sessionId },
+    });
+
+    if (!linkedSession) {
+      throw new VoucherAlreadyRedeemedError();
+    }
+
+    if (linkedSession.status === "TERMINATED") {
+      throw new VoucherSessionTerminatedError();
+    }
+
+    if (
+      linkedSession.status === "EXPIRED" ||
+      (linkedSession.endTime &&
+        linkedSession.endTime.getTime() <= currentTime.getTime())
+    ) {
+      throw new VoucherSessionExpiredError();
+    }
+
+    if (!voucher.plan) {
+      throw new VoucherPlanNotFoundError();
+    }
+
+    const { session, transferred } =
+      await this.sessionService.handoverVoucherSession({
+        sessionId: linkedSession.id,
+        routerId,
+        macAddress: rawMac || null,
+        ipAddress,
+        now: currentTime,
+      });
+
+    return this.buildRedeemResult(
+      session,
+      voucher.plan,
+      voucher.code,
+      transferred
+    );
+  }
+
+  private async redeemUnusedVoucher(
+    voucher: {
+      id: string;
+      code: string;
+      planId: string;
+      status: string;
+      expiresAt: Date | null;
+      plan: (VoucherPlanSummary & { isActive: boolean }) | null;
+    },
+    operator: {
+      id: string;
+      billingExempt: boolean;
+      subscriptionStatus: string;
+      trialEndsAt: Date | null;
+      subscriptionExpiresAt: Date | null;
+      graceEndsAt: Date | null;
+    },
+    routerId: string,
+    rawMac: string,
+    ipAddress: string | null,
+    currentTime: Date
+  ): Promise<RedeemVoucherResult> {
     const effectiveStatus = deriveVoucherEffectiveStatus(
       voucher.status,
       voucher.expiresAt,
@@ -1045,9 +1188,9 @@ export class VoucherService {
     const { session } = await this.sessionService.activateVoucherSession({
       operatorId: operator.id,
       planId: voucher.planId,
-      routerId: router.id,
+      routerId,
       macAddress: rawMac || null,
-      ipAddress: input.ipAddress ?? null,
+      ipAddress,
       now: currentTime,
     });
 
@@ -1060,20 +1203,29 @@ export class VoucherService {
       },
     });
 
+    return this.buildRedeemResult(session, voucher.plan, voucher.code, false);
+  }
+
+  private buildRedeemResult(
+    session: { sessionToken: string; startTime: Date; endTime: Date | null },
+    plan: VoucherPlanSummary,
+    voucherCode: string,
+    transferred: boolean
+  ): RedeemVoucherResult {
     return {
       sessionToken: session.sessionToken,
       plan: {
-        id: voucher.plan.id,
-        name: voucher.plan.name,
-        price: voucher.plan.price,
-        duration: voucher.plan.duration,
-        dataLimit: voucher.plan.dataLimit,
-        speedLimit: voucher.plan.speedLimit,
+        id: plan.id,
+        name: plan.name,
+        price: plan.price,
+        duration: plan.duration,
+        dataLimit: plan.dataLimit,
+        speedLimit: plan.speedLimit,
       },
       startTime: session.startTime,
       endTime: session.endTime,
-      voucherCode: voucher.code,
-      transferred: false,
+      voucherCode,
+      transferred,
     };
   }
 

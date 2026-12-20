@@ -24,16 +24,8 @@ import defaultRouterService, {
   resolveProvisioningConfigFromEnv,
 } from "../services/routerService";
 import defaultVoucherService, {
-  VoucherAlreadyRedeemedError,
-  VoucherExpiredError,
-  VoucherNotFoundError,
-  VoucherPlanNotFoundError,
-  VoucherRouterMismatchError,
-  VoucherRouterNotFoundError,
+  VoucherError,
   VoucherService,
-  VoucherSessionExpiredError,
-  VoucherSessionTerminatedError,
-  VoucherValidationError,
 } from "../services/voucherService";
 import { normalizeValidMac } from "../services/sessionService";
 
@@ -49,6 +41,7 @@ export interface PublicRouterDeps {
   subscriptionService?: SubscriptionService;
   voucherService?: VoucherService;
   now?: () => Date;
+  voucherRedeemRateLimitStore?: Map<string, number[]>;
 }
 
 export function createPublicRouter(deps: PublicRouterDeps = {}) {
@@ -103,7 +96,8 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
         })
       : defaultVoucherService);
 
-  const voucherRedeemAttempts = new Map<string, number[]>();
+  const voucherRedeemAttempts =
+    deps.voucherRedeemRateLimitStore ?? new Map<string, number[]>();
 
   const checkVoucherRedeemRateLimit = (
     req: Request,
@@ -116,13 +110,28 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
       typeof req.body?.macAddress === "string" ? req.body.macAddress : "";
     const normalizedMac = normalizeValidMac(rawMac);
     const clientIp = (req.ip || req.socket?.remoteAddress || "unknown").trim();
-    const key = normalizedMac ? `${clientIp}:${normalizedMac}` : clientIp;
 
-    const existing = voucherRedeemAttempts.get(key) ?? [];
-    const recent = existing.filter((timestamp) => timestamp > cutoff);
+    const keys = [`ip:${clientIp}`];
+    if (normalizedMac) {
+      keys.push(`mac:${normalizedMac}`);
+    }
 
-    if (recent.length >= VOUCHER_REDEEM_MAX_ATTEMPTS) {
-      voucherRedeemAttempts.set(key, recent);
+    const prunedByKey = keys.map((key) => {
+      const existing = voucherRedeemAttempts.get(key) ?? [];
+      return {
+        key,
+        recent: existing.filter((timestamp) => timestamp > cutoff),
+      };
+    });
+
+    if (
+      prunedByKey.some(
+        ({ recent }) => recent.length >= VOUCHER_REDEEM_MAX_ATTEMPTS
+      )
+    ) {
+      for (const { key, recent } of prunedByKey) {
+        voucherRedeemAttempts.set(key, recent);
+      }
       return res.status(429).json({
         success: false,
         code: "RATE_LIMITED",
@@ -130,8 +139,10 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
       });
     }
 
-    recent.push(currentMs);
-    voucherRedeemAttempts.set(key, recent);
+    for (const { key, recent } of prunedByKey) {
+      recent.push(currentMs);
+      voucherRedeemAttempts.set(key, recent);
+    }
     return next();
   };
 
@@ -632,8 +643,16 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
     "/vouchers/redeem",
     checkVoucherRedeemRateLimit,
     [
-      body("code").isString().trim().notEmpty().withMessage("Voucher code is required"),
-      body("routerId").isString().trim().notEmpty().withMessage("routerId is required"),
+      body("code")
+        .isString()
+        .trim()
+        .notEmpty()
+        .withMessage("Voucher code is required"),
+      body("routerId")
+        .isString()
+        .trim()
+        .notEmpty()
+        .withMessage("routerId is required"),
       body("macAddress")
         .optional({ values: "null" })
         .isString()
@@ -674,7 +693,7 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
           success: true,
           data: result,
         });
-      } catch (error: any) {
+      } catch (error: unknown) {
         if (error instanceof OperatorSubscriptionLockedError) {
           return res.status(503).json({
             success: false,
@@ -682,65 +701,10 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
             error: error.message,
           });
         }
-        if (error instanceof VoucherNotFoundError) {
-          return res.status(404).json({
+        if (error instanceof VoucherError) {
+          return res.status(error.httpStatus).json({
             success: false,
-            code: "VOUCHER_NOT_FOUND",
-            error: error.message,
-          });
-        }
-        if (error instanceof VoucherSessionTerminatedError) {
-          return res.status(410).json({
-            success: false,
-            code: "VOUCHER_SESSION_TERMINATED",
-            error: error.message,
-          });
-        }
-        if (error instanceof VoucherSessionExpiredError) {
-          return res.status(410).json({
-            success: false,
-            code: "VOUCHER_SESSION_EXPIRED",
-            error: error.message,
-          });
-        }
-        if (error instanceof VoucherAlreadyRedeemedError) {
-          return res.status(409).json({
-            success: false,
-            code: "VOUCHER_ALREADY_REDEEMED",
-            error: error.message,
-          });
-        }
-        if (error instanceof VoucherExpiredError) {
-          return res.status(400).json({
-            success: false,
-            code: "VOUCHER_EXPIRED",
-            error: error.message,
-          });
-        }
-        if (error instanceof VoucherRouterMismatchError) {
-          return res.status(400).json({
-            success: false,
-            code: "VOUCHER_ROUTER_MISMATCH",
-            error: error.message,
-          });
-        }
-        if (error instanceof VoucherRouterNotFoundError) {
-          return res.status(404).json({
-            success: false,
-            code: "ROUTER_NOT_FOUND",
-            error: error.message,
-          });
-        }
-        if (error instanceof VoucherPlanNotFoundError) {
-          return res.status(400).json({
-            success: false,
-            code: "PLAN_NOT_FOUND",
-            error: error.message,
-          });
-        }
-        if (error instanceof VoucherValidationError) {
-          return res.status(400).json({
-            success: false,
+            ...(error.code ? { code: error.code } : {}),
             error: error.message,
           });
         }
