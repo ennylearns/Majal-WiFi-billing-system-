@@ -1,6 +1,8 @@
 import type {
   BillingCheckoutResult,
   DashboardStats,
+  GeneratedVoucherBatchResponse,
+  GenerateVoucherBatchPayload,
   HealthCheckResponse,
   MacBinding,
   OnboardingStatus,
@@ -14,6 +16,8 @@ import type {
   TestPaymentGatewayResult,
   UpdatePaymentGatewayPayload,
   User,
+  VoucherBatch,
+  VoucherListResponse,
 } from '../../types'
 import { readNonEmptyString } from './httpError'
 import type { HttpClient, PaginatedList } from './types'
@@ -58,6 +62,19 @@ export interface AdminEndpoints {
     status?: string
   }): Promise<PaginatedList<Payment>>
   getRouters(): Promise<Router[]>
+  getVouchers(params?: {
+    status?: string
+    planId?: string
+    batchId?: string
+    search?: string
+    sort?: string
+    page?: number
+    limit?: number
+  }): Promise<VoucherListResponse>
+  getVoucherBatches(): Promise<VoucherBatch[]>
+  generateVoucherBatch(
+    payload: GenerateVoucherBatchPayload
+  ): Promise<GeneratedVoucherBatchResponse>
   getHealth(): Promise<HealthCheckResponse>
   getOnboardingStatus(): Promise<OnboardingStatus>
   getPaymentGatewaySettings(): Promise<PaymentGatewaySettings>
@@ -248,6 +265,35 @@ export function createAdminEndpoints(client: HttpClient): AdminEndpoints {
         url: '/admin/routers',
         authenticated: true,
         fallbackMessage: 'Failed to load routers',
+      })
+    },
+
+    getVouchers(params) {
+      return client.requestObject<VoucherListResponse>({
+        method: 'GET',
+        url: '/admin/vouchers',
+        params,
+        authenticated: true,
+        fallbackMessage: 'Failed to load vouchers',
+      })
+    },
+
+    getVoucherBatches() {
+      return client.requestList<VoucherBatch>({
+        method: 'GET',
+        url: '/admin/vouchers/batches',
+        authenticated: true,
+        fallbackMessage: 'Failed to load voucher batches',
+      })
+    },
+
+    generateVoucherBatch(payload) {
+      return client.requestObject<GeneratedVoucherBatchResponse>({
+        method: 'POST',
+        url: '/admin/vouchers/batches',
+        data: payload,
+        authenticated: true,
+        fallbackMessage: 'Failed to generate voucher batch',
       })
     },
 
