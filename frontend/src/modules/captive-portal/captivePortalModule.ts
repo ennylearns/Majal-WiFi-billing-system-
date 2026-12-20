@@ -493,6 +493,7 @@ export function createCaptivePortalModule(
         return false;
       }
       if (!result.active) {
+        deps.storage?.clearVoucherSession();
         if (snapshot.session?.kind === "trial") {
           stopCountdownTimer();
           trialExpiryFired = false;
@@ -905,7 +906,8 @@ export function createCaptivePortalModule(
       }
 
       if (!snapshot.session) {
-        const persistedVoucher = readValidPersistedVoucherSession(activeRouterId);
+        const persistedVoucher =
+          readValidPersistedVoucherSession(activeRouterId);
         if (persistedVoucher) {
           commit({
             session: {

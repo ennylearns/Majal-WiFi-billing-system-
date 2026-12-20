@@ -16,6 +16,7 @@ import { FakeHotspot } from "../../services/hotspotClient";
 describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
   let prisma: MockPrismaClient;
   let fakeHotspot: FakeHotspot;
+  let fakeHotspot2: FakeHotspot;
   let server: http.Server;
   let baseUrl: string;
   let now: Date;
@@ -31,14 +32,15 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
 
   before(async () => {
     prisma = createMockPrisma();
-    fakeHotspot = new FakeHotspot();
+    fakeHotspot = new FakeHotspot({ host: "10.250.0.2", username: "admin" });
+    fakeHotspot2 = new FakeHotspot({ host: "10.250.0.3", username: "admin" });
     now = new Date("2026-12-20T12:00:00.000Z");
     rateLimitStore = new Map<string, number[]>();
 
     const subscriptionService = new SubscriptionService(prisma);
     sessionService = new SessionService(
       prisma,
-      () => fakeHotspot,
+      (creds) => (creds.host === "10.250.0.3" ? fakeHotspot2 : fakeHotspot),
       subscriptionService
     );
     voucherService = new VoucherService(prisma, {
@@ -79,6 +81,7 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
   beforeEach(async () => {
     prisma._reset();
     fakeHotspot.reset();
+    fakeHotspot2.reset();
     rateLimitStore.clear();
     now = new Date("2026-12-20T12:00:00.000Z");
 
@@ -742,5 +745,171 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
     const body = (await handoverRes.json()) as any;
     assert.equal(body.success, true);
     assert.equal(body.data.transferred, true);
+  });
+
+  test("serializes concurrent redemptions of the same UNUSED voucher into a single active session and single hotspot user", async () => {
+    await seedVoucher({ code: "CNC1" });
+
+    const origProvision = fakeHotspot.provisionHotspotSession.bind(fakeHotspot);
+    (fakeHotspot as any).provisionHotspotSession = async (input: any) => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return origProvision(input);
+    };
+
+    try {
+      const [resA, resB] = await Promise.all([
+        fetch(`${baseUrl}/vouchers/redeem`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            code: "CNC1",
+            routerId: router1Id,
+            macAddress: "AA:BB:CC:DD:EE:01",
+            ipAddress: "10.0.0.11",
+            slug: operatorSlug,
+          }),
+        }),
+        fetch(`${baseUrl}/vouchers/redeem`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            code: "CNC1",
+            routerId: router1Id,
+            macAddress: "AA:BB:CC:DD:EE:02",
+            ipAddress: "10.0.0.12",
+            slug: operatorSlug,
+          }),
+        }),
+      ]);
+
+      assert.equal(resA.status, 200);
+      assert.equal(resB.status, 200);
+      const bodyA = (await resA.json()) as any;
+      const bodyB = (await resB.json()) as any;
+      assert.equal(bodyA.data.sessionToken, bodyB.data.sessionToken);
+      assert.notEqual(bodyA.data.transferred, bodyB.data.transferred);
+
+      const activeSessions = await prisma.session.findMany({
+        where: { operatorId, status: "ACTIVE" },
+      });
+      assert.equal(activeSessions.length, 1);
+      assert.equal(fakeHotspot.users.size, 1);
+      assert.equal((await fakeHotspot.getActiveUsers()).length, 1);
+    } finally {
+      (fakeHotspot as any).provisionHotspotSession = origProvision;
+    }
+  });
+
+  test("creates a fresh voucher session on Router 2 instead of upgrading an active Free Trial on Router 1", async () => {
+    const mac = "AA:BB:CC:DD:EE:73";
+    const trialRes = await fetch(`${baseUrl}/trial/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        routerId: router1Id,
+        macAddress: mac,
+        ipAddress: "10.0.0.31",
+      }),
+    });
+    assert.equal(trialRes.status, 201);
+    assert.equal(fakeHotspot.users.has(mac), true);
+    assert.equal(fakeHotspot2.users.has(mac), false);
+
+    await seedVoucher({
+      code: "XRT2",
+      planId: globalPlanId,
+      routerId: router2Id,
+    });
+
+    const redeemRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "XRT2",
+        routerId: router2Id,
+        macAddress: mac,
+        ipAddress: "10.0.2.31",
+        slug: operatorSlug,
+      }),
+    });
+    assert.equal(redeemRes.status, 200);
+    assert.equal(fakeHotspot2.users.has(mac), true);
+
+    const activeSessions = await prisma.session.findMany({
+      where: { operatorId, status: "ACTIVE" },
+    });
+    assert.equal(activeSessions.length, 2);
+    assert.ok(
+      activeSessions.some((s) => s.routerId === router2Id && !s.isTrial)
+    );
+  });
+
+  test("rejects handover without macAddress when the active voucher session is MAC-bound", async () => {
+    await seedVoucher({ code: "MAC1" });
+
+    const firstRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "MAC1",
+        routerId: router1Id,
+        macAddress: "AA:BB:CC:DD:EE:81",
+        ipAddress: "10.0.0.10",
+        slug: operatorSlug,
+      }),
+    });
+    assert.equal(firstRes.status, 200);
+
+    const secondRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "MAC1",
+        routerId: router1Id,
+        ipAddress: "10.0.0.20",
+        slug: operatorSlug,
+      }),
+    });
+    assert.equal(secondRes.status, 400);
+    const body2 = (await secondRes.json()) as any;
+    assert.equal(body2.success, false);
+    assert.match(body2.error, /macAddress/i);
+
+    const session = await prisma.session.findFirst({ where: { operatorId } });
+    assert.equal(session?.macAddress, "aa:bb:cc:dd:ee:81");
+    assert.equal(session?.ipAddress, "10.0.0.10");
+    assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:81"), true);
+  });
+
+  test("leaves voucher UNUSED and creates zero orphaned ACTIVE sessions when Hotspot provisioning fails", async () => {
+    await seedVoucher({ code: "ERR5" });
+    fakeHotspot.setOperationError(
+      "provisionHotspotSession",
+      new Error("Router unreachable")
+    );
+
+    const res = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "ERR5",
+        routerId: router1Id,
+        macAddress: "AA:BB:CC:DD:EE:85",
+        ipAddress: "10.0.0.50",
+        slug: operatorSlug,
+      }),
+    });
+    assert.equal(res.status, 500);
+
+    const voucherAfter = await prisma.voucher.findUnique({
+      where: { operatorId_code: { operatorId, code: "ERR5" } },
+    });
+    assert.equal(voucherAfter?.status, "UNUSED");
+    assert.equal(voucherAfter?.sessionId, null);
+
+    const activeSessions = await prisma.session.findMany({
+      where: { operatorId, status: "ACTIVE" },
+    });
+    assert.equal(activeSessions.length, 0);
   });
 });

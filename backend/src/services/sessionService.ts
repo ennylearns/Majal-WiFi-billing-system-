@@ -783,6 +783,7 @@ export class SessionService {
         where: {
           macAddress: normalizedMac,
           operatorId,
+          routerId,
           isTrial: true,
           status: "ACTIVE",
           endTime: {
@@ -831,6 +832,16 @@ export class SessionService {
       currentTime.getTime() + plan.duration * 3600 * 1000
     );
 
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
+    await this.provisionHotspotForSession(hotspot, {
+      sessionToken,
+      profileName: `plan_${plan.id}`,
+      rateLimit: this.parseSpeedLimit(plan.speedLimit),
+      sessionTimeout: hotspot.formatSessionTimeout(plan.duration),
+      macAddress: normalizedMac,
+      ipAddress: normalizedIp,
+    });
+
     const session = await this.prisma.session.create({
       data: {
         operatorId,
@@ -850,16 +861,6 @@ export class SessionService {
         user: true,
         plan: true,
       },
-    });
-
-    const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
-    await this.provisionHotspotForSession(hotspot, {
-      sessionToken,
-      profileName: `plan_${plan.id}`,
-      rateLimit: this.parseSpeedLimit(plan.speedLimit),
-      sessionTimeout: hotspot.formatSessionTimeout(plan.duration),
-      macAddress: normalizedMac,
-      ipAddress: normalizedIp,
     });
 
     return {
@@ -911,6 +912,12 @@ export class SessionService {
     const previousMac = normalizeValidMac(session.macAddress);
     const incomingMac = normalizeValidMac(macAddress);
     const incomingIp = ipAddress?.trim() || null;
+
+    if (previousMac && !incomingMac) {
+      throw new Error(
+        "Valid macAddress is required to transfer or resume a MAC-bound session"
+      );
+    }
 
     const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
 

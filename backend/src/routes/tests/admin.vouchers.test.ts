@@ -20,6 +20,7 @@ describe("Admin Vouchers API - Integration Tests", () => {
   let server: http.Server;
   let adminBaseUrl: string;
   let fakeHotspot: FakeHotspot;
+  let voucherService: VoucherService;
   let now: Date;
   let operatorAId: string;
   let operatorAToken: string;
@@ -43,8 +44,9 @@ describe("Admin Vouchers API - Integration Tests", () => {
     now = new Date("2026-12-20T12:00:00.000Z");
 
     const sessionService = new SessionService(prisma, () => fakeHotspot);
-    const voucherService = new VoucherService(prisma, {
+    voucherService = new VoucherService(prisma, {
       now: () => now,
+      sessionService,
     });
 
     const app = express();
@@ -1010,5 +1012,60 @@ describe("Admin Vouchers API - Integration Tests", () => {
     assert.equal(listBody.data.pagination.limit, 1000);
     assert.equal(listBody.data.pagination.total, 250);
     assert.equal(listBody.data.pagination.pages, 1);
+  });
+
+  test("DELETE /api/admin/vouchers/:id rejects with 409 and preserves voucher when redeemed concurrently between read and delete", async () => {
+    const createRes = await fetch(`${adminBaseUrl}/vouchers/batches`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${operatorAToken}`,
+      },
+      body: JSON.stringify({ planId: scopedPlanAId, quantity: 1 }),
+    });
+    assert.equal(createRes.status, 201);
+    const createdBody = (await createRes.json()) as any;
+    const voucher = createdBody.data.vouchers[0];
+    const batchId = createdBody.data.batch.id;
+
+    const origFindMany = prisma.voucher.findMany.bind(prisma.voucher);
+    let injected = false;
+    (prisma.voucher as any).findMany = async (args: any) => {
+      const result = await origFindMany(args);
+      if (!injected && args?.where?.id?.in?.includes(voucher.id)) {
+        injected = true;
+        await voucherService.redeemVoucher({
+          code: voucher.code,
+          routerId: routerA1Id,
+          macAddress: "AA:BB:CC:DD:EE:01",
+          ipAddress: "10.0.0.11",
+          slug: "alpha-wifi",
+        });
+      }
+      return result;
+    };
+
+    try {
+      const deleteRes = await fetch(`${adminBaseUrl}/vouchers/${voucher.id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${operatorAToken}` },
+      });
+      assert.equal(deleteRes.status, 409);
+      const deleteBody = (await deleteRes.json()) as any;
+      assert.equal(deleteBody.code, "VOUCHER_REDEEMED_DELETE");
+
+      const voucherAfter = await prisma.voucher.findUnique({
+        where: { id: voucher.id },
+      });
+      assert.ok(voucherAfter);
+      assert.equal(voucherAfter?.status, "REDEEMED");
+
+      const batchAfter = await prisma.voucherBatch.findUnique({
+        where: { id: batchId },
+      });
+      assert.ok(batchAfter);
+    } finally {
+      (prisma.voucher as any).findMany = origFindMany;
+    }
   });
 });

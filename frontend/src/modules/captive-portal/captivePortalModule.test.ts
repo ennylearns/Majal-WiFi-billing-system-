@@ -1818,7 +1818,9 @@ describe("captivePortalModule", () => {
       },
     };
 
-    const endTime = new Date(1_700_000_000_000 + 24 * 3600 * 1000).toISOString();
+    const endTime = new Date(
+      1_700_000_000_000 + 24 * 3600 * 1000
+    ).toISOString();
 
     const portal = createCaptivePortalModule({
       transport: {
@@ -2017,5 +2019,65 @@ describe("captivePortalModule", () => {
       message:
         "Voucher transferred to this device — previous device disconnected",
     });
+  });
+
+  it("clears stale localStorage voucher and does not restore an ACTIVE session when resumeSession returns inactive", async () => {
+    const startNow = 1_700_000_000_000;
+    const { clock } = createFakeClock(startNow);
+    let storedRecord: {
+      voucherCode: string;
+      planName: string;
+      endTime: string;
+      routerId: string;
+    } | null = {
+      voucherCode: "K7M2",
+      planName: "Daily 24h",
+      endTime: new Date(startNow + 24 * 3_600_000).toISOString(),
+      routerId: "router-1",
+    };
+
+    const storage = {
+      readVoucherSession: () => storedRecord,
+      writeVoucherSession: (record: {
+        voucherCode: string;
+        planName: string;
+        endTime: string;
+        routerId: string;
+      }) => {
+        storedRecord = record;
+      },
+      clearVoucherSession: () => {
+        storedRecord = null;
+      },
+    };
+
+    const portal = createCaptivePortalModule({
+      transport: {
+        getRouters: async () => [routerA],
+        getPlans: async () => [planA],
+        getTrialStatus: async () => ({
+          status: "ELIGIBLE",
+          isEligible: true,
+          inCooldown: false,
+        }),
+        startTrial: async () => ({ kind: "cooldown" }),
+        initiatePayment: async () => ({ kind: "poll", reference: "ref-1" }),
+        getPaymentStatus: async () => ({ status: "PENDING" }),
+        connect: async () => ({}),
+        resumeSession: async () => ({ active: false }),
+      },
+      navigation: { setRouterId: () => {}, redirectTo: () => {} },
+      clock,
+      notifier: () => {},
+      storage,
+    });
+
+    await portal.syncQuery({
+      routerId: "router-1",
+      mac: "AA:BB:CC:DD:EE:01",
+    });
+
+    expect(portal.getSnapshot().session).toBeNull();
+    expect(storedRecord).toBeNull();
   });
 });

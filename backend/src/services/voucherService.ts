@@ -4,6 +4,7 @@ import { prisma as defaultPrisma } from "../database/db";
 import defaultSessionService, {
   SessionService,
   isValidMac,
+  normalizeValidMac,
 } from "./sessionService";
 import defaultSubscriptionService, {
   OperatorSubscriptionLockedError,
@@ -307,6 +308,7 @@ export class VoucherService {
   private readonly generateCode: () => string;
   private readonly sessionService: SessionService;
   private readonly subscriptionService: SubscriptionService;
+  private readonly inFlightRedemptions = new Map<string, Promise<void>>();
 
   constructor(
     prisma: PrismaClient = defaultPrisma,
@@ -883,9 +885,13 @@ export class VoucherService {
         throw new VoucherRedeemedDeleteError();
       }
 
-      await tx.voucher.deleteMany({
-        where: { id: { in: uniqueIds }, operatorId },
+      const deleted = await tx.voucher.deleteMany({
+        where: { id: { in: uniqueIds }, operatorId, status: "UNUSED" },
       });
+
+      if (deleted.count < uniqueIds.length) {
+        throw new VoucherRedeemedDeleteError();
+      }
 
       const affectedBatchIds = Array.from(
         new Set(vouchers.map((voucher) => voucher.batchId))
@@ -903,7 +909,7 @@ export class VoucherService {
       }
 
       return {
-        deletedCount: vouchers.length,
+        deletedCount: deleted.count,
         deletedBatchIds,
       };
     });
@@ -957,57 +963,83 @@ export class VoucherService {
       routerId,
       normalizedSlug
     );
+    const lockKey = `${operator.id}:${normalizedCode}`;
 
-    const voucher = await this.prisma.voucher.findUnique({
-      where: {
-        operatorId_code: {
-          operatorId: operator.id,
-          code: normalizedCode,
-        },
-      },
-      include: {
-        plan: {
-          select: {
-            id: true,
-            name: true,
-            price: true,
-            duration: true,
-            dataLimit: true,
-            speedLimit: true,
-            isActive: true,
+    return this.withVoucherRedemptionLock(lockKey, async () => {
+      const voucher = await this.prisma.voucher.findUnique({
+        where: {
+          operatorId_code: {
+            operatorId: operator.id,
+            code: normalizedCode,
           },
         },
-      },
-    });
+        include: {
+          plan: {
+            select: {
+              id: true,
+              name: true,
+              price: true,
+              duration: true,
+              dataLimit: true,
+              speedLimit: true,
+              isActive: true,
+            },
+          },
+        },
+      });
 
-    if (!voucher) {
-      throw new VoucherNotFoundError();
-    }
+      if (!voucher) {
+        throw new VoucherNotFoundError();
+      }
 
-    if (voucher.routerId !== router.id) {
-      throw new VoucherRouterMismatchError();
-    }
+      if (voucher.routerId !== router.id) {
+        throw new VoucherRouterMismatchError();
+      }
 
-    const currentTime = this.now();
+      const currentTime = this.now();
 
-    if (voucher.status === "REDEEMED") {
-      return this.handoverRedeemedVoucher(
+      if (voucher.status === "REDEEMED") {
+        return this.handoverRedeemedVoucher(
+          voucher,
+          router.id,
+          rawMac,
+          input.ipAddress ?? null,
+          currentTime
+        );
+      }
+
+      return this.redeemUnusedVoucher(
         voucher,
+        operator,
         router.id,
         rawMac,
         input.ipAddress ?? null,
         currentTime
       );
-    }
+    });
+  }
 
-    return this.redeemUnusedVoucher(
-      voucher,
-      operator,
-      router.id,
-      rawMac,
-      input.ipAddress ?? null,
-      currentTime
-    );
+  private async withVoucherRedemptionLock<T>(
+    lockKey: string,
+    task: () => Promise<T>
+  ): Promise<T> {
+    const previous = this.inFlightRedemptions.get(lockKey) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = previous.then(() => current);
+    this.inFlightRedemptions.set(lockKey, chained);
+
+    await previous;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this.inFlightRedemptions.get(lockKey) === chained) {
+        this.inFlightRedemptions.delete(lockKey);
+      }
+    }
   }
 
   private validateRedeemInput(input: RedeemVoucherInput): {
@@ -1122,6 +1154,12 @@ export class VoucherService {
       throw new VoucherPlanNotFoundError();
     }
 
+    if (normalizeValidMac(linkedSession.macAddress) && !rawMac) {
+      throw new VoucherValidationError(
+        "Valid macAddress is required to transfer or resume this voucher session"
+      );
+    }
+
     const { session, transferred } =
       await this.sessionService.handoverVoucherSession({
         sessionId: linkedSession.id,
@@ -1185,23 +1223,31 @@ export class VoucherService {
       throw new VoucherPlanNotFoundError();
     }
 
-    const { session } = await this.sessionService.activateVoucherSession({
-      operatorId: operator.id,
-      planId: voucher.planId,
-      routerId,
-      macAddress: rawMac || null,
-      ipAddress,
-      now: currentTime,
-    });
+    const { session, outcome } =
+      await this.sessionService.activateVoucherSession({
+        operatorId: operator.id,
+        planId: voucher.planId,
+        routerId,
+        macAddress: rawMac || null,
+        ipAddress,
+        now: currentTime,
+      });
 
-    await this.prisma.voucher.update({
-      where: { id: voucher.id },
+    const claimResult = await this.prisma.voucher.updateMany({
+      where: { id: voucher.id, status: "UNUSED" },
       data: {
         status: "REDEEMED",
         redeemedAt: currentTime,
         sessionId: session.id,
       },
     });
+
+    if (claimResult.count !== 1) {
+      if (outcome === "created") {
+        await this.sessionService.terminateSession(session.id, operator.id);
+      }
+      throw new VoucherAlreadyRedeemedError();
+    }
 
     return this.buildRedeemResult(session, voucher.plan, voucher.code, false);
   }
