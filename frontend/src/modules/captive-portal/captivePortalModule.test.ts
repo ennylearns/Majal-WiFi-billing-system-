@@ -1785,4 +1785,299 @@ describe("captivePortalModule", () => {
     expect(portal.getSnapshot().trialCountdown.remainingSeconds).toBe(0);
     expect(portal.getSnapshot().trialStatus?.status).toBe("ACTIVE");
   });
+
+  it("auto-selects voucher tab and prefills code from ?voucher= query param, redeems, persists to storage, and clears on dismiss or expiry", async () => {
+    const { clock } = createFakeClock(1_700_000_000_000);
+    const notices: PortalNotice[] = [];
+    let storedRecord: {
+      voucherCode: string;
+      planName: string;
+      endTime: string;
+      routerId: string;
+    } | null = null;
+    const redeemCalls: Array<{
+      code: string;
+      routerId: string;
+      macAddress?: string;
+      ipAddress?: string;
+      slug?: string;
+    }> = [];
+
+    const storage = {
+      readVoucherSession: () => storedRecord,
+      writeVoucherSession: (record: {
+        voucherCode: string;
+        planName: string;
+        endTime: string;
+        routerId: string;
+      }) => {
+        storedRecord = record;
+      },
+      clearVoucherSession: () => {
+        storedRecord = null;
+      },
+    };
+
+    const endTime = new Date(
+      1_700_000_000_000 + 24 * 3600 * 1000
+    ).toISOString();
+
+    const portal = createCaptivePortalModule({
+      transport: {
+        getRouters: async () => [routerA],
+        getPlans: async () => [planA],
+        getTrialStatus: async () => ({
+          status: "ELIGIBLE",
+          isEligible: true,
+          inCooldown: false,
+        }),
+        startTrial: async () => ({ kind: "cooldown" }),
+        initiatePayment: async () => ({ kind: "poll", reference: "ref-1" }),
+        getPaymentStatus: async () => ({ status: "PENDING" }),
+        connect: async () => ({}),
+        redeemVoucher: async (req) => {
+          redeemCalls.push(req);
+          return {
+            sessionToken: "tok-v-1",
+            plan: {
+              id: planA.id,
+              name: planA.name,
+              price: planA.price,
+              duration: planA.duration,
+              dataLimit: planA.dataLimit,
+              speedLimit: planA.speedLimit,
+            },
+            startTime: new Date(1_700_000_000_000).toISOString(),
+            endTime,
+            voucherCode: "A7K9",
+            transferred: false,
+          };
+        },
+      },
+      navigation: { setRouterId: () => {}, redirectTo: () => {} },
+      clock,
+      notifier: (n) => notices.push(n),
+      storage,
+    });
+
+    await portal.syncQuery({
+      routerId: "router-1",
+      mac: "aa:bb:cc:dd:ee:01",
+      ip: "192.168.88.50",
+      voucher: " a7k9 ",
+    });
+
+    expect(portal.getSnapshot().activeTab).toBe("voucher");
+    expect(portal.getSnapshot().voucherCode).toBe("A7K9");
+
+    await portal.redeemVoucher();
+
+    expect(redeemCalls).toEqual([
+      {
+        code: "A7K9",
+        routerId: "router-1",
+        macAddress: "aa:bb:cc:dd:ee:01",
+        ipAddress: "192.168.88.50",
+        slug: undefined,
+      },
+    ]);
+    expect(portal.getSnapshot().session).toEqual({
+      kind: "paid",
+      status: "ACTIVE",
+      planName: "1 Hour Pass",
+      endTime,
+      voucherCode: "A7K9",
+      transferred: false,
+    });
+    expect(storedRecord).toEqual({
+      voucherCode: "A7K9",
+      planName: "1 Hour Pass",
+      endTime,
+      routerId: "router-1",
+    });
+
+    const reloadedPortal = createCaptivePortalModule({
+      transport: {
+        getRouters: async () => [routerA],
+        getPlans: async () => [planA],
+        getTrialStatus: async () => ({
+          status: "ELIGIBLE",
+          isEligible: true,
+          inCooldown: false,
+        }),
+        startTrial: async () => ({ kind: "cooldown" }),
+        initiatePayment: async () => ({ kind: "poll", reference: "ref-1" }),
+        getPaymentStatus: async () => ({ status: "PENDING" }),
+        connect: async () => ({}),
+      },
+      navigation: { setRouterId: () => {}, redirectTo: () => {} },
+      clock,
+      notifier: () => {},
+      storage,
+    });
+
+    await reloadedPortal.syncQuery({ routerId: "router-1" });
+    expect(reloadedPortal.getSnapshot().session?.voucherCode).toBe("A7K9");
+
+    reloadedPortal.dismissVoucherSession();
+    expect(storedRecord).toBeNull();
+    expect(reloadedPortal.getSnapshot().session).toBeNull();
+  });
+
+  it("sets inline voucherError when redeemVoucher fails", async () => {
+    const { clock } = createFakeClock(1_700_000_000_000);
+    const portal = createCaptivePortalModule({
+      transport: {
+        getRouters: async () => [routerA],
+        getPlans: async () => [planA],
+        getTrialStatus: async () => ({
+          status: "ELIGIBLE",
+          isEligible: true,
+          inCooldown: false,
+        }),
+        startTrial: async () => ({ kind: "cooldown" }),
+        initiatePayment: async () => ({ kind: "poll", reference: "ref-1" }),
+        getPaymentStatus: async () => ({ status: "PENDING" }),
+        connect: async () => ({}),
+        redeemVoucher: async () => {
+          throw new HttpError({
+            status: 404,
+            message: "Voucher code not found",
+            payload: {
+              success: false,
+              code: "VOUCHER_NOT_FOUND",
+              error: "Voucher code not found",
+            },
+          });
+        },
+      },
+      navigation: { setRouterId: () => {}, redirectTo: () => {} },
+      clock,
+      notifier: () => {},
+    });
+
+    await portal.syncQuery({ routerId: "router-1" });
+    portal.setActiveTab("voucher");
+    portal.setVoucherCode("ZZZZ");
+    await portal.redeemVoucher();
+
+    expect(portal.getSnapshot().voucherSubmitting).toBe(false);
+    expect(portal.getSnapshot().voucherError).toBe("Voucher code not found");
+    expect(portal.getSnapshot().session).toBeNull();
+  });
+
+  it("sets transferred flag and notifies user when voucher session is transferred from another device", async () => {
+    const startNow = 1_700_000_000_000;
+    const endTime = new Date(startNow + 2 * 3_600_000).toISOString();
+    const { clock } = createFakeClock(startNow);
+    const notices: PortalNotice[] = [];
+
+    const portal = createCaptivePortalModule({
+      transport: {
+        getRouters: async () => [routerA],
+        getPlans: async () => [planA],
+        getTrialStatus: async () => ({
+          status: "ELIGIBLE",
+          isEligible: true,
+          inCooldown: false,
+        }),
+        startTrial: async () => ({ kind: "cooldown" }),
+        initiatePayment: async () => ({ kind: "poll", reference: "ref-1" }),
+        getPaymentStatus: async () => ({ status: "PENDING" }),
+        connect: async () => ({}),
+        redeemVoucher: async () => ({
+          sessionToken: "tok-handover",
+          plan: {
+            id: planA.id,
+            name: planA.name,
+            price: planA.price,
+            duration: planA.duration,
+            dataLimit: planA.dataLimit,
+            speedLimit: planA.speedLimit,
+          },
+          startTime: new Date(startNow - 3_600_000).toISOString(),
+          endTime,
+          voucherCode: "HND1",
+          transferred: true,
+        }),
+      },
+      navigation: { setRouterId: () => {}, redirectTo: () => {} },
+      clock,
+      notifier: (notice) => notices.push(notice),
+    });
+
+    await portal.syncQuery({
+      routerId: "router-1",
+      mac: "AA:BB:CC:DD:EE:20",
+      voucher: "HND1",
+    });
+    await portal.redeemVoucher();
+
+    expect(portal.getSnapshot().session?.transferred).toBe(true);
+    expect(notices).toContainEqual({
+      level: "success",
+      message:
+        "Voucher transferred to this device — previous device disconnected",
+    });
+  });
+
+  it("clears stale localStorage voucher and does not restore an ACTIVE session when resumeSession returns inactive", async () => {
+    const startNow = 1_700_000_000_000;
+    const { clock } = createFakeClock(startNow);
+    let storedRecord: {
+      voucherCode: string;
+      planName: string;
+      endTime: string;
+      routerId: string;
+    } | null = {
+      voucherCode: "K7M2",
+      planName: "Daily 24h",
+      endTime: new Date(startNow + 24 * 3_600_000).toISOString(),
+      routerId: "router-1",
+    };
+
+    const storage = {
+      readVoucherSession: () => storedRecord,
+      writeVoucherSession: (record: {
+        voucherCode: string;
+        planName: string;
+        endTime: string;
+        routerId: string;
+      }) => {
+        storedRecord = record;
+      },
+      clearVoucherSession: () => {
+        storedRecord = null;
+      },
+    };
+
+    const portal = createCaptivePortalModule({
+      transport: {
+        getRouters: async () => [routerA],
+        getPlans: async () => [planA],
+        getTrialStatus: async () => ({
+          status: "ELIGIBLE",
+          isEligible: true,
+          inCooldown: false,
+        }),
+        startTrial: async () => ({ kind: "cooldown" }),
+        initiatePayment: async () => ({ kind: "poll", reference: "ref-1" }),
+        getPaymentStatus: async () => ({ status: "PENDING" }),
+        connect: async () => ({}),
+        resumeSession: async () => ({ active: false }),
+      },
+      navigation: { setRouterId: () => {}, redirectTo: () => {} },
+      clock,
+      notifier: () => {},
+      storage,
+    });
+
+    await portal.syncQuery({
+      routerId: "router-1",
+      mac: "AA:BB:CC:DD:EE:01",
+    });
+
+    expect(portal.getSnapshot().session).toBeNull();
+    expect(storedRecord).toBeNull();
+  });
 });

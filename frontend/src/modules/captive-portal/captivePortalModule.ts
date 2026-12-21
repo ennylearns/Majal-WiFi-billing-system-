@@ -13,8 +13,10 @@ import type {
   CaptivePortalNotifier,
   CaptivePortalQuery,
   CaptivePortalSnapshot,
+  CaptivePortalStorage,
   CaptivePortalTransport,
   ConnectResult,
+  PortalTab,
   TrialCountdownState,
 } from "./types";
 
@@ -23,6 +25,7 @@ export interface CaptivePortalModuleDeps {
   navigation: CaptivePortalNavigation;
   clock: CaptivePortalClock;
   notifier: CaptivePortalNotifier;
+  storage?: CaptivePortalStorage;
 }
 
 const DEFAULT_TRIAL_DURATION_MINUTES = 10;
@@ -91,6 +94,10 @@ const INITIAL_SNAPSHOT: CaptivePortalSnapshot = {
     errors: {},
     pendingPlan: null,
   },
+  activeTab: "buy",
+  voucherCode: "",
+  voucherSubmitting: false,
+  voucherError: null,
 };
 
 function deriveRoutersFromPlans(plans: Plan[]): PublicRouter[] {
@@ -169,6 +176,10 @@ function readPaymentCancelledParam(query: CaptivePortalQuery): string | null {
   );
 }
 
+function readVoucherParam(query: CaptivePortalQuery): string | null {
+  return readOptionalParam(query.voucher) ?? readOptionalParam(query.code);
+}
+
 export function createCaptivePortalModule(
   deps: CaptivePortalModuleDeps
 ): CaptivePortalModule {
@@ -188,7 +199,24 @@ export function createCaptivePortalModule(
   let pollGeneration = 0;
   let cancelPollTimer: (() => void) | null = null;
   let lastHandledRedirectKey: string | null = null;
+  let lastPrefilledVoucherParam: string | null = null;
   const guestContactEdited = { phone: false, email: false };
+
+  function readValidPersistedVoucherSession(routerId?: string) {
+    const persisted = deps.storage?.readVoucherSession();
+    if (!persisted) {
+      return null;
+    }
+    const endMs = new Date(persisted.endTime).getTime();
+    if (Number.isNaN(endMs) || endMs <= deps.clock.now()) {
+      deps.storage?.clearVoucherSession();
+      return null;
+    }
+    if (routerId && persisted.routerId !== routerId) {
+      return null;
+    }
+    return persisted;
+  }
 
   function commit(patch: Partial<CaptivePortalSnapshot>) {
     if (disposed) {
@@ -465,6 +493,7 @@ export function createCaptivePortalModule(
         return false;
       }
       if (!result.active) {
+        deps.storage?.clearVoucherSession();
         if (snapshot.session?.kind === "trial") {
           stopCountdownTimer();
           trialExpiryFired = false;
@@ -482,12 +511,16 @@ export function createCaptivePortalModule(
       if (result.session.kind === "paid") {
         stopCountdownTimer();
         trialExpiryFired = false;
+        const persistedVoucher = readValidPersistedVoucherSession(routerId);
         commit({
           session: {
             kind: "paid",
             status: "ACTIVE",
             planName: result.session.planName,
             endTime: result.session.endTime,
+            ...(persistedVoucher
+              ? { voucherCode: persistedVoucher.voucherCode }
+              : {}),
           },
           trialStatus: null,
           trialCountdown: EMPTY_TRIAL_COUNTDOWN,
@@ -798,6 +831,16 @@ export function createCaptivePortalModule(
       const nextMac = readMacParam(query);
       const urlPhone = readOptionalParam(query.phone);
       const urlEmail = readOptionalParam(query.email);
+      const urlVoucher = readVoucherParam(query);
+
+      if (urlVoucher && urlVoucher !== lastPrefilledVoucherParam) {
+        lastPrefilledVoucherParam = urlVoucher;
+        commit({
+          activeTab: "voucher",
+          voucherCode: urlVoucher.toUpperCase(),
+          voucherError: null,
+        });
+      }
       const prefilledPhone =
         !guestContactEdited.phone && urlPhone
           ? urlPhone
@@ -860,6 +903,25 @@ export function createCaptivePortalModule(
 
       if (disposed) {
         return;
+      }
+
+      if (!snapshot.session) {
+        const persistedVoucher =
+          readValidPersistedVoucherSession(activeRouterId);
+        if (persistedVoucher) {
+          commit({
+            session: {
+              kind: "paid",
+              status: "ACTIVE",
+              planName: persistedVoucher.planName,
+              endTime: persistedVoucher.endTime,
+              voucherCode: persistedVoucher.voucherCode,
+            },
+            trialStatus: null,
+            trialCountdown: EMPTY_TRIAL_COUNTDOWN,
+            trialExpiredBanner: false,
+          });
+        }
       }
 
       if (nextMac !== lastHydratedMac) {
@@ -1189,6 +1251,112 @@ export function createCaptivePortalModule(
         return;
       }
       commit({ checkout: { phase: "idle" } });
+    },
+
+    setActiveTab(tab: PortalTab) {
+      if (disposed || snapshot.activeTab === tab) {
+        return;
+      }
+      commit({ activeTab: tab, voucherError: null });
+    },
+
+    setVoucherCode(code: string) {
+      if (disposed) {
+        return;
+      }
+      commit({ voucherCode: code, voucherError: null });
+    },
+
+    async redeemVoucher() {
+      if (disposed || snapshot.voucherSubmitting) {
+        return;
+      }
+      const normalizedCode = snapshot.voucherCode.trim().toUpperCase();
+      if (!normalizedCode) {
+        commit({ voucherError: "Enter your voucher code to connect" });
+        return;
+      }
+      if (!snapshot.selectedRouter) {
+        commit({ voucherError: "Please select your hotspot location first" });
+        return;
+      }
+      if (!deps.transport.redeemVoucher) {
+        commit({ voucherError: "Voucher redemption is unavailable" });
+        return;
+      }
+
+      commit({ voucherSubmitting: true, voucherError: null });
+      const routerId = snapshot.selectedRouter.id;
+      const macAddress = readMacParam(latestQuery) ?? undefined;
+      const ipAddress = readIpParam(latestQuery) ?? undefined;
+      const slug = readSlugParam(latestQuery) ?? undefined;
+
+      try {
+        const result = await deps.transport.redeemVoucher({
+          code: normalizedCode,
+          routerId,
+          macAddress,
+          ipAddress,
+          slug,
+        });
+        if (disposed) {
+          return;
+        }
+        stopCountdownTimer();
+        trialExpiryFired = false;
+        const resolvedEndTime =
+          result.endTime ||
+          new Date(
+            deps.clock.now() + result.plan.duration * 3_600_000
+          ).toISOString();
+
+        deps.storage?.writeVoucherSession({
+          voucherCode: result.voucherCode,
+          planName: result.plan.name,
+          endTime: resolvedEndTime,
+          routerId,
+        });
+
+        commit({
+          session: {
+            kind: "paid",
+            status: "ACTIVE",
+            planName: result.plan.name,
+            endTime: resolvedEndTime,
+            voucherCode: result.voucherCode,
+            transferred: result.transferred,
+          },
+          trialStatus: null,
+          trialCountdown: EMPTY_TRIAL_COUNTDOWN,
+          trialExpiredBanner: false,
+          voucherSubmitting: false,
+          voucherError: null,
+        });
+        deps.notifier({
+          level: "success",
+          message: result.transferred
+            ? "Voucher transferred to this device — previous device disconnected"
+            : "Connected with voucher!",
+        });
+      } catch (error) {
+        if (disposed) {
+          return;
+        }
+        const message =
+          error instanceof Error ? error.message : "Failed to redeem voucher";
+        commit({ voucherSubmitting: false, voucherError: message });
+        deps.notifier({ level: "error", message });
+      }
+    },
+
+    dismissVoucherSession() {
+      if (disposed) {
+        return;
+      }
+      deps.storage?.clearVoucherSession();
+      if (snapshot.session?.voucherCode) {
+        commit({ session: null });
+      }
     },
 
     dispose() {

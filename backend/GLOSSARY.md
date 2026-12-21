@@ -61,8 +61,16 @@ Per-**Router** enforcement on a **Hotspot** (single-device login limit plus TTL=
 _Avoid_: Tethering block, sharing lock, TTL limit
 
 **Session**:
-A time-bounded network access grant on a **Router**'s **Hotspot**, identified by a session token, that is either paid (linked to a plan) or a **Free Trial**.
+A time-bounded network access grant on a **Router**'s **Hotspot**, identified by a session token, that is paid (linked to a plan), redeemed from a **Voucher**, or a **Free Trial**.
 _Avoid_: Connection, login record, voucher
+
+**Voucher**:
+A single-**Router** prepaid access code issued by an **Operator** for a specific plan that activates one wall-clock **Session** on first redemption and allows single-device-at-a-time **MAC Binding** handover while that **Session** is active.
+_Avoid_: Scratch card, ticket, coupon, PIN
+
+**Voucher Batch**:
+A named or timestamped group of **Vouchers** generated together by an **Operator** for the same plan and **Router**.
+_Avoid_: Lot, bundle, pack
 
 **Free Trial**:
 A 10-minute unpaid **Session** tied to a **MAC Binding** that can be upgraded in-place to a paid **Session** during **Fulfillment**.

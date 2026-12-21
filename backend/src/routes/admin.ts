@@ -40,6 +40,10 @@ import defaultSubscriptionService, {
   OperatorNotFoundError,
   SubscriptionService,
 } from "../services/subscriptionService";
+import defaultVoucherService, {
+  VoucherError,
+  VoucherService,
+} from "../services/voucherService";
 
 export interface AdminRouterDeps {
   prisma?: PrismaClient;
@@ -52,6 +56,7 @@ export interface AdminRouterDeps {
   gatewayResolver?: GatewayResolver;
   logoStorage?: LogoStorage;
   subscriptionService?: SubscriptionService;
+  voucherService?: VoucherService;
   authenticateToken?: RequestHandler;
 }
 
@@ -93,6 +98,9 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
       ? new UserAuthService(prisma, sessionService)
       : defaultUserAuthService);
   const logoStorage = deps.logoStorage ?? defaultLogoStorage;
+  const voucherService =
+    deps.voucherService ??
+    (deps.prisma ? new VoucherService(prisma) : defaultVoucherService);
   const authenticate =
     deps.authenticateToken ?? createAuthenticateToken(userAuthService);
 
@@ -628,6 +636,26 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
     } catch (error) {
       console.error("Failed to get sessions:", error);
       res.status(500).json({ success: false, error: "Failed to get sessions" });
+    }
+  });
+
+  router.get("/sessions/:id", async (req: AuthRequest, res: Response) => {
+    try {
+      const session = await sessionService.getSessionById(
+        req.params.id,
+        resolveScopedOperatorId(req)
+      );
+      if (!session) {
+        return res
+          .status(404)
+          .json({ success: false, error: "Session not found" });
+      }
+      return res.json({ success: true, data: session });
+    } catch (error) {
+      console.error("Failed to get session:", error);
+      return res
+        .status(500)
+        .json({ success: false, error: "Failed to get session" });
     }
   });
 
@@ -1326,6 +1354,240 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
       }
     }
   );
+
+  router.get("/vouchers", async (req: AuthRequest, res: Response) => {
+    try {
+      const operatorId = resolveScopedOperatorId(req);
+      if (!operatorId) {
+        return res
+          .status(400)
+          .json({ success: false, error: "Operator context required" });
+      }
+      const statusParam =
+        typeof req.query.status === "string"
+          ? req.query.status.toUpperCase()
+          : undefined;
+      const status =
+        statusParam === "ALL" ||
+        statusParam === "UNUSED" ||
+        statusParam === "USED" ||
+        statusParam === "REDEEMED" ||
+        statusParam === "EXPIRED"
+          ? statusParam
+          : undefined;
+      const sortParam =
+        typeof req.query.sort === "string" ? req.query.sort : undefined;
+      const sort =
+        sortParam === "newest" ||
+        sortParam === "oldest" ||
+        sortParam === "code_asc"
+          ? sortParam
+          : undefined;
+
+      const data = await voucherService.listVouchers(operatorId, {
+        status,
+        planId:
+          typeof req.query.planId === "string" && req.query.planId.trim() !== ""
+            ? req.query.planId.trim()
+            : undefined,
+        batchId:
+          typeof req.query.batchId === "string" &&
+          req.query.batchId.trim() !== ""
+            ? req.query.batchId.trim()
+            : undefined,
+        search:
+          typeof req.query.search === "string" ? req.query.search : undefined,
+        sort,
+        page: req.query.page ? Number(req.query.page) : undefined,
+        limit: req.query.limit ? Number(req.query.limit) : undefined,
+      });
+
+      return res.json({ success: true, data });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        error: error?.message || "Failed to fetch vouchers",
+      });
+    }
+  });
+
+  router.get("/vouchers/batches", async (req: AuthRequest, res: Response) => {
+    try {
+      const operatorId = resolveScopedOperatorId(req);
+      if (!operatorId) {
+        return res
+          .status(400)
+          .json({ success: false, error: "Operator context required" });
+      }
+      const batches = await voucherService.listBatches(operatorId);
+      return res.json({ success: true, data: batches });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        error: error?.message || "Failed to fetch voucher batches",
+      });
+    }
+  });
+
+  function handleVoucherActionError(
+    res: Response,
+    error: unknown,
+    fallbackMessage: string
+  ) {
+    if (error instanceof VoucherError) {
+      return res.status(error.httpStatus).json({
+        success: false,
+        ...(error.code ? { code: error.code } : {}),
+        error: error.message,
+      });
+    }
+    const message =
+      error instanceof Error && error.message ? error.message : fallbackMessage;
+    return res.status(500).json({
+      success: false,
+      error: message,
+    });
+  }
+
+  router.post(
+    "/vouchers/batches",
+    [
+      body("planId").isString().trim().notEmpty(),
+      body("quantity").isInt({ min: 1, max: 1000 }),
+      body("routerId").optional({ nullable: true }).isString(),
+      body("expiresAt").optional({ nullable: true }).isISO8601(),
+    ],
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+          return res.status(400).json({
+            success: false,
+            error: "Invalid voucher batch parameters",
+            errors: errors.array(),
+          });
+        }
+
+        const operatorId = resolveRequiredCreateOperatorId(req);
+        if (!operatorId) {
+          return res
+            .status(400)
+            .json({ success: false, error: "Operator context required" });
+        }
+
+        const result = await voucherService.generateBatch(operatorId, {
+          planId: req.body.planId,
+          routerId: req.body.routerId ?? null,
+          quantity: Number(req.body.quantity),
+          expiresAt: req.body.expiresAt ?? null,
+        });
+
+        return res.status(201).json({ success: true, data: result });
+      } catch (error: unknown) {
+        return handleVoucherActionError(
+          res,
+          error,
+          "Failed to generate voucher batch"
+        );
+      }
+    }
+  );
+
+  router.post(
+    "/vouchers/bulk-delete",
+    [
+      body("ids").isArray({ min: 1 }),
+      body("ids.*").isString().trim().notEmpty(),
+    ],
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+          return res.status(400).json({
+            success: false,
+            error: "At least one voucher ID is required",
+            errors: errors.array(),
+          });
+        }
+
+        const operatorId = resolveScopedOperatorId(req);
+        if (!operatorId) {
+          return res
+            .status(400)
+            .json({ success: false, error: "Operator context required" });
+        }
+
+        const result = await voucherService.deleteUnusedVouchers(
+          operatorId,
+          req.body.ids
+        );
+        return res.json({
+          success: true,
+          data: result,
+          message: `Deleted ${result.deletedCount} voucher${result.deletedCount === 1 ? "" : "s"}`,
+        });
+      } catch (error: unknown) {
+        return handleVoucherActionError(
+          res,
+          error,
+          "Failed to delete vouchers"
+        );
+      }
+    }
+  );
+
+  router.delete(
+    "/vouchers/batches/:id/unused",
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const operatorId = resolveScopedOperatorId(req);
+        if (!operatorId) {
+          return res
+            .status(400)
+            .json({ success: false, error: "Operator context required" });
+        }
+
+        const result = await voucherService.deleteUnusedBatchVouchers(
+          operatorId,
+          req.params.id
+        );
+        return res.json({
+          success: true,
+          data: result,
+          message: `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? "" : "s"}`,
+        });
+      } catch (error: unknown) {
+        return handleVoucherActionError(
+          res,
+          error,
+          "Failed to delete unused batch vouchers"
+        );
+      }
+    }
+  );
+
+  router.delete("/vouchers/:id", async (req: AuthRequest, res: Response) => {
+    try {
+      const operatorId = resolveScopedOperatorId(req);
+      if (!operatorId) {
+        return res
+          .status(400)
+          .json({ success: false, error: "Operator context required" });
+      }
+
+      const result = await voucherService.deleteUnusedVoucher(
+        operatorId,
+        req.params.id
+      );
+      return res.json({
+        success: true,
+        data: result,
+        message: "Voucher deleted",
+      });
+    } catch (error: unknown) {
+      return handleVoucherActionError(res, error, "Failed to delete voucher");
+    }
+  });
 
   router.get("/billing", async (req: AuthRequest, res: Response) => {
     try {

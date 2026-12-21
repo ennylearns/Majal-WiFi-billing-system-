@@ -33,6 +33,8 @@ model Operator {
   sessions             Session[]
   payments             Payment[]
   subscriptionPayments SubscriptionPayment[]
+  voucherBatches       VoucherBatch[]
+  vouchers             Voucher[]
 
   @@map("operators")
 }
@@ -109,9 +111,11 @@ model Router {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  operator Operator  @relation(fields: [operatorId], references: [id])
-  plans    Plan[]
-  sessions Session[]
+  operator       Operator       @relation(fields: [operatorId], references: [id])
+  plans          Plan[]
+  sessions       Session[]
+  voucherBatches VoucherBatch[]
+  vouchers       Voucher[]
 
   @@index([operatorId])
   @@map("routers")
@@ -134,8 +138,10 @@ model Plan {
   operator Operator @relation(fields: [operatorId], references: [id])
   router   Router?  @relation(fields: [routerId], references: [id])
 
-  sessions Session[]
-  payments Payment[]
+  sessions       Session[]
+  payments       Payment[]
+  voucherBatches VoucherBatch[]
+  vouchers       Voucher[]
 
   @@index([operatorId])
   @@index([operatorId, routerId])
@@ -163,6 +169,7 @@ model Session {
   user     User?    @relation(fields: [userId], references: [id])
   plan     Plan?    @relation(fields: [planId], references: [id])
   router   Router?  @relation(fields: [routerId], references: [id])
+  voucher  Voucher?
 
   @@index([operatorId])
   @@index([operatorId, macAddress, startTime])
@@ -190,4 +197,48 @@ model Payment {
   @@index([operatorId])
   @@index([operatorId, status, createdAt])
   @@map("payments")
+}
+
+model VoucherBatch {
+  id         String    @id @default(uuid())
+  operatorId String
+  planId     String
+  routerId   String
+  quantity   Int
+  expiresAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  operator Operator  @relation(fields: [operatorId], references: [id])
+  plan     Plan      @relation(fields: [planId], references: [id])
+  router   Router    @relation(fields: [routerId], references: [id])
+  vouchers Voucher[]
+
+  @@index([operatorId])
+  @@map("voucher_batches")
+}
+
+model Voucher {
+  id         String    @id @default(uuid())
+  operatorId String
+  batchId    String
+  planId     String
+  routerId   String
+  code       String
+  status     String    @default("UNUSED")
+  expiresAt  DateTime?
+  redeemedAt DateTime?
+  sessionId  String?   @unique
+  createdAt  DateTime  @default(now())
+
+  operator Operator     @relation(fields: [operatorId], references: [id])
+  batch    VoucherBatch @relation(fields: [batchId], references: [id])
+  plan     Plan         @relation(fields: [planId], references: [id])
+  router   Router       @relation(fields: [routerId], references: [id])
+  session  Session?     @relation(fields: [sessionId], references: [id])
+
+  @@unique([operatorId, code])
+  @@index([operatorId, status])
+  @@index([operatorId, planId])
+  @@index([batchId])
+  @@map("vouchers")
 }

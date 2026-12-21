@@ -23,6 +23,7 @@ import {
   SubscriptionService,
   createPlatformBillingGateway,
 } from "./services/subscriptionService";
+import { VoucherService } from "./services/voucherService";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -99,6 +100,10 @@ const paymentService = new PaymentService(
   gatewayResolver,
   subscriptionService
 );
+const voucherService = new VoucherService(prisma, {
+  sessionService,
+  subscriptionService,
+});
 
 app.use("/api/auth", createAuthRouter({ prisma }));
 app.use(
@@ -112,6 +117,7 @@ app.use(
     bachsConfigured: Boolean(process.env.BACHS_API_KEY?.trim()),
     gatewayResolver,
     subscriptionService,
+    voucherService,
   })
 );
 app.use(
@@ -121,6 +127,7 @@ app.use(
     sessionService,
     paymentService,
     subscriptionService,
+    voucherService,
   })
 );
 app.use("/api/payments", createPaymentsRouter({ prisma, paymentService }));

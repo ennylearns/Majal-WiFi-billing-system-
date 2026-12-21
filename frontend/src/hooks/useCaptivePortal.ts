@@ -5,6 +5,7 @@ import { useRuntime } from '../runtime'
 import {
   createBrowserClock,
   createBrowserNavigation,
+  createBrowserPortalStorage,
   createCaptivePortalModule,
   createHttpCaptivePortalTransport,
 } from '../modules/captive-portal'
@@ -14,6 +15,7 @@ import type {
   CaptivePortalNavigation,
   CaptivePortalNotifier,
   CaptivePortalQuery,
+  CaptivePortalStorage,
   CaptivePortalTransport,
 } from '../modules/captive-portal'
 
@@ -23,6 +25,7 @@ export interface UseCaptivePortalOptions {
   navigation?: CaptivePortalNavigation
   clock?: CaptivePortalClock
   notifier?: CaptivePortalNotifier
+  storage?: CaptivePortalStorage
 }
 
 const defaultNotifier: CaptivePortalNotifier = (notice) => {
@@ -50,6 +53,8 @@ function readQueryFromSearchParams(
     checkoutId: searchParams.get('checkout_id'),
     paymentCancelled: searchParams.get('payment_cancelled'),
     cancelled: searchParams.get('cancelled'),
+    voucher: searchParams.get('voucher'),
+    code: searchParams.get('code'),
   }
 }
 
@@ -68,6 +73,7 @@ export function useCaptivePortal(overrides?: UseCaptivePortalOptions) {
         createBrowserNavigation((updater) => setSearchParamsRef.current(updater)),
       clock: overrides?.clock ?? createBrowserClock(),
       notifier: overrides?.notifier ?? defaultNotifier,
+      storage: overrides?.storage ?? createBrowserPortalStorage(),
     })
 
   const [internalModule, setInternalModule] = useState<CaptivePortalModule | null>(() =>
@@ -109,5 +115,9 @@ export function useCaptivePortal(overrides?: UseCaptivePortalOptions) {
     dismissGuestContact: module.dismissGuestContact,
     startTrial: module.startTrial,
     dismissPayment: module.dismissPayment,
+    setActiveTab: module.setActiveTab,
+    setVoucherCode: module.setVoucherCode,
+    redeemVoucher: module.redeemVoucher,
+    dismissVoucherSession: module.dismissVoucherSession,
   }
 }

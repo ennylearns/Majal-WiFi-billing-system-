@@ -116,3 +116,63 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  body.voucher-print-active {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body.voucher-print-active #root {
+    display: none !important;
+  }
+
+  body.voucher-print-active .voucher-print-modal-root {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+
+  body.voucher-print-active .voucher-print-dialog {
+    max-width: none !important;
+    max-height: none !important;
+    width: 100% !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  body.voucher-print-active .voucher-print-chrome {
+    display: none !important;
+  }
+
+  body.voucher-print-active .voucher-print-scroll {
+    overflow: visible !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.voucher-print-active .voucher-print-sheet {
+    max-width: none !important;
+    width: 100% !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+
+  .voucher-print-item {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { PrismaClient, Session } from "@prisma/client";
+import { Plan, PrismaClient, Router, Session, User } from "@prisma/client";
 import {
   HotspotClientFactory,
   HotspotRouterRecord,
@@ -205,6 +205,51 @@ export interface FulfillPaidSessionResult {
   session: any;
   sessionToken: string;
   outcome: "reused" | "upgraded" | "created";
+}
+
+export interface ActivateVoucherSessionParams {
+  operatorId: string;
+  planId: string;
+  routerId: string;
+  macAddress?: string | null;
+  ipAddress?: string | null;
+  now?: Date;
+}
+
+export type VoucherSessionRecord = Session & {
+  user?: User | null;
+  plan?: Plan | null;
+  router?: Router | null;
+};
+
+export interface ActivateVoucherSessionResult {
+  session: VoucherSessionRecord;
+  outcome: "upgraded" | "created";
+}
+
+export interface HandoverVoucherSessionParams {
+  sessionId: string;
+  routerId: string;
+  macAddress?: string | null;
+  ipAddress?: string | null;
+  now?: Date;
+}
+
+export interface HandoverVoucherSessionResult {
+  session: VoucherSessionRecord;
+  transferred: boolean;
+}
+
+export interface UpgradeTrialSessionParams {
+  sessionId: string;
+  planId: string;
+  userId?: string;
+  phone?: string;
+  email?: string;
+  macAddress?: string | null;
+  ipAddress?: string | null;
+  overrideRouterId?: string;
+  now?: Date;
 }
 
 export interface UserSessionRecord extends UserSessionSummary {
@@ -489,22 +534,13 @@ export class SessionService {
       const hotspot = this.hotspotClientFactory(
         toHotspotCredentials(plan.router)
       );
-      const profileName = `plan_${plan.id}`;
-      const speedLimit = this.parseSpeedLimit(plan.speedLimit);
-      const sessionTimeout = hotspot.formatSessionTimeout(plan.duration);
-      const hotspotCredentials = toHotspotUserCredentials(
+      await this.provisionHotspotForSession(hotspot, {
         sessionToken,
-        normalizedMac
-      );
-
-      await hotspot.provisionHotspotSession({
-        profileName,
-        rateLimit: speedLimit,
-        sessionTimeout,
-        username: hotspotCredentials.username,
-        password: hotspotCredentials.password,
-        ipAddress: normalizedIp,
+        profileName: `plan_${plan.id}`,
+        rateLimit: this.parseSpeedLimit(plan.speedLimit),
+        sessionTimeout: hotspot.formatSessionTimeout(plan.duration),
         macAddress: normalizedMac,
+        ipAddress: normalizedIp,
       });
 
       return session;
@@ -698,20 +734,13 @@ export class SessionService {
       const normalizedIp = ipAddress?.trim() || null;
 
       const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
-      const profileName = `trial_${durationMinutes}m`;
-      const hotspotCredentials = toHotspotUserCredentials(
+      await this.provisionHotspotForSession(hotspot, {
         sessionToken,
-        normalizedMac
-      );
-
-      await hotspot.provisionHotspotSession({
-        profileName,
+        profileName: `trial_${durationMinutes}m`,
         rateLimit: "2M/1M",
         sessionTimeout: `${durationMinutes}m`,
-        username: hotspotCredentials.username,
-        password: hotspotCredentials.password,
-        ipAddress: normalizedIp,
         macAddress: normalizedMac,
+        ipAddress: normalizedIp,
       });
 
       const session = await this.prisma.session.create({
@@ -741,6 +770,275 @@ export class SessionService {
     }
   }
 
+  async activateVoucherSession(
+    params: ActivateVoucherSessionParams
+  ): Promise<ActivateVoucherSessionResult> {
+    const { operatorId, planId, routerId, macAddress, ipAddress } = params;
+    const currentTime = params.now ?? new Date();
+    const normalizedMac = normalizeValidMac(macAddress);
+    const normalizedIp = ipAddress?.trim() || null;
+
+    if (normalizedMac) {
+      const activeTrial = await this.prisma.session.findFirst({
+        where: {
+          macAddress: normalizedMac,
+          operatorId,
+          routerId,
+          isTrial: true,
+          status: "ACTIVE",
+          endTime: {
+            gt: currentTime,
+          },
+        },
+        orderBy: {
+          startTime: "desc",
+        },
+      });
+
+      if (activeTrial) {
+        const upgradedSession = await this.upgradeTrialSessionWithOptions({
+          sessionId: activeTrial.id,
+          planId,
+          macAddress: normalizedMac,
+          ipAddress: normalizedIp,
+          overrideRouterId: routerId,
+          now: currentTime,
+        });
+        return {
+          session: upgradedSession,
+          outcome: "upgraded",
+        };
+      }
+    }
+
+    const plan = await this.prisma.plan.findUnique({
+      where: { id: planId },
+    });
+
+    if (!plan) {
+      throw new Error("Plan not found");
+    }
+
+    const router = await this.prisma.router.findUnique({
+      where: { id: routerId },
+    });
+
+    if (!router || !router.isActive) {
+      throw new Error("Router not found or inactive");
+    }
+
+    const sessionToken = this.generateSessionToken();
+    const endTime = new Date(
+      currentTime.getTime() + plan.duration * 3600 * 1000
+    );
+
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
+    await this.provisionHotspotForSession(hotspot, {
+      sessionToken,
+      profileName: `plan_${plan.id}`,
+      rateLimit: this.parseSpeedLimit(plan.speedLimit),
+      sessionTimeout: hotspot.formatSessionTimeout(plan.duration),
+      macAddress: normalizedMac,
+      ipAddress: normalizedIp,
+    });
+
+    const session = await this.prisma.session.create({
+      data: {
+        operatorId,
+        userId: null,
+        planId: plan.id,
+        routerId: router.id,
+        sessionToken,
+        macAddress: normalizedMac,
+        ipAddress: normalizedIp,
+        startTime: currentTime,
+        endTime,
+        status: "ACTIVE",
+        isTrial: false,
+        wasTrial: false,
+      },
+      include: {
+        user: true,
+        plan: true,
+      },
+    });
+
+    return {
+      session,
+      outcome: "created",
+    };
+  }
+
+  async handoverVoucherSession(
+    params: HandoverVoucherSessionParams
+  ): Promise<HandoverVoucherSessionResult> {
+    const { sessionId, routerId, macAddress, ipAddress } = params;
+    const currentTime = params.now ?? new Date();
+
+    const session = await this.prisma.session.findUnique({
+      where: { id: sessionId },
+      include: {
+        plan: true,
+        router: true,
+      },
+    });
+
+    if (!session) {
+      throw new SessionNotFoundError();
+    }
+
+    const router =
+      (session.router as HotspotRouterRecord | null) ??
+      (await this.prisma.router.findUnique({
+        where: { id: routerId },
+      }));
+
+    if (!router || ("isActive" in router && !router.isActive)) {
+      throw new Error("Router not found or inactive");
+    }
+
+    const remainingSeconds = session.endTime
+      ? Math.max(
+          1,
+          Math.ceil((session.endTime.getTime() - currentTime.getTime()) / 1000)
+        )
+      : (session.plan?.duration ?? 1) * 3600;
+    const sessionTimeout = `${remainingSeconds}s`;
+    const profileName = session.plan ? `plan_${session.plan.id}` : "default";
+    const rateLimit = session.plan
+      ? this.parseSpeedLimit(session.plan.speedLimit)
+      : "10M/10M";
+
+    const previousMac = normalizeValidMac(session.macAddress);
+    const incomingMac = normalizeValidMac(macAddress);
+    const incomingIp = ipAddress?.trim() || null;
+
+    if (previousMac && !incomingMac) {
+      throw new Error(
+        "Valid macAddress is required to transfer or resume a MAC-bound session"
+      );
+    }
+
+    const hotspot = this.hotspotClientFactory(toHotspotCredentials(router));
+
+    if (incomingMac && incomingMac !== previousMac) {
+      const oldCredentials = toHotspotUserCredentials(
+        session.sessionToken,
+        previousMac
+      );
+      await hotspot.disconnectHotspotUser(oldCredentials.username);
+      await hotspot.removeHotspotUser(oldCredentials.username);
+
+      const updatedSession = await this.prisma.session.update({
+        where: { id: session.id },
+        data: {
+          macAddress: incomingMac,
+          ipAddress: incomingIp,
+        },
+        include: {
+          user: true,
+          plan: true,
+        },
+      });
+
+      await this.provisionHotspotForSession(hotspot, {
+        sessionToken: session.sessionToken,
+        profileName,
+        rateLimit,
+        sessionTimeout,
+        macAddress: incomingMac,
+        ipAddress: incomingIp,
+      });
+
+      return {
+        session: updatedSession,
+        transferred: true,
+      };
+    }
+
+    const effectiveMac = incomingMac ?? previousMac;
+    const effectiveIp = incomingIp ?? session.ipAddress ?? null;
+
+    if (incomingIp && session.ipAddress && incomingIp !== session.ipAddress) {
+      const credentials = toHotspotUserCredentials(
+        session.sessionToken,
+        effectiveMac
+      );
+      await hotspot.disconnectHotspotUser(credentials.username);
+    }
+
+    await this.provisionHotspotForSession(hotspot, {
+      sessionToken: session.sessionToken,
+      profileName,
+      rateLimit,
+      sessionTimeout,
+      macAddress: effectiveMac,
+      ipAddress: effectiveIp,
+    });
+
+    if (incomingIp && incomingIp !== session.ipAddress) {
+      const updatedSession = await this.prisma.session.update({
+        where: { id: session.id },
+        data: { ipAddress: incomingIp },
+        include: {
+          user: true,
+          plan: true,
+        },
+      });
+      return {
+        session: updatedSession,
+        transferred: false,
+      };
+    }
+
+    return {
+      session,
+      transferred: false,
+    };
+  }
+
+  private async provisionHotspotForSession(
+    hotspot: ReturnType<HotspotClientFactory>,
+    params: {
+      sessionToken: string;
+      profileName: string;
+      rateLimit: string;
+      sessionTimeout: string;
+      macAddress?: string | null;
+      ipAddress?: string | null;
+    }
+  ): Promise<void> {
+    const credentials = toHotspotUserCredentials(
+      params.sessionToken,
+      params.macAddress
+    );
+    await hotspot.provisionHotspotSession({
+      profileName: params.profileName,
+      rateLimit: params.rateLimit,
+      sessionTimeout: params.sessionTimeout,
+      username: credentials.username,
+      password: credentials.password,
+      ipAddress: params.ipAddress ?? null,
+      macAddress: params.macAddress ?? null,
+    });
+  }
+
+  async upgradeTrialSessionWithOptions(
+    params: UpgradeTrialSessionParams
+  ): Promise<VoucherSessionRecord> {
+    return this.upgradeTrialSession(
+      params.sessionId,
+      params.planId,
+      params.userId,
+      params.phone,
+      params.email,
+      params.macAddress,
+      params.ipAddress,
+      params.overrideRouterId,
+      params.now
+    );
+  }
+
   async upgradeTrialSession(
     sessionId: string,
     planId: string,
@@ -748,8 +1046,10 @@ export class SessionService {
     phone?: string,
     email?: string,
     macAddress?: string | null,
-    ipAddress?: string | null
-  ): Promise<any> {
+    ipAddress?: string | null,
+    overrideRouterId?: string,
+    now?: Date
+  ): Promise<VoucherSessionRecord> {
     const session = await this.prisma.session.findUnique({
       where: { id: sessionId },
       include: { router: true },
@@ -772,10 +1072,19 @@ export class SessionService {
       throw new Error("Plan not found");
     }
 
-    let routerRecord: HotspotRouterRecord | null =
-      (plan.router as HotspotRouterRecord) ||
-      (session.router as HotspotRouterRecord) ||
-      null;
+    let routerRecord: HotspotRouterRecord | null = null;
+    if (overrideRouterId) {
+      routerRecord = await this.prisma.router.findUnique({
+        where: { id: overrideRouterId },
+      });
+    }
+
+    if (!routerRecord) {
+      routerRecord =
+        (plan.router as HotspotRouterRecord) ||
+        (session.router as HotspotRouterRecord) ||
+        null;
+    }
 
     if (!routerRecord && (plan.routerId || session.routerId)) {
       routerRecord = await this.prisma.router.findUnique({
@@ -787,7 +1096,7 @@ export class SessionService {
       throw new Error("No router associated with plan or session");
     }
 
-    const upgradedAt = new Date();
+    const upgradedAt = now ?? new Date();
     const endTime = new Date(
       upgradedAt.getTime() + plan.duration * 3600 * 1000
     );
@@ -1263,6 +1572,39 @@ export class SessionService {
         pages: Math.ceil(total / limit),
       },
     };
+  }
+
+  async getSessionById(
+    sessionId: string,
+    operatorId?: string
+  ): Promise<SessionListItem | null> {
+    const trimmedId = typeof sessionId === "string" ? sessionId.trim() : "";
+    if (!trimmedId) {
+      return null;
+    }
+
+    const session = await this.prisma.session.findUnique({
+      where: { id: trimmedId },
+      include: {
+        user: {
+          select: {
+            phone: true,
+          },
+        },
+        plan: {
+          select: {
+            name: true,
+            price: true,
+          },
+        },
+      },
+    });
+
+    if (!session || (operatorId && session.operatorId !== operatorId)) {
+      return null;
+    }
+
+    return session;
   }
 
   async listUserSessions(userId: string): Promise<UserSessionRecord[]> {

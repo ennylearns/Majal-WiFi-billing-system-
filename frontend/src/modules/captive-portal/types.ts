@@ -14,6 +14,47 @@ export type ActiveSession = {
   status: 'ACTIVE'
   planName: string
   endTime: string
+  voucherCode?: string
+  transferred?: boolean
+}
+
+export type PortalTab = 'buy' | 'voucher'
+
+export type PersistedVoucherSession = {
+  voucherCode: string
+  planName: string
+  endTime: string
+  routerId: string
+}
+
+export interface CaptivePortalStorage {
+  readVoucherSession(): PersistedVoucherSession | null
+  writeVoucherSession(record: PersistedVoucherSession): void
+  clearVoucherSession(): void
+}
+
+export type RedeemVoucherRequest = {
+  code: string
+  routerId: string
+  macAddress?: string
+  ipAddress?: string
+  slug?: string
+}
+
+export type RedeemVoucherResult = {
+  sessionToken: string
+  plan: {
+    id: string
+    name: string
+    price: number
+    duration: number
+    dataLimit: string
+    speedLimit: string
+  }
+  startTime: string
+  endTime: string
+  voucherCode: string
+  transferred: boolean
 }
 
 export type CheckoutState =
@@ -57,6 +98,8 @@ export type CaptivePortalQuery = {
   checkoutId?: string | null
   paymentCancelled?: string | null
   cancelled?: string | null
+  voucher?: string | null
+  code?: string | null
 }
 
 export type PortalNotice = {
@@ -146,6 +189,7 @@ export interface CaptivePortalTransport {
   ): Promise<NormalizedPaymentStatus>
   connect(sessionToken: string, context?: ConnectContext): Promise<ConnectResult>
   resumeSession?(request: ResumeSessionRequest): Promise<ResumeSessionResult>
+  redeemVoucher?(request: RedeemVoucherRequest): Promise<RedeemVoucherResult>
 }
 
 export interface CaptivePortalNavigation {
@@ -179,6 +223,10 @@ export type CaptivePortalSnapshot = {
   trialLoading: boolean
   trialExpiredBanner: boolean
   guestContact: GuestContactState
+  activeTab: PortalTab
+  voucherCode: string
+  voucherSubmitting: boolean
+  voucherError: string | null
 }
 
 export interface CaptivePortalModule {
@@ -194,5 +242,9 @@ export interface CaptivePortalModule {
   dismissGuestContact(): void
   startTrial(): Promise<void>
   dismissPayment(): void
+  setActiveTab(tab: PortalTab): void
+  setVoucherCode(code: string): void
+  redeemVoucher(): Promise<void>
+  dismissVoucherSession(): void
   dispose(): void
 }
