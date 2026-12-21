@@ -402,6 +402,11 @@ describe("VouchersManagement Component", () => {
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
 
     const quantityInput = await screen.findByLabelText(/^quantity$/i);
+    expect(
+      requests.filter(
+        (r) => r.method === "POST" && r.url === "/admin/vouchers/batches"
+      )
+    ).toHaveLength(0);
     fireEvent.change(quantityInput, { target: { value: "2" } });
 
     fireEvent.click(
@@ -1097,5 +1102,101 @@ describe("VouchersManagement Component", () => {
       .find((r) => r.url === "/admin/vouchers");
     expect(lastVoucherReq?.params?.status).toBe("USED");
     expect(lastVoucherReq?.params?.page).toBeUndefined();
+  });
+
+  it("does not prematurely submit when clicking Next or submitting Step 1, and posts custom quantity on Step 2", async () => {
+    const requests: HttpTransportRequest[] = [];
+
+    renderVouchers(async (req) => {
+      requests.push(req);
+      if (req.method === "POST" && req.url === "/admin/vouchers/batches") {
+        return {
+          status: 201,
+          data: {
+            success: true,
+            data: {
+              batch: {
+                id: "batch-3",
+                operatorId: "op-1",
+                planId: "plan-global",
+                routerId: "router-2",
+                quantity: 3,
+                expiresAt: null,
+                createdAt: "2026-12-20T12:00:00.000Z",
+                plan: {
+                  id: "plan-global",
+                  name: "Global Weekly",
+                  price: 2000,
+                  duration: 168,
+                },
+                router: {
+                  id: "router-2",
+                  name: "Rooftop Router",
+                  location: "Floor 3",
+                },
+              },
+              vouchers: [],
+            },
+          },
+        };
+      }
+      if (req.url === "/admin/vouchers") {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              vouchers: initialVouchers,
+              summary: initialSummary,
+              stockByPlan: initialStockByPlan,
+              pagination: { page: 1, limit: 50, total: 2, pages: 1 },
+            },
+          },
+        };
+      }
+      if (req.url === "/admin/vouchers/batches") {
+        return { status: 200, data: { success: true, data: initialBatches } };
+      }
+      if (req.url === "/admin/plans") {
+        return { status: 200, data: { success: true, data: mockPlans } };
+      }
+      if (req.url === "/admin/routers") {
+        return { status: 200, data: { success: true, data: mockRouters } };
+      }
+      return { status: 404, data: { success: false, error: "Not found" } };
+    });
+
+    await waitFor(() => expect(screen.getByText("AB23")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /generate vouchers/i }));
+    const planSelect = await screen.findByLabelText(/^plan$/i);
+    fireEvent.change(planSelect, { target: { value: "plan-global" } });
+
+    const nextButton = screen.getByRole("button", { name: /^next$/i });
+    const form = nextButton.closest("form");
+    expect(form).not.toBeNull();
+    fireEvent.submit(form!);
+
+    const quantityInput = await screen.findByLabelText(/^quantity$/i);
+    expect(
+      requests.filter(
+        (r) => r.method === "POST" && r.url === "/admin/vouchers/batches"
+      )
+    ).toHaveLength(0);
+
+    fireEvent.change(quantityInput, { target: { value: "3" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: /generate 3 vouchers/i })
+    );
+
+    await waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          method: "POST",
+          url: "/admin/vouchers/batches",
+          data: expect.objectContaining({ quantity: 3 }),
+        })
+      );
+    });
   });
 });

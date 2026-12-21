@@ -72,6 +72,12 @@ const VoucherGenerateModal: React.FC<VoucherGenerateModalProps> = ({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (wizardStep !== 2) {
+      if (canProceedToStep2) {
+        setWizardStep(2);
+      }
+      return;
+    }
     if (!canProceedToStep2 || !quantityValid) return;
     const expiresAtIso = expiresAtInput
       ? new Date(expiresAtInput).toISOString()
@@ -115,9 +121,9 @@ const VoucherGenerateModal: React.FC<VoucherGenerateModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-5">
+        <form onSubmit={handleSubmit} className="p-5">
           {wizardStep === 1 ? (
-            <>
+            <div key="wizard-step-1" className="space-y-5">
               <div className="space-y-1.5">
                 <label
                   htmlFor="voucher-plan-select"
@@ -186,18 +192,22 @@ const VoucherGenerateModal: React.FC<VoucherGenerateModalProps> = ({
                   Cancel
                 </button>
                 <button
+                  key="wizard-next-btn"
                   type="button"
                   disabled={!canProceedToStep2}
-                  onClick={() => setWizardStep(2)}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    setWizardStep(2);
+                  }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control bg-admin-accent text-admin-accent-on text-[13px] font-medium hover:opacity-90 disabled:opacity-50"
                 >
                   <span>Next</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-            </>
+            </div>
           ) : (
-            <>
+            <div key="wizard-step-2" className="space-y-5">
               <div className="space-y-2">
                 <label
                   htmlFor="voucher-quantity-input"
@@ -262,6 +272,7 @@ const VoucherGenerateModal: React.FC<VoucherGenerateModalProps> = ({
                 </button>
 
                 <button
+                  key="wizard-submit-btn"
                   type="submit"
                   disabled={generating || !quantityValid}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-admin-accent text-admin-accent-on text-[13px] font-medium hover:opacity-90 disabled:opacity-50"
@@ -275,7 +286,7 @@ const VoucherGenerateModal: React.FC<VoucherGenerateModalProps> = ({
                   </span>
                 </button>
               </div>
-            </>
+            </div>
           )}
         </form>
       </div>
