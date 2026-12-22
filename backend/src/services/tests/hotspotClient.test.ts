@@ -139,6 +139,132 @@ describe("MikrotikHotspot - Credentials & Transport Contract", () => {
     ]);
   });
 
+  test("provisionHotspotSession rethrows non-already-exists profile errors and closes connection in finally", async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.write = async (command: string, params?: string[]) => {
+      transport.commands.push({ command, params });
+      if (command === "/ip/hotspot/user/profile/add") {
+        throw new Error("WireGuard tunnel unreachable");
+      }
+      return [];
+    };
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await assert.rejects(
+      () =>
+        client.provisionHotspotSession({
+          profileName: "plan_err",
+          rateLimit: "5M/5M",
+          sessionTimeout: "3600s",
+          username: "AA:BB:CC:DD:EE:09",
+          password: "",
+          ipAddress: "10.5.50.59",
+        }),
+      /WireGuard tunnel unreachable/
+    );
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+
+    const alreadyExistsTransport = new FakeRouterOSTransport();
+    alreadyExistsTransport.write = async (
+      command: string,
+      params?: string[]
+    ) => {
+      alreadyExistsTransport.commands.push({ command, params });
+      if (command === "/ip/hotspot/user/profile/add") {
+        throw new Error("failure: already have profile with such name");
+      }
+      return [];
+    };
+    const alreadyClient = new MikrotikHotspot(
+      credentials,
+      alreadyExistsTransport
+    );
+
+    await assert.doesNotReject(() =>
+      alreadyClient.provisionHotspotSession({
+        profileName: "plan_existing",
+        rateLimit: "5M/5M",
+        sessionTimeout: "3600s",
+        username: "AA:BB:CC:DD:EE:09",
+        password: "",
+        ipAddress: "10.5.50.59",
+      })
+    );
+    assert.equal(alreadyExistsTransport.connectCalls, 1);
+    assert.equal(alreadyExistsTransport.closeCalls, 1);
+    assert.equal(
+      alreadyExistsTransport.commands.some(
+        (c) => c.command === "/ip/hotspot/active/login"
+      ),
+      true
+    );
+  });
+
+  test("provisionHotspotSession disconnects stale active entries before login when disconnectBeforeLogin is true", async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set("/ip/hotspot/active/print", [
+      { ".id": "*ACT_STALE", user: "AA:BB:CC:DD:EE:08" },
+    ]);
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.provisionHotspotSession({
+      profileName: "plan_1h",
+      rateLimit: "10M/10M",
+      sessionTimeout: "3600s",
+      username: "AA:BB:CC:DD:EE:08",
+      password: "",
+      ipAddress: "10.5.50.88",
+      macAddress: "aa:bb:cc:dd:ee:08",
+      disconnectBeforeLogin: true,
+    });
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.deepEqual(transport.commands, [
+      {
+        command: "/ip/hotspot/user/profile/add",
+        params: [
+          "=name=plan_1h",
+          "=rate-limit=10M/10M",
+          "=session-timeout=3600s",
+          "=shared-users=1",
+          "=status-autorefresh=1m",
+        ],
+      },
+      {
+        command: "/ip/hotspot/user/print",
+        params: ["?name=AA:BB:CC:DD:EE:08"],
+      },
+      {
+        command: "/ip/hotspot/user/add",
+        params: [
+          "=name=AA:BB:CC:DD:EE:08",
+          "=password=",
+          "=profile=plan_1h",
+          "=disabled=no",
+        ],
+      },
+      {
+        command: "/ip/hotspot/active/print",
+        params: ["?user=AA:BB:CC:DD:EE:08"],
+      },
+      {
+        command: "/ip/hotspot/active/remove",
+        params: ["=.id=*ACT_STALE"],
+      },
+      {
+        command: "/ip/hotspot/active/login",
+        params: [
+          "=user=AA:BB:CC:DD:EE:08",
+          "=password=",
+          "=ip=10.5.50.88",
+          "=mac-address=aa:bb:cc:dd:ee:08",
+        ],
+      },
+    ]);
+  });
+
   test("reconnectHotspotSession logs in on a single connection without disconnecting by default", async () => {
     const transport = new FakeRouterOSTransport();
     const client = new MikrotikHotspot(credentials, transport);
@@ -1974,8 +2100,8 @@ describe("FakeHotspot - MAC Login & Upsert Contract", () => {
       macAddress: "aa:bb:cc:dd:ee:70",
     });
 
-    assert.equal(fakeHotspot.connectCount, 1);
-    assert.equal(fakeHotspot.disconnectCount, 1);
+    assert.equal(fakeHotspot.connectCount, 0);
+    assert.equal(fakeHotspot.disconnectCount, 0);
     assert.equal(fakeHotspot.users.has("legacy_tok"), false);
     assert.deepEqual(fakeHotspot.profiles.get("plan_1h"), {
       name: "plan_1h",
@@ -2002,8 +2128,8 @@ describe("FakeHotspot - MAC Login & Upsert Contract", () => {
       password: "",
     });
 
-    assert.equal(fakeHotspot.connectCount, 2);
-    assert.equal(fakeHotspot.disconnectCount, 2);
+    assert.equal(fakeHotspot.connectCount, 0);
+    assert.equal(fakeHotspot.disconnectCount, 0);
     assert.equal(fakeHotspot.rateLimits.get("AA:BB:CC:DD:EE:70"), "20M/20M");
     assert.equal(
       fakeHotspot.users.get("AA:BB:CC:DD:EE:70")?.profile,
@@ -2154,6 +2280,35 @@ describe("FakeHotspot - MAC Login & Upsert Contract", () => {
         }),
       /router offline/
     );
+  });
+
+  test("provisionHotspotSession replaces stale active session when disconnectBeforeLogin is true", async () => {
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.provisionHotspotSession({
+      profileName: "plan_1h",
+      rateLimit: "10M/10M",
+      sessionTimeout: "3600s",
+      username: "AA:BB:CC:DD:EE:08",
+      password: "",
+      ipAddress: "10.5.50.10",
+      macAddress: "aa:bb:cc:dd:ee:08",
+    });
+
+    await fakeHotspot.provisionHotspotSession({
+      profileName: "plan_1h",
+      rateLimit: "10M/10M",
+      sessionTimeout: "3600s",
+      username: "AA:BB:CC:DD:EE:08",
+      password: "",
+      ipAddress: "10.5.50.88",
+      macAddress: "aa:bb:cc:dd:ee:08",
+      disconnectBeforeLogin: true,
+    });
+
+    const active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].username, "AA:BB:CC:DD:EE:08");
+    assert.equal(active[0].ipAddress, "10.5.50.88");
   });
 
   test("revokeHotspotSession removes active sessions, users, and rateLimits and honors setOperationError", async () => {

@@ -968,36 +968,15 @@ export class SessionService {
       incomingIp && session.ipAddress && incomingIp !== session.ipAddress
     );
 
-    if (ipChanged && effectiveIp) {
-      await this.provisionHotspotForSession(hotspot, {
-        sessionToken: session.sessionToken,
-        profileName,
-        rateLimit,
-        sessionTimeout,
-        macAddress: effectiveMac,
-        ipAddress: null,
-      });
-      const credentials = toHotspotUserCredentials(
-        session.sessionToken,
-        effectiveMac
-      );
-      await hotspot.reconnectHotspotSession({
-        username: credentials.username,
-        password: credentials.password,
-        ipAddress: effectiveIp,
-        macAddress: effectiveMac,
-        disconnectBeforeLogin: true,
-      });
-    } else {
-      await this.provisionHotspotForSession(hotspot, {
-        sessionToken: session.sessionToken,
-        profileName,
-        rateLimit,
-        sessionTimeout,
-        macAddress: effectiveMac,
-        ipAddress: effectiveIp,
-      });
-    }
+    await this.provisionHotspotForSession(hotspot, {
+      sessionToken: session.sessionToken,
+      profileName,
+      rateLimit,
+      sessionTimeout,
+      macAddress: effectiveMac,
+      ipAddress: effectiveIp,
+      disconnectBeforeLogin: ipChanged,
+    });
 
     if (incomingIp && incomingIp !== session.ipAddress) {
       const updatedSession = await this.prisma.session.update({
@@ -1029,6 +1008,7 @@ export class SessionService {
       sessionTimeout: string;
       macAddress?: string | null;
       ipAddress?: string | null;
+      disconnectBeforeLogin?: boolean;
     }
   ): Promise<void> {
     const credentials = toHotspotUserCredentials(
@@ -1043,6 +1023,7 @@ export class SessionService {
       password: credentials.password,
       ipAddress: params.ipAddress ?? null,
       macAddress: params.macAddress ?? null,
+      disconnectBeforeLogin: params.disconnectBeforeLogin,
     });
   }
 
@@ -1333,9 +1314,7 @@ export class SessionService {
               ? {
                   profileName: `plan_${session.plan.id}`,
                   rateLimit: this.parseSpeedLimit(session.plan.speedLimit),
-                  sessionTimeout: formatSessionTimeout(
-                    session.plan.duration
-                  ),
+                  sessionTimeout: formatSessionTimeout(session.plan.duration),
                 }
               : null,
             ipAddress: effectiveIp,
