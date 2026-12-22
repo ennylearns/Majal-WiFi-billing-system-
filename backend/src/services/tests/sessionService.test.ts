@@ -91,6 +91,15 @@ describe("SessionService speed-limit parsing via public Session & Free Trial flo
       routerId: router.id,
       macAddress: "aa:bb:cc:dd:ee:01",
     });
+    fakeHotspot.seedActiveSession({
+      sessionId: "*active-trial-speed-1",
+      username: "AA:BB:CC:DD:EE:01",
+      ipAddress: "10.5.50.11",
+      macAddress: "aa:bb:cc:dd:ee:01",
+      bytesIn: 0,
+      bytesOut: 0,
+      uptime: "1m",
+    });
 
     await svc.upgradeTrialSession(trial.session.id, plan.id, "user-speed-1");
 
@@ -186,7 +195,7 @@ describe("SessionService.terminateSession - MikroTik timeout & resilience", () =
     const fakeHotspot = new FakeHotspot();
     const timeoutErr = new Error("RosException: Timed out after 10 seconds");
     (timeoutErr as any).errno = "SOCKTMOUT";
-    fakeHotspot.setOperationError("removeHotspotUser", timeoutErr);
+    fakeHotspot.setOperationError("revokeHotspotSession", timeoutErr);
     const hotspotFactory: HotspotClientFactory = () => fakeHotspot;
 
     const svc = new SessionService(mockPrisma, hotspotFactory);
@@ -512,17 +521,24 @@ describe("SessionService.cleanupExpiredSessions", () => {
     });
 
     const fakeHotspot = new FakeHotspot();
-    await fakeHotspot.createHotspotUser(
-      "tok-expired-1",
-      "tok-expired-1",
-      "plan_1"
-    );
-    await fakeHotspot.createHotspotUser(
-      "tok-expired-2",
-      "tok-expired-2",
-      "plan_1"
-    );
-    await fakeHotspot.createHotspotUser("tok-active", "tok-active", "plan_1");
+    fakeHotspot.users.set("tok-expired-1", {
+      username: "tok-expired-1",
+      password: "tok-expired-1",
+      profile: "plan_1",
+      disabled: false,
+    });
+    fakeHotspot.users.set("tok-expired-2", {
+      username: "tok-expired-2",
+      password: "tok-expired-2",
+      profile: "plan_1",
+      disabled: false,
+    });
+    fakeHotspot.users.set("tok-active", {
+      username: "tok-active",
+      password: "tok-active",
+      profile: "plan_1",
+      disabled: false,
+    });
 
     const svc = new SessionService(mockPrisma, () => fakeHotspot);
     const result: SessionCleanupResult = await svc.cleanupExpiredSessions();
@@ -569,7 +585,12 @@ describe("SessionService.cleanupExpiredSessions", () => {
     });
 
     const fakeHotspot = new FakeHotspot();
-    await fakeHotspot.createHotspotUser("AA:BB:CC:DD:EE:77", "", "plan_1");
+    fakeHotspot.users.set("AA:BB:CC:DD:EE:77", {
+      username: "AA:BB:CC:DD:EE:77",
+      password: "",
+      profile: "plan_1",
+      disabled: false,
+    });
     fakeHotspot.seedActiveSession({
       sessionId: "*term-1",
       username: "AA:BB:CC:DD:EE:77",
@@ -631,8 +652,18 @@ describe("SessionService.cleanupExpiredSessions", () => {
     };
 
     const fakeHotspot = new FakeHotspot();
-    await fakeHotspot.createHotspotUser("tok-fail", "tok-fail", "plan_1");
-    await fakeHotspot.createHotspotUser("tok-ok", "tok-ok", "plan_1");
+    fakeHotspot.users.set("tok-fail", {
+      username: "tok-fail",
+      password: "tok-fail",
+      profile: "plan_1",
+      disabled: false,
+    });
+    fakeHotspot.users.set("tok-ok", {
+      username: "tok-ok",
+      password: "tok-ok",
+      profile: "plan_1",
+      disabled: false,
+    });
 
     const svc = new SessionService(mockPrisma, () => fakeHotspot);
     const result = await svc.cleanupExpiredSessions();
@@ -674,13 +705,14 @@ describe("SessionService.cleanupExpiredSessions", () => {
     });
 
     const fakeHotspot = new FakeHotspot();
-    await fakeHotspot.createHotspotUser(
-      "tok-offline-router",
-      "tok-offline-router",
-      "plan_1"
-    );
+    fakeHotspot.users.set("tok-offline-router", {
+      username: "tok-offline-router",
+      password: "tok-offline-router",
+      profile: "plan_1",
+      disabled: false,
+    });
     fakeHotspot.setOperationError(
-      "removeHotspotUser",
+      "revokeHotspotSession",
       new Error("Router unreachable")
     );
 
@@ -1238,7 +1270,21 @@ describe("SessionService - fulfillment, token generation, and MAC persistence", 
       },
     });
 
-    await fakeHotspot.createHotspotUser("11:22:33:44:55:66", "", "trial_10m");
+    fakeHotspot.users.set("11:22:33:44:55:66", {
+      username: "11:22:33:44:55:66",
+      password: "",
+      profile: "trial_10m",
+      disabled: false,
+    });
+    fakeHotspot.seedActiveSession({
+      sessionId: "*active-trial-mac-1",
+      username: "11:22:33:44:55:66",
+      ipAddress: "10.5.50.66",
+      macAddress: "11:22:33:44:55:66",
+      bytesIn: 0,
+      bytesOut: 0,
+      uptime: "2m",
+    });
     const trialByMac = await mockPrisma.session.create({
       data: {
         operatorId: "op-1",
@@ -1283,11 +1329,12 @@ describe("SessionService - fulfillment, token generation, and MAC persistence", 
         role: "CUSTOMER",
       },
     });
-    await fakeHotspot.createHotspotUser(
-      "trial_user_tok",
-      "trial_user_tok",
-      "trial_10m"
-    );
+    fakeHotspot.users.set("trial_user_tok", {
+      username: "trial_user_tok",
+      password: "trial_user_tok",
+      profile: "trial_10m",
+      disabled: false,
+    });
     const trialByUser = await mockPrisma.session.create({
       data: {
         operatorId: "op-1",
@@ -1348,11 +1395,12 @@ describe("SessionService - fulfillment, token generation, and MAC persistence", 
       },
     });
 
-    await fakeHotspot.createHotspotUser(
-      "trial_null_mac",
-      "trial_null_mac",
-      "trial_10m"
-    );
+    fakeHotspot.users.set("trial_null_mac", {
+      username: "trial_null_mac",
+      password: "trial_null_mac",
+      profile: "trial_10m",
+      disabled: false,
+    });
     const trial = await mockPrisma.session.create({
       data: {
         operatorId: "op-1",
@@ -1566,16 +1614,21 @@ describe("SessionService - fulfillment, token generation, and MAC persistence", 
     });
 
     const fakeHotspot = new FakeHotspot();
-    await fakeHotspot.createHotspotUser(
-      "trial_null_mac_tok",
-      "trial_null_mac_tok",
-      "trial_10m"
-    );
-    await fakeHotspot.loginHotspotUser(
-      "trial_null_mac_tok",
-      "trial_null_mac_tok",
-      "10.5.50.80"
-    );
+    fakeHotspot.users.set("trial_null_mac_tok", {
+      username: "trial_null_mac_tok",
+      password: "trial_null_mac_tok",
+      profile: "trial_10m",
+      disabled: false,
+    });
+    fakeHotspot.seedActiveSession({
+      sessionId: "*active-null-mac",
+      username: "trial_null_mac_tok",
+      ipAddress: "10.5.50.80",
+      macAddress: "",
+      bytesIn: 0,
+      bytesOut: 0,
+      uptime: "1m",
+    });
 
     const trial = await mockPrisma.session.create({
       data: {
@@ -1688,5 +1741,168 @@ describe("SessionService - fulfillment, token generation, and MAC persistence", 
       where: { id: created.id },
     });
     assert.equal(updated?.ipAddress, "10.5.50.25");
+  });
+
+  test("handoverVoucherSession leaves PostgreSQL macAddress and ipAddress unchanged when transferHotspotSession fails", async () => {
+    const mockPrisma = createMockPrisma();
+    const operator = await mockPrisma.operator.create({
+      data: { name: "Handover Fail Op", slug: "handover-fail-op" },
+    });
+    const router = await mockPrisma.router.create({
+      data: {
+        operatorId: operator.id,
+        name: "Handover Fail Router",
+        location: "Zone G",
+        host: "10.250.0.27",
+        port: 8728,
+        username: "admin",
+        password: "pw",
+        isActive: true,
+      },
+    });
+    const plan = await mockPrisma.plan.create({
+      data: {
+        operatorId: operator.id,
+        name: "24 Hours",
+        price: 500,
+        duration: 24,
+        dataLimit: "Unlimited",
+        speedLimit: "10Mbps",
+        routerId: router.id,
+        isActive: true,
+      },
+    });
+    const session = await mockPrisma.session.create({
+      data: {
+        operatorId: operator.id,
+        userId: null,
+        planId: plan.id,
+        routerId: router.id,
+        sessionToken: "tok_handover_fail",
+        macAddress: "aa:bb:cc:dd:ee:11",
+        ipAddress: "10.5.50.11",
+        startTime: new Date(Date.now() - 60_000),
+        endTime: new Date(Date.now() + 3600_000),
+        status: "ACTIVE",
+        isTrial: false,
+        wasTrial: false,
+      },
+    });
+
+    const fakeHotspot = new FakeHotspot();
+    fakeHotspot.users.set("AA:BB:CC:DD:EE:11", {
+      username: "AA:BB:CC:DD:EE:11",
+      password: "",
+      profile: `plan_${plan.id}`,
+      disabled: false,
+    });
+    fakeHotspot.seedActiveSession({
+      sessionId: "*active-handover",
+      username: "AA:BB:CC:DD:EE:11",
+      ipAddress: "10.5.50.11",
+      macAddress: "aa:bb:cc:dd:ee:11",
+      bytesIn: 0,
+      bytesOut: 0,
+      uptime: "1m",
+    });
+    fakeHotspot.setOperationError(
+      "transferHotspotSession",
+      new Error("WireGuard tunnel unreachable")
+    );
+
+    const svc = new SessionService(mockPrisma, () => fakeHotspot);
+    await assert.rejects(
+      () =>
+        svc.handoverVoucherSession({
+          sessionId: session.id,
+          routerId: router.id,
+          macAddress: "aa:bb:cc:dd:ee:22",
+          ipAddress: "10.5.50.22",
+        }),
+      /WireGuard tunnel unreachable/
+    );
+
+    const unchanged = await mockPrisma.session.findUnique({
+      where: { id: session.id },
+    });
+    assert.equal(unchanged?.macAddress, "aa:bb:cc:dd:ee:11");
+    assert.equal(unchanged?.ipAddress, "10.5.50.11");
+    assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:11"), true);
+    assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:22"), false);
+  });
+
+  test("connectSession migrates a planless token-only session to a MAC binding without creating a profile", async () => {
+    const mockPrisma = createMockPrisma();
+    const operator = await mockPrisma.operator.create({
+      data: { name: "Planless Connect Op", slug: "planless-connect-op" },
+    });
+    const router = await mockPrisma.router.create({
+      data: {
+        operatorId: operator.id,
+        name: "Planless Connect Router",
+        location: "Zone H",
+        host: "10.250.0.28",
+        port: 8728,
+        username: "admin",
+        password: "pw",
+        isActive: true,
+      },
+    });
+    const created = await mockPrisma.session.create({
+      data: {
+        operatorId: operator.id,
+        planId: null,
+        routerId: router.id,
+        sessionToken: "tok_planless_connect",
+        macAddress: null,
+        ipAddress: "10.5.50.88",
+        endTime: new Date(Date.now() + 3600_000),
+        status: "ACTIVE",
+        isTrial: true,
+        wasTrial: true,
+      },
+    });
+
+    const fakeHotspot = new FakeHotspot();
+    fakeHotspot.users.set("tok_planless_connect", {
+      username: "tok_planless_connect",
+      password: "tok_planless_connect",
+      profile: "trial_10m",
+      disabled: false,
+    });
+    fakeHotspot.seedActiveSession({
+      sessionId: "*active-planless-connect",
+      username: "tok_planless_connect",
+      ipAddress: "10.5.50.88",
+      macAddress: "",
+      bytesIn: 0,
+      bytesOut: 0,
+      uptime: "1m",
+    });
+
+    const svc = new SessionService(mockPrisma, () => fakeHotspot);
+    await svc.connectSession(
+      "tok_planless_connect",
+      "10.5.50.88",
+      "aa:bb:cc:dd:ee:88"
+    );
+
+    assert.equal(fakeHotspot.users.has("tok_planless_connect"), false);
+    assert.deepEqual(fakeHotspot.users.get("AA:BB:CC:DD:EE:88"), {
+      username: "AA:BB:CC:DD:EE:88",
+      password: "",
+      profile: "default",
+      disabled: false,
+    });
+    assert.equal(fakeHotspot.profiles.size, 0);
+    const active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].username, "AA:BB:CC:DD:EE:88");
+    assert.equal(active[0].ipAddress, "10.5.50.88");
+
+    const persisted = await mockPrisma.session.findUnique({
+      where: { id: created.id },
+    });
+    assert.equal(persisted?.macAddress, "aa:bb:cc:dd:ee:88");
   });
 });

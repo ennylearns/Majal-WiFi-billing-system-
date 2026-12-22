@@ -4,6 +4,7 @@ import {
   HotspotClientFactory,
   HotspotRouterRecord,
   defaultHotspotClientFactory,
+  formatSessionTimeout,
   toHotspotCredentials,
 } from "./hotspotClient";
 import { prisma as defaultPrisma } from "../database/db";
@@ -538,7 +539,7 @@ export class SessionService {
         sessionToken,
         profileName: `plan_${plan.id}`,
         rateLimit: this.parseSpeedLimit(plan.speedLimit),
-        sessionTimeout: hotspot.formatSessionTimeout(plan.duration),
+        sessionTimeout: formatSessionTimeout(plan.duration),
         macAddress: normalizedMac,
         ipAddress: normalizedIp,
       });
@@ -837,7 +838,7 @@ export class SessionService {
       sessionToken,
       profileName: `plan_${plan.id}`,
       rateLimit: this.parseSpeedLimit(plan.speedLimit),
-      sessionTimeout: hotspot.formatSessionTimeout(plan.duration),
+      sessionTimeout: formatSessionTimeout(plan.duration),
       macAddress: normalizedMac,
       ipAddress: normalizedIp,
     });
@@ -926,8 +927,22 @@ export class SessionService {
         session.sessionToken,
         previousMac
       );
-      await hotspot.disconnectHotspotUser(oldCredentials.username);
-      await hotspot.removeHotspotUser(oldCredentials.username);
+      const newCredentials = toHotspotUserCredentials(
+        session.sessionToken,
+        incomingMac
+      );
+      await hotspot.transferHotspotSession({
+        previousUsername: oldCredentials.username,
+        username: newCredentials.username,
+        password: newCredentials.password,
+        profile: {
+          profileName,
+          rateLimit,
+          sessionTimeout,
+        },
+        ipAddress: incomingIp,
+        macAddress: incomingMac,
+      });
 
       const updatedSession = await this.prisma.session.update({
         where: { id: session.id },
@@ -941,15 +956,6 @@ export class SessionService {
         },
       });
 
-      await this.provisionHotspotForSession(hotspot, {
-        sessionToken: session.sessionToken,
-        profileName,
-        rateLimit,
-        sessionTimeout,
-        macAddress: incomingMac,
-        ipAddress: incomingIp,
-      });
-
       return {
         session: updatedSession,
         transferred: true,
@@ -958,14 +964,9 @@ export class SessionService {
 
     const effectiveMac = incomingMac ?? previousMac;
     const effectiveIp = incomingIp ?? session.ipAddress ?? null;
-
-    if (incomingIp && session.ipAddress && incomingIp !== session.ipAddress) {
-      const credentials = toHotspotUserCredentials(
-        session.sessionToken,
-        effectiveMac
-      );
-      await hotspot.disconnectHotspotUser(credentials.username);
-    }
+    const ipChanged = Boolean(
+      incomingIp && session.ipAddress && incomingIp !== session.ipAddress
+    );
 
     await this.provisionHotspotForSession(hotspot, {
       sessionToken: session.sessionToken,
@@ -974,6 +975,7 @@ export class SessionService {
       sessionTimeout,
       macAddress: effectiveMac,
       ipAddress: effectiveIp,
+      disconnectBeforeLogin: ipChanged,
     });
 
     if (incomingIp && incomingIp !== session.ipAddress) {
@@ -1006,6 +1008,7 @@ export class SessionService {
       sessionTimeout: string;
       macAddress?: string | null;
       ipAddress?: string | null;
+      disconnectBeforeLogin?: boolean;
     }
   ): Promise<void> {
     const credentials = toHotspotUserCredentials(
@@ -1020,6 +1023,7 @@ export class SessionService {
       password: credentials.password,
       ipAddress: params.ipAddress ?? null,
       macAddress: params.macAddress ?? null,
+      disconnectBeforeLogin: params.disconnectBeforeLogin,
     });
   }
 
@@ -1106,13 +1110,7 @@ export class SessionService {
     );
     const profileName = `plan_${plan.id}`;
     const speedLimit = this.parseSpeedLimit(plan.speedLimit);
-    const sessionTimeout = hotspot.formatSessionTimeout(plan.duration);
-
-    try {
-      await hotspot.createUserProfile(profileName, speedLimit, sessionTimeout);
-    } catch (profileError) {
-      console.log("Profile might already exist, continuing...");
-    }
+    const sessionTimeout = formatSessionTimeout(plan.duration);
 
     const normalizedMac = normalizeValidMac(macAddress);
     const effectiveIp = ipAddress?.trim() || session.ipAddress || null;
@@ -1121,41 +1119,19 @@ export class SessionService {
       session.sessionToken,
       effectiveMac
     );
+    const previousUsername =
+      !session.macAddress && normalizedMac ? session.sessionToken : null;
 
-    if (!session.macAddress && normalizedMac) {
-      await hotspot.createHotspotUser(
-        hotspotCredentials.username,
-        hotspotCredentials.password,
-        profileName
-      );
-      if (effectiveIp) {
-        await hotspot.disconnectHotspotUser(session.sessionToken);
-        await hotspot.disconnectHotspotUser(hotspotCredentials.username);
-        await hotspot.loginHotspotUser(
-          hotspotCredentials.username,
-          hotspotCredentials.password,
-          effectiveIp,
-          effectiveMac
-        );
-      }
-      await hotspot.removeHotspotUser(session.sessionToken);
-    } else {
-      await hotspot.updateUserProfile(hotspotCredentials.username, profileName);
-      await hotspot.updateActiveUserRateLimit(
-        hotspotCredentials.username,
-        speedLimit
-      );
-
-      if (effectiveIp) {
-        await hotspot.disconnectHotspotUser(hotspotCredentials.username);
-        await hotspot.loginHotspotUser(
-          hotspotCredentials.username,
-          hotspotCredentials.password,
-          effectiveIp,
-          effectiveMac
-        );
-      }
-    }
+    await hotspot.upgradeHotspotSession({
+      profileName,
+      rateLimit: speedLimit,
+      sessionTimeout,
+      username: hotspotCredentials.username,
+      password: hotspotCredentials.password,
+      previousUsername,
+      ipAddress: effectiveIp,
+      macAddress: effectiveMac ?? null,
+    });
 
     let resolvedPhone = phone || (session as any).phone || null;
     let resolvedEmail = email || (session as any).email || null;
@@ -1249,7 +1225,7 @@ export class SessionService {
           const hotspot = this.hotspotClientFactory(
             toHotspotCredentials(router)
           );
-          await hotspot.removeHotspotUser(hotspotUsername);
+          await hotspot.revokeHotspotSession(hotspotUsername);
         } catch (routerError) {
           console.warn(
             `⚠️ Failed to remove hotspot user ${hotspotUsername} on router ${router.host}:`,
@@ -1330,46 +1306,32 @@ export class SessionService {
           effectiveMac
         );
         if (!session.macAddress && normalizedMac) {
-          if (session.plan) {
-            await hotspot.provisionHotspotSession({
-              profileName: `plan_${session.plan.id}`,
-              rateLimit: this.parseSpeedLimit(session.plan.speedLimit),
-              sessionTimeout: hotspot.formatSessionTimeout(
-                session.plan.duration
-              ),
-              username: hotspotCredentials.username,
-              password: hotspotCredentials.password,
-              ipAddress: effectiveIp,
-              macAddress: effectiveMac,
-            });
-          } else {
-            await hotspot.createHotspotUser(
-              hotspotCredentials.username,
-              hotspotCredentials.password,
-              "default"
-            );
-            await hotspot.loginHotspotUser(
-              hotspotCredentials.username,
-              hotspotCredentials.password,
-              effectiveIp,
-              effectiveMac
-            );
-          }
-          await hotspot.removeHotspotUser(session.sessionToken);
+          await hotspot.transferHotspotSession({
+            previousUsername: session.sessionToken,
+            username: hotspotCredentials.username,
+            password: hotspotCredentials.password,
+            profile: session.plan
+              ? {
+                  profileName: `plan_${session.plan.id}`,
+                  rateLimit: this.parseSpeedLimit(session.plan.speedLimit),
+                  sessionTimeout: formatSessionTimeout(session.plan.duration),
+                }
+              : null,
+            ipAddress: effectiveIp,
+            macAddress: effectiveMac,
+          });
         } else {
-          if (
-            session.ipAddress &&
-            normalizedIp &&
-            session.ipAddress !== normalizedIp
-          ) {
-            await hotspot.disconnectHotspotUser(hotspotCredentials.username);
-          }
-          await hotspot.loginHotspotUser(
-            hotspotCredentials.username,
-            hotspotCredentials.password,
-            effectiveIp,
-            effectiveMac
-          );
+          await hotspot.reconnectHotspotSession({
+            username: hotspotCredentials.username,
+            password: hotspotCredentials.password,
+            ipAddress: effectiveIp,
+            macAddress: effectiveMac ?? null,
+            disconnectBeforeLogin: Boolean(
+              session.ipAddress &&
+              normalizedIp &&
+              session.ipAddress !== normalizedIp
+            ),
+          });
         }
       }
 
@@ -1451,16 +1413,15 @@ export class SessionService {
         session.macAddress ?? normalizedMac
       );
 
-      if (session.ipAddress && session.ipAddress !== normalizedIp) {
-        await hotspot.disconnectHotspotUser(hotspotCredentials.username);
-      }
-
-      await hotspot.loginHotspotUser(
-        hotspotCredentials.username,
-        hotspotCredentials.password,
-        normalizedIp,
-        normalizedMac
-      );
+      await hotspot.reconnectHotspotSession({
+        username: hotspotCredentials.username,
+        password: hotspotCredentials.password,
+        ipAddress: normalizedIp,
+        macAddress: normalizedMac,
+        disconnectBeforeLogin: Boolean(
+          session.ipAddress && session.ipAddress !== normalizedIp
+        ),
+      });
     }
 
     if (session.ipAddress !== normalizedIp) {

@@ -284,7 +284,12 @@ describe("Admin Session Endpoints - Integration Tests", () => {
         password: "pw",
       },
     });
-    await fakeHotspot.createHotspotUser("term-tok-1", "term-tok-1", "plan_1");
+    fakeHotspot.users.set("term-tok-1", {
+      username: "term-tok-1",
+      password: "term-tok-1",
+      profile: "plan_1",
+      disabled: false,
+    });
     const session = await prisma.session.create({
       data: {
         operatorId: testOperatorId,

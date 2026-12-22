@@ -319,7 +319,10 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
 
     const hotspotUser = fakeHotspot.users.get("AA:BB:CC:DD:EE:03");
     assert.equal(hotspotUser?.profile, `plan_${planId}`);
-    assert.equal(fakeHotspot.rateLimits.get("AA:BB:CC:DD:EE:03"), "10M/10M");
+    assert.equal(
+      fakeHotspot.profiles.get(`plan_${planId}`)?.rateLimit,
+      "10M/10M"
+    );
     const active = await fakeHotspot.getActiveUsers();
     assert.equal(active.length, 1);
     assert.equal(active[0].username, "AA:BB:CC:DD:EE:03");
@@ -563,7 +566,7 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
     });
     assert.equal(
       fakeHotspot.profiles.get(`plan_${planId}`)?.sessionTimeout,
-      "79200s"
+      "86400s"
     );
 
     const activeUsers = await fakeHotspot.getActiveUsers();
@@ -619,7 +622,7 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
     assert.equal(secondBody.data.endTime, firstBody.data.endTime);
     assert.equal(
       fakeHotspot.profiles.get(`plan_${planId}`)?.sessionTimeout,
-      "75600s"
+      "86400s"
     );
 
     const activeUsers = await fakeHotspot.getActiveUsers();
@@ -911,5 +914,51 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
       where: { operatorId, status: "ACTIVE" },
     });
     assert.equal(activeSessions.length, 0);
+  });
+
+  test("leaves session macAddress and ipAddress unchanged in PostgreSQL when voucher handover transfer fails", async () => {
+    const voucher = await seedVoucher({ code: "HFL1" });
+
+    const firstRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "HFL1",
+        routerId: router1Id,
+        macAddress: "AA:BB:CC:DD:EE:91",
+        ipAddress: "192.168.88.91",
+        slug: operatorSlug,
+      }),
+    });
+    assert.equal(firstRes.status, 200);
+
+    fakeHotspot.setOperationError(
+      "transferHotspotSession",
+      new Error("WireGuard tunnel unreachable")
+    );
+
+    const handoverRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "HFL1",
+        routerId: router1Id,
+        macAddress: "AA:BB:CC:DD:EE:92",
+        ipAddress: "192.168.88.92",
+        slug: operatorSlug,
+      }),
+    });
+    assert.equal(handoverRes.status, 500);
+
+    const updatedVoucher = await prisma.voucher.findUnique({
+      where: { id: voucher.id },
+    });
+    const session = await prisma.session.findUnique({
+      where: { id: updatedVoucher!.sessionId! },
+    });
+    assert.equal(session?.macAddress, "aa:bb:cc:dd:ee:91");
+    assert.equal(session?.ipAddress, "192.168.88.91");
+    assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:91"), true);
+    assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:92"), false);
   });
 });
