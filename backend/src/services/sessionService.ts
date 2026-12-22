@@ -1108,12 +1108,6 @@ export class SessionService {
     const speedLimit = this.parseSpeedLimit(plan.speedLimit);
     const sessionTimeout = hotspot.formatSessionTimeout(plan.duration);
 
-    try {
-      await hotspot.createUserProfile(profileName, speedLimit, sessionTimeout);
-    } catch (profileError) {
-      console.log("Profile might already exist, continuing...");
-    }
-
     const normalizedMac = normalizeValidMac(macAddress);
     const effectiveIp = ipAddress?.trim() || session.ipAddress || null;
     const effectiveMac = session.macAddress || normalizedMac || undefined;
@@ -1121,41 +1115,19 @@ export class SessionService {
       session.sessionToken,
       effectiveMac
     );
+    const previousUsername =
+      !session.macAddress && normalizedMac ? session.sessionToken : null;
 
-    if (!session.macAddress && normalizedMac) {
-      await hotspot.createHotspotUser(
-        hotspotCredentials.username,
-        hotspotCredentials.password,
-        profileName
-      );
-      if (effectiveIp) {
-        await hotspot.disconnectHotspotUser(session.sessionToken);
-        await hotspot.disconnectHotspotUser(hotspotCredentials.username);
-        await hotspot.loginHotspotUser(
-          hotspotCredentials.username,
-          hotspotCredentials.password,
-          effectiveIp,
-          effectiveMac
-        );
-      }
-      await hotspot.removeHotspotUser(session.sessionToken);
-    } else {
-      await hotspot.updateUserProfile(hotspotCredentials.username, profileName);
-      await hotspot.updateActiveUserRateLimit(
-        hotspotCredentials.username,
-        speedLimit
-      );
-
-      if (effectiveIp) {
-        await hotspot.disconnectHotspotUser(hotspotCredentials.username);
-        await hotspot.loginHotspotUser(
-          hotspotCredentials.username,
-          hotspotCredentials.password,
-          effectiveIp,
-          effectiveMac
-        );
-      }
-    }
+    await hotspot.upgradeHotspotSession({
+      profileName,
+      rateLimit: speedLimit,
+      sessionTimeout,
+      username: hotspotCredentials.username,
+      password: hotspotCredentials.password,
+      previousUsername,
+      ipAddress: effectiveIp,
+      macAddress: effectiveMac ?? null,
+    });
 
     let resolvedPhone = phone || (session as any).phone || null;
     let resolvedEmail = email || (session as any).email || null;
