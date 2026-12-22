@@ -319,7 +319,7 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
 
     const hotspotUser = fakeHotspot.users.get("AA:BB:CC:DD:EE:03");
     assert.equal(hotspotUser?.profile, `plan_${planId}`);
-    assert.equal(fakeHotspot.rateLimits.get("AA:BB:CC:DD:EE:03"), "10M/10M");
+    assert.equal(fakeHotspot.profiles.get(`plan_${planId}`)?.rateLimit, "10M/10M");
     const active = await fakeHotspot.getActiveUsers();
     assert.equal(active.length, 1);
     assert.equal(active[0].username, "AA:BB:CC:DD:EE:03");

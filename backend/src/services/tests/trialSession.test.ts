@@ -540,6 +540,69 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
     assert.equal(active[0].macAddress, 'aa:bb:cc:dd:ee:80');
   });
 
+  test('upgradeTrialSession leaves PostgreSQL session untouched when upgradeHotspotSession fails', async () => {
+    fakeHotspot.setOperationError('upgradeHotspotSession', new Error('WireGuard tunnel unreachable'));
+
+    const mockRouter = {
+      id: 'r-1',
+      host: '10.250.0.10',
+      port: 8728,
+      username: 'admin',
+      password: 'pwd',
+      isActive: true,
+    };
+
+    const mockPlan = {
+      id: 'plan-3hours',
+      name: '3 Hours Standard',
+      duration: 3,
+      speedLimit: '5Mbps',
+      price: 50,
+      isActive: true,
+      routerId: 'r-1',
+      router: mockRouter,
+    };
+
+    const mockTrialSession = {
+      id: 'trial-sess-fail',
+      userId: null,
+      planId: null,
+      routerId: 'r-1',
+      macAddress: 'aa:bb:cc:dd:ee:81',
+      ipAddress: '10.5.50.81',
+      sessionToken: 'trial_fail',
+      startTime: new Date(Date.now() - 4 * 60 * 1000),
+      endTime: new Date(Date.now() + 6 * 60 * 1000),
+      status: 'ACTIVE',
+      isTrial: true,
+      router: mockRouter,
+    };
+
+    let updateCalls = 0;
+    const mockPrisma: any = {
+      session: {
+        findUnique: async () => mockTrialSession,
+        update: async () => {
+          updateCalls++;
+          return mockTrialSession;
+        },
+      },
+      plan: {
+        findUnique: async () => mockPlan,
+      },
+      router: {
+        findUnique: async () => mockRouter,
+      },
+    };
+
+    const service = new SessionService(mockPrisma, hotspotFactory);
+    await assert.rejects(
+      () => service.upgradeTrialSession('trial-sess-fail', 'plan-3hours', 'user-1'),
+      /WireGuard tunnel unreachable/
+    );
+    assert.equal(updateCalls, 0);
+  });
+
   test('upgradeTrialSession throws if session is not an active trial', async () => {
     const mockPrisma: any = {
       session: {

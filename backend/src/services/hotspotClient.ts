@@ -115,6 +115,17 @@ export interface ProvisionHotspotSessionInput {
   macAddress?: string | null;
 }
 
+export interface UpgradeHotspotSessionInput {
+  profileName: string;
+  rateLimit: string;
+  sessionTimeout: string;
+  username: string;
+  password: string;
+  previousUsername?: string | null;
+  ipAddress?: string | null;
+  macAddress?: string | null;
+}
+
 export interface HotspotClient {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
@@ -131,6 +142,7 @@ export interface HotspotClient {
   ): Promise<void>;
   disconnectHotspotUser(username: string): Promise<void>;
   provisionHotspotSession(input: ProvisionHotspotSessionInput): Promise<void>;
+  upgradeHotspotSession(input: UpgradeHotspotSessionInput): Promise<void>;
   getActiveUsers(): Promise<UserSession[]>;
   createUserProfile(profileName: string, rateLimit: string, sessionTimeout: string): Promise<void>;
   updateUserProfile(username: string, profile: string): Promise<void>;
@@ -998,6 +1010,46 @@ export class MikrotikHotspot implements HotspotClient {
     return /already logged in/i.test(message);
   }
 
+  private isAlreadyExistsError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    return /already (?:have|exists?)/i.test(message);
+  }
+
+  private async ensureUserProfile(
+    profileName: string,
+    rateLimit: string,
+    sessionTimeout: string
+  ): Promise<void> {
+    try {
+      await this.writeCreateUserProfile(profileName, rateLimit, sessionTimeout);
+    } catch (error) {
+      if (this.isAlreadyExistsError(error)) {
+        return;
+      }
+      throw error;
+    }
+  }
+
+  private async writeRemoveHotspotUserEntry(username: string): Promise<void> {
+    const users = await this.api.write('/ip/hotspot/user/print', [`?name=${username}`]);
+    if (users.length > 0 && users[0]['.id']) {
+      await this.api.write('/ip/hotspot/user/remove', [`=.id=${users[0]['.id']}`]);
+    }
+  }
+
+  private async writeUpdateActiveUserRateLimit(
+    username: string,
+    rateLimit: string
+  ): Promise<void> {
+    const queues = await this.api.write('/queue/simple/print', [`?name=<hotspot-${username}>`]);
+    if (queues.length > 0 && queues[0]['.id']) {
+      await this.api.write('/queue/simple/set', [
+        `=.id=${queues[0]['.id']}`,
+        `=max-limit=${rateLimit}`,
+      ]);
+    }
+  }
+
   private async writeCreateUserProfile(
     profileName: string,
     rateLimit: string,
@@ -1135,6 +1187,35 @@ export class MikrotikHotspot implements HotspotClient {
     }
   }
 
+  async upgradeHotspotSession(input: UpgradeHotspotSessionInput): Promise<void> {
+    try {
+      await this.connect();
+      await this.ensureUserProfile(
+        input.profileName,
+        input.rateLimit,
+        input.sessionTimeout
+      );
+      await this.writeCreateHotspotUser(input.username, input.password, input.profileName);
+      if (input.previousUsername && input.previousUsername !== input.username) {
+        await this.writeDisconnectHotspotUser(input.previousUsername);
+        await this.writeRemoveHotspotUserEntry(input.previousUsername);
+      }
+      if (input.ipAddress) {
+        await this.writeDisconnectHotspotUser(input.username);
+        await this.writeLoginHotspotUser(
+          input.username,
+          input.password,
+          input.ipAddress,
+          input.macAddress ?? undefined
+        );
+      } else {
+        await this.writeUpdateActiveUserRateLimit(input.username, input.rateLimit);
+      }
+    } finally {
+      await this.disconnect();
+    }
+  }
+
   async removeHotspotUser(username: string): Promise<void> {
     try {
       await this.connect();
@@ -1263,6 +1344,7 @@ export type FakeHotspotOperation =
   | 'loginHotspotUser'
   | 'disconnectHotspotUser'
   | 'provisionHotspotSession'
+  | 'upgradeHotspotSession'
   | 'getActiveUsers'
   | 'createUserProfile'
   | 'updateUserProfile'
@@ -1559,6 +1641,54 @@ export class FakeHotspot implements HotspotClient {
         input.ipAddress,
         input.macAddress ?? undefined
       );
+    }
+  }
+
+  async upgradeHotspotSession(input: UpgradeHotspotSessionInput): Promise<void> {
+    this.throwIfOperationFailed('upgradeHotspotSession');
+    await this.connect();
+    try {
+      this.profiles.set(input.profileName, {
+        name: input.profileName,
+        rateLimit: input.rateLimit,
+        sessionTimeout: input.sessionTimeout,
+      });
+      this.users.set(input.username, {
+        username: input.username,
+        password: input.password,
+        profile: input.profileName,
+        disabled: false,
+      });
+      if (input.previousUsername && input.previousUsername !== input.username) {
+        for (const [sessionId, session] of this.activeSessions.entries()) {
+          if (session.username === input.previousUsername) {
+            this.activeSessions.delete(sessionId);
+          }
+        }
+        this.users.delete(input.previousUsername);
+        this.rateLimits.delete(input.previousUsername);
+      }
+      if (input.ipAddress) {
+        for (const [sessionId, session] of this.activeSessions.entries()) {
+          if (session.username === input.username) {
+            this.activeSessions.delete(sessionId);
+          }
+        }
+        const sessionId = `*active-${this.nextActiveSessionId++}`;
+        this.activeSessions.set(sessionId, {
+          sessionId,
+          username: input.username,
+          ipAddress: input.ipAddress,
+          macAddress: input.macAddress ?? '',
+          bytesIn: 0,
+          bytesOut: 0,
+          uptime: '0s',
+        });
+      } else {
+        this.rateLimits.set(input.username, input.rateLimit);
+      }
+    } finally {
+      await this.disconnect();
     }
   }
 
