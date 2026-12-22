@@ -186,7 +186,7 @@ describe("SessionService.terminateSession - MikroTik timeout & resilience", () =
     const fakeHotspot = new FakeHotspot();
     const timeoutErr = new Error("RosException: Timed out after 10 seconds");
     (timeoutErr as any).errno = "SOCKTMOUT";
-    fakeHotspot.setOperationError("removeHotspotUser", timeoutErr);
+    fakeHotspot.setOperationError("revokeHotspotSession", timeoutErr);
     const hotspotFactory: HotspotClientFactory = () => fakeHotspot;
 
     const svc = new SessionService(mockPrisma, hotspotFactory);
@@ -680,7 +680,7 @@ describe("SessionService.cleanupExpiredSessions", () => {
       "plan_1"
     );
     fakeHotspot.setOperationError(
-      "removeHotspotUser",
+      "revokeHotspotSession",
       new Error("Router unreachable")
     );
 
