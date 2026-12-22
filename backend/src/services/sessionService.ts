@@ -4,6 +4,7 @@ import {
   HotspotClientFactory,
   HotspotRouterRecord,
   defaultHotspotClientFactory,
+  formatSessionTimeout,
   toHotspotCredentials,
 } from "./hotspotClient";
 import { prisma as defaultPrisma } from "../database/db";
@@ -538,7 +539,7 @@ export class SessionService {
         sessionToken,
         profileName: `plan_${plan.id}`,
         rateLimit: this.parseSpeedLimit(plan.speedLimit),
-        sessionTimeout: hotspot.formatSessionTimeout(plan.duration),
+        sessionTimeout: formatSessionTimeout(plan.duration),
         macAddress: normalizedMac,
         ipAddress: normalizedIp,
       });
@@ -837,7 +838,7 @@ export class SessionService {
       sessionToken,
       profileName: `plan_${plan.id}`,
       rateLimit: this.parseSpeedLimit(plan.speedLimit),
-      sessionTimeout: hotspot.formatSessionTimeout(plan.duration),
+      sessionTimeout: formatSessionTimeout(plan.duration),
       macAddress: normalizedMac,
       ipAddress: normalizedIp,
     });
@@ -1128,7 +1129,7 @@ export class SessionService {
     );
     const profileName = `plan_${plan.id}`;
     const speedLimit = this.parseSpeedLimit(plan.speedLimit);
-    const sessionTimeout = hotspot.formatSessionTimeout(plan.duration);
+    const sessionTimeout = formatSessionTimeout(plan.duration);
 
     const normalizedMac = normalizeValidMac(macAddress);
     const effectiveIp = ipAddress?.trim() || session.ipAddress || null;
@@ -1332,7 +1333,7 @@ export class SessionService {
               ? {
                   profileName: `plan_${session.plan.id}`,
                   rateLimit: this.parseSpeedLimit(session.plan.speedLimit),
-                  sessionTimeout: hotspot.formatSessionTimeout(
+                  sessionTimeout: formatSessionTimeout(
                     session.plan.duration
                   ),
                 }

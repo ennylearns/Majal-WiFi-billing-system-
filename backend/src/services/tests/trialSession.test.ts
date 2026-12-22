@@ -368,7 +368,12 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
   });
 
   test('upgradeTrialSession transitions active trial in-place to paid plan', async () => {
-    await fakeHotspot.createHotspotUser('AA:BB:CC:DD:EE:FF', '', 'trial_10m');
+    fakeHotspot.users.set('AA:BB:CC:DD:EE:FF', {
+      username: 'AA:BB:CC:DD:EE:FF',
+      password: '',
+      profile: 'trial_10m',
+      disabled: false,
+    });
     fakeHotspot.seedActiveSession({
       sessionId: '*active-1',
       username: 'AA:BB:CC:DD:EE:FF',
@@ -470,7 +475,12 @@ describe('Trial Session Service - Cooldown and Provisioning', () => {
   });
 
   test('upgradeTrialSession disconnects and re-logins active MikroTik session when session has ipAddress', async () => {
-    await fakeHotspot.createHotspotUser('AA:BB:CC:DD:EE:80', '', 'trial_10m');
+    fakeHotspot.users.set('AA:BB:CC:DD:EE:80', {
+      username: 'AA:BB:CC:DD:EE:80',
+      password: '',
+      profile: 'trial_10m',
+      disabled: false,
+    });
     fakeHotspot.seedActiveSession({
       sessionId: '*old-trial-active',
       username: 'AA:BB:CC:DD:EE:80',
