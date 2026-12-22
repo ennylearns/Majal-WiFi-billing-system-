@@ -912,4 +912,50 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
     });
     assert.equal(activeSessions.length, 0);
   });
+
+  test("leaves session macAddress and ipAddress unchanged in PostgreSQL when voucher handover transfer fails", async () => {
+    const voucher = await seedVoucher({ code: "HFL1" });
+
+    const firstRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "HFL1",
+        routerId: router1Id,
+        macAddress: "AA:BB:CC:DD:EE:91",
+        ipAddress: "192.168.88.91",
+        slug: operatorSlug,
+      }),
+    });
+    assert.equal(firstRes.status, 200);
+
+    fakeHotspot.setOperationError(
+      "transferHotspotSession",
+      new Error("WireGuard tunnel unreachable")
+    );
+
+    const handoverRes = await fetch(`${baseUrl}/vouchers/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: "HFL1",
+        routerId: router1Id,
+        macAddress: "AA:BB:CC:DD:EE:92",
+        ipAddress: "192.168.88.92",
+        slug: operatorSlug,
+      }),
+    });
+    assert.equal(handoverRes.status, 500);
+
+    const updatedVoucher = await prisma.voucher.findUnique({
+      where: { id: voucher.id },
+    });
+    const session = await prisma.session.findUnique({
+      where: { id: updatedVoucher!.sessionId! },
+    });
+    assert.equal(session?.macAddress, "aa:bb:cc:dd:ee:91");
+    assert.equal(session?.ipAddress, "192.168.88.91");
+    assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:91"), true);
+    assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:92"), false);
+  });
 });

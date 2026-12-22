@@ -115,6 +115,21 @@ export interface ProvisionHotspotSessionInput {
   macAddress?: string | null;
 }
 
+export interface HotspotProfileConfig {
+  profileName: string;
+  rateLimit: string;
+  sessionTimeout: string;
+}
+
+export interface TransferHotspotSessionInput {
+  previousUsername: string;
+  username: string;
+  password: string;
+  profile?: HotspotProfileConfig | null;
+  ipAddress?: string | null;
+  macAddress?: string | null;
+}
+
 export interface HotspotClient {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
@@ -131,6 +146,7 @@ export interface HotspotClient {
   ): Promise<void>;
   disconnectHotspotUser(username: string): Promise<void>;
   provisionHotspotSession(input: ProvisionHotspotSessionInput): Promise<void>;
+  transferHotspotSession(input: TransferHotspotSessionInput): Promise<void>;
   getActiveUsers(): Promise<UserSession[]>;
   createUserProfile(profileName: string, rateLimit: string, sessionTimeout: string): Promise<void>;
   updateUserProfile(username: string, profile: string): Promise<void>;
@@ -998,6 +1014,19 @@ export class MikrotikHotspot implements HotspotClient {
     return /already logged in/i.test(message);
   }
 
+  private isProfileAlreadyExistsError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    return /already (have|exists)/i.test(message) || /failure:.*already/i.test(message);
+  }
+
+  private async writeRemoveHotspotUser(username: string): Promise<void> {
+    await this.writeDisconnectHotspotUser(username);
+    const users = await this.api.write('/ip/hotspot/user/print', [`?name=${username}`]);
+    if (users.length > 0 && users[0]['.id']) {
+      await this.api.write('/ip/hotspot/user/remove', [`=.id=${users[0]['.id']}`]);
+    }
+  }
+
   private async writeCreateUserProfile(
     profileName: string,
     rateLimit: string,
@@ -1123,6 +1152,39 @@ export class MikrotikHotspot implements HotspotClient {
       }
       await this.writeCreateHotspotUser(input.username, input.password, input.profileName);
       if (input.ipAddress) {
+        await this.writeLoginHotspotUser(
+          input.username,
+          input.password,
+          input.ipAddress,
+          input.macAddress ?? undefined
+        );
+      }
+    } finally {
+      await this.disconnect();
+    }
+  }
+
+  async transferHotspotSession(input: TransferHotspotSessionInput): Promise<void> {
+    try {
+      await this.connect();
+      await this.writeRemoveHotspotUser(input.previousUsername);
+      if (input.profile) {
+        try {
+          await this.writeCreateUserProfile(
+            input.profile.profileName,
+            input.profile.rateLimit,
+            input.profile.sessionTimeout
+          );
+        } catch (error) {
+          if (!this.isProfileAlreadyExistsError(error)) {
+            throw error;
+          }
+        }
+      }
+      const profileName = input.profile?.profileName ?? 'default';
+      await this.writeCreateHotspotUser(input.username, input.password, profileName);
+      if (input.ipAddress) {
+        await this.writeDisconnectHotspotUser(input.username);
         await this.writeLoginHotspotUser(
           input.username,
           input.password,
@@ -1263,6 +1325,7 @@ export type FakeHotspotOperation =
   | 'loginHotspotUser'
   | 'disconnectHotspotUser'
   | 'provisionHotspotSession'
+  | 'transferHotspotSession'
   | 'getActiveUsers'
   | 'createUserProfile'
   | 'updateUserProfile'
@@ -1553,6 +1616,29 @@ export class FakeHotspot implements HotspotClient {
     }
     await this.createHotspotUser(input.username, input.password, input.profileName);
     if (input.ipAddress) {
+      await this.loginHotspotUser(
+        input.username,
+        input.password,
+        input.ipAddress,
+        input.macAddress ?? undefined
+      );
+    }
+  }
+
+  async transferHotspotSession(input: TransferHotspotSessionInput): Promise<void> {
+    this.throwIfOperationFailed('transferHotspotSession');
+    await this.removeHotspotUser(input.previousUsername);
+    if (input.profile) {
+      await this.createUserProfile(
+        input.profile.profileName,
+        input.profile.rateLimit,
+        input.profile.sessionTimeout
+      );
+    }
+    const profileName = input.profile?.profileName ?? 'default';
+    await this.createHotspotUser(input.username, input.password, profileName);
+    if (input.ipAddress) {
+      await this.disconnectHotspotUser(input.username);
       await this.loginHotspotUser(
         input.username,
         input.password,

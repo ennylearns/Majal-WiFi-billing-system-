@@ -273,6 +273,214 @@ describe('MikrotikHotspot - Credentials & Transport Contract', () => {
     ]);
   });
 
+  test('transferHotspotSession evicts previous user before profile/user upsert and login in one connection', async () => {
+    const transport = new FakeRouterOSTransport();
+    const origWrite = transport.write.bind(transport);
+    transport.write = async (command: string, params?: string[]) => {
+      transport.commands.push({ command, params });
+      if (command === '/ip/hotspot/active/print' && params?.[0] === '?user=AA:BB:CC:DD:EE:10') {
+        return [{ '.id': '*ACT_OLD', user: 'AA:BB:CC:DD:EE:10' }];
+      }
+      if (command === '/ip/hotspot/user/print' && params?.[0] === '?name=AA:BB:CC:DD:EE:10') {
+        return [{ '.id': '*USR_OLD', name: 'AA:BB:CC:DD:EE:10' }];
+      }
+      if (command === '/ip/hotspot/active/print' && params?.[0] === '?user=AA:BB:CC:DD:EE:20') {
+        return [{ '.id': '*ACT_STALE', user: 'AA:BB:CC:DD:EE:20' }];
+      }
+      if (command === '/ip/hotspot/user/print' && params?.[0] === '?name=AA:BB:CC:DD:EE:20') {
+        return [];
+      }
+      return origWrite(command, params);
+    };
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.transferHotspotSession({
+      previousUsername: 'AA:BB:CC:DD:EE:10',
+      username: 'AA:BB:CC:DD:EE:20',
+      password: '',
+      profile: {
+        profileName: 'plan_1h',
+        rateLimit: '10M/10M',
+        sessionTimeout: '3600s',
+      },
+      ipAddress: '10.5.50.20',
+      macAddress: 'aa:bb:cc:dd:ee:20',
+    });
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.deepEqual(
+      transport.commands.filter((c, i, arr) => {
+        if (i === 0) return true;
+        return arr[i - 1].command !== c.command || JSON.stringify(arr[i - 1].params) !== JSON.stringify(c.params);
+      }),
+      [
+        { command: '/ip/hotspot/active/print', params: ['?user=AA:BB:CC:DD:EE:10'] },
+        { command: '/ip/hotspot/active/remove', params: ['=.id=*ACT_OLD'] },
+        { command: '/ip/hotspot/user/print', params: ['?name=AA:BB:CC:DD:EE:10'] },
+        { command: '/ip/hotspot/user/remove', params: ['=.id=*USR_OLD'] },
+        {
+          command: '/ip/hotspot/user/profile/add',
+          params: [
+            '=name=plan_1h',
+            '=rate-limit=10M/10M',
+            '=session-timeout=3600s',
+            '=shared-users=1',
+            '=status-autorefresh=1m',
+          ],
+        },
+        { command: '/ip/hotspot/user/print', params: ['?name=AA:BB:CC:DD:EE:20'] },
+        {
+          command: '/ip/hotspot/user/add',
+          params: ['=name=AA:BB:CC:DD:EE:20', '=password=', '=profile=plan_1h', '=disabled=no'],
+        },
+        { command: '/ip/hotspot/active/print', params: ['?user=AA:BB:CC:DD:EE:20'] },
+        { command: '/ip/hotspot/active/remove', params: ['=.id=*ACT_STALE'] },
+        {
+          command: '/ip/hotspot/active/login',
+          params: [
+            '=user=AA:BB:CC:DD:EE:20',
+            '=password=',
+            '=ip=10.5.50.20',
+            '=mac-address=aa:bb:cc:dd:ee:20',
+          ],
+        },
+      ]
+    );
+  });
+
+  test('transferHotspotSession skips profile upsert when profile is omitted and uses default profile', async () => {
+    const transport = new FakeRouterOSTransport();
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.transferHotspotSession({
+      previousUsername: 'tok_legacy',
+      username: 'AA:BB:CC:DD:EE:30',
+      password: '',
+      ipAddress: '10.5.50.30',
+      macAddress: 'aa:bb:cc:dd:ee:30',
+    });
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.equal(
+      transport.commands.some((c) => c.command === '/ip/hotspot/user/profile/add'),
+      false
+    );
+    assert.deepEqual(transport.commands, [
+      { command: '/ip/hotspot/active/print', params: ['?user=tok_legacy'] },
+      { command: '/ip/hotspot/user/print', params: ['?name=tok_legacy'] },
+      { command: '/ip/hotspot/user/print', params: ['?name=AA:BB:CC:DD:EE:30'] },
+      {
+        command: '/ip/hotspot/user/add',
+        params: ['=name=AA:BB:CC:DD:EE:30', '=password=', '=profile=default', '=disabled=no'],
+      },
+      { command: '/ip/hotspot/active/print', params: ['?user=AA:BB:CC:DD:EE:30'] },
+      {
+        command: '/ip/hotspot/active/login',
+        params: [
+          '=user=AA:BB:CC:DD:EE:30',
+          '=password=',
+          '=ip=10.5.50.30',
+          '=mac-address=aa:bb:cc:dd:ee:30',
+        ],
+      },
+    ]);
+  });
+
+  test('transferHotspotSession treats existing profile and already logged in errors as no-ops', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.write = async (command: string, params?: string[]) => {
+      transport.commands.push({ command, params });
+      if (command === '/ip/hotspot/user/profile/add') {
+        throw new Error('failure: already have user profile with this name');
+      }
+      if (command === '/ip/hotspot/active/login') {
+        throw new Error('user AA:BB:CC:DD:EE:40 already logged in');
+      }
+      return [];
+    };
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.transferHotspotSession({
+      previousUsername: 'AA:BB:CC:DD:EE:10',
+      username: 'AA:BB:CC:DD:EE:40',
+      password: '',
+      profile: {
+        profileName: 'plan_1h',
+        rateLimit: '10M/10M',
+        sessionTimeout: '3600s',
+      },
+      ipAddress: '10.5.50.40',
+      macAddress: 'aa:bb:cc:dd:ee:40',
+    });
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.equal(
+      transport.commands.some((c) => c.command === '/ip/hotspot/user/add'),
+      true
+    );
+    assert.equal(
+      transport.commands.some((c) => c.command === '/ip/hotspot/active/login'),
+      true
+    );
+  });
+
+  test('transferHotspotSession propagates unexpected RouterOS errors and closes connection in finally', async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.write = async (command: string, params?: string[]) => {
+      transport.commands.push({ command, params });
+      if (command === '/ip/hotspot/user/profile/add') {
+        throw new Error('invalid rate-limit syntax');
+      }
+      return [];
+    };
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await assert.rejects(
+      () =>
+        client.transferHotspotSession({
+          previousUsername: 'AA:BB:CC:DD:EE:10',
+          username: 'AA:BB:CC:DD:EE:50',
+          password: '',
+          profile: {
+            profileName: 'plan_bad',
+            rateLimit: 'BAD',
+            sessionTimeout: '3600s',
+          },
+          ipAddress: '10.5.50.50',
+          macAddress: 'aa:bb:cc:dd:ee:50',
+        }),
+      /invalid rate-limit syntax/
+    );
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+
+    const transportLoginErr = new FakeRouterOSTransport();
+    transportLoginErr.write = async (command: string, params?: string[]) => {
+      transportLoginErr.commands.push({ command, params });
+      if (command === '/ip/hotspot/active/login') {
+        throw new Error('router connection reset');
+      }
+      return [];
+    };
+    const clientLoginErr = new MikrotikHotspot(credentials, transportLoginErr);
+    await assert.rejects(
+      () =>
+        clientLoginErr.transferHotspotSession({
+          previousUsername: 'AA:BB:CC:DD:EE:10',
+          username: 'AA:BB:CC:DD:EE:51',
+          password: '',
+          ipAddress: '10.5.50.51',
+          macAddress: 'aa:bb:cc:dd:ee:51',
+        }),
+      /router connection reset/
+    );
+    assert.equal(transportLoginErr.connectCalls, 1);
+    assert.equal(transportLoginErr.closeCalls, 1);
+  });
+
   test('getActiveUsers maps RouterOS active records and returns empty array on error', async () => {
     const transport = new FakeRouterOSTransport();
     transport.responses.set('/ip/hotspot/active/print', [
@@ -1099,5 +1307,77 @@ describe('FakeHotspot - MAC Login & Upsert Contract', () => {
       profile: 'plan_1h',
       disabled: false,
     });
+  });
+
+  test('transferHotspotSession evicts previous user and active session and provisions replacement user', async () => {
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.createHotspotUser('AA:BB:CC:DD:EE:10', '', 'plan_1h');
+    await fakeHotspot.loginHotspotUser('AA:BB:CC:DD:EE:10', '', '10.5.50.10', 'aa:bb:cc:dd:ee:10');
+
+    await fakeHotspot.transferHotspotSession({
+      previousUsername: 'AA:BB:CC:DD:EE:10',
+      username: 'AA:BB:CC:DD:EE:20',
+      password: '',
+      profile: {
+        profileName: 'plan_2h',
+        rateLimit: '15M/15M',
+        sessionTimeout: '7200s',
+      },
+      ipAddress: '10.5.50.20',
+      macAddress: 'aa:bb:cc:dd:ee:20',
+    });
+
+    assert.equal(fakeHotspot.users.has('AA:BB:CC:DD:EE:10'), false);
+    assert.deepEqual(fakeHotspot.users.get('AA:BB:CC:DD:EE:20'), {
+      username: 'AA:BB:CC:DD:EE:20',
+      password: '',
+      profile: 'plan_2h',
+      disabled: false,
+    });
+    assert.deepEqual(fakeHotspot.profiles.get('plan_2h'), {
+      name: 'plan_2h',
+      rateLimit: '15M/15M',
+      sessionTimeout: '7200s',
+    });
+    const active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].username, 'AA:BB:CC:DD:EE:20');
+    assert.equal(active[0].ipAddress, '10.5.50.20');
+  });
+
+  test('transferHotspotSession handles planless transfer with default profile and propagates configured errors', async () => {
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.createHotspotUser('tok_planless', 'tok_planless', 'default');
+    await fakeHotspot.loginHotspotUser('tok_planless', 'tok_planless', '10.5.50.11');
+
+    await fakeHotspot.transferHotspotSession({
+      previousUsername: 'tok_planless',
+      username: 'AA:BB:CC:DD:EE:21',
+      password: '',
+      ipAddress: '10.5.50.21',
+      macAddress: 'aa:bb:cc:dd:ee:21',
+    });
+
+    assert.equal(fakeHotspot.users.has('tok_planless'), false);
+    assert.deepEqual(fakeHotspot.users.get('AA:BB:CC:DD:EE:21'), {
+      username: 'AA:BB:CC:DD:EE:21',
+      password: '',
+      profile: 'default',
+      disabled: false,
+    });
+    assert.equal(fakeHotspot.profiles.size, 0);
+
+    fakeHotspot.setOperationError('transferHotspotSession', new Error('Tunnel down'));
+    await assert.rejects(
+      () =>
+        fakeHotspot.transferHotspotSession({
+          previousUsername: 'AA:BB:CC:DD:EE:21',
+          username: 'AA:BB:CC:DD:EE:22',
+          password: '',
+          ipAddress: '10.5.50.22',
+          macAddress: 'aa:bb:cc:dd:ee:22',
+        }),
+      /Tunnel down/
+    );
   });
 });
