@@ -10,6 +10,7 @@ import type {
   VouchersAdminClipboard,
   VouchersAdminModule,
   VouchersAdminNotifier,
+  VouchersAdminSnapshot,
   VouchersAdminTransport,
 } from '../modules/vouchers-admin'
 
@@ -21,10 +22,15 @@ export interface UseVouchersAdminOptions {
   operatorSlug?: string
 }
 
-export function useVouchersAdmin(options?: UseVouchersAdminOptions) {
+export type UseVouchersAdminResult = VouchersAdminSnapshot &
+  Omit<VouchersAdminModule, 'getSnapshot' | 'subscribe' | 'dispose'>
+
+export function useVouchersAdmin(
+  options?: UseVouchersAdminOptions
+): UseVouchersAdminResult {
   const { httpClient } = useRuntime()
 
-  const createDefaultModule = () =>
+  const createDefaultModule = (): VouchersAdminModule =>
     createVouchersAdminModule({
       transport: options?.transport ?? createHttpVouchersAdminTransport(httpClient),
       clipboard: options?.clipboard ?? createBrowserClipboard(),

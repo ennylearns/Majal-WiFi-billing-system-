@@ -836,4 +836,17 @@ describe('vouchersAdminModule', () => {
     expect(module.getSnapshot().printStudioState).toBeNull()
     expect(notices.at(-1)).toEqual({ level: 'error', message: 'Batch fetch failed' })
   })
+
+  it('loads successfully when getOnboardingStatus is omitted from transport', async () => {
+    const { module, notices } = createHarness({ getOnboardingStatus: undefined })
+
+    await module.loadInitial()
+
+    const snap = module.getSnapshot()
+    expect(snap.loading).toBe(false)
+    expect(snap.errorMessage).toBeNull()
+    expect(snap.resolvedOperatorSlug).toBeUndefined()
+    expect(snap.vouchers).toHaveLength(1)
+    expect(notices).toEqual([])
+  })
 })

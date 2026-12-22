@@ -57,7 +57,7 @@ export interface VouchersAdminTransport {
   ): Promise<DeleteUnusedBatchVouchersResponse>
   getPlans(): Promise<Plan[]>
   getRouters(): Promise<Router[]>
-  getOnboardingStatus(): Promise<OnboardingStatus>
+  getOnboardingStatus?: () => Promise<OnboardingStatus>
 }
 
 export interface VouchersAdminClipboard {

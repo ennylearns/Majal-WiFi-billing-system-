@@ -1,6 +1,7 @@
 export { createBrowserClipboard, createToastNotifier } from './browserAdapters'
 export type { BrowserClipboardOptions, ToastApi } from './browserAdapters'
 export { createHttpVouchersAdminTransport } from './httpTransport'
+export { buildBulkShareMessage, buildShareMessage } from './shareFormatting'
 export { createVouchersAdminModule } from './vouchersAdminModule'
 export type { VouchersAdminModuleDeps } from './vouchersAdminModule'
 export type {

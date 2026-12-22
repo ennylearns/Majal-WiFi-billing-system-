@@ -265,7 +265,7 @@ describe('createHttpVouchersAdminTransport', () => {
       headers: { Authorization: 'Bearer admin-jwt' },
     })
 
-    await expect(transport.getOnboardingStatus()).resolves.toEqual(sampleOnboarding)
+    await expect(transport.getOnboardingStatus?.()).resolves.toEqual(sampleOnboarding)
     expect(requests[8]).toMatchObject({
       method: 'GET',
       url: '/admin/onboarding',
@@ -339,7 +339,7 @@ describe('createHttpVouchersAdminTransport', () => {
       status: 500,
       message: 'Failed to load routers',
     })
-    await expect(transport.getOnboardingStatus()).rejects.toMatchObject({
+    await expect(transport.getOnboardingStatus?.()).rejects.toMatchObject({
       status: 500,
       message: 'Failed to load onboarding status',
     })

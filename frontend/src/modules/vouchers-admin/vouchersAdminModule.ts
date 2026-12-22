@@ -1,8 +1,10 @@
 import { getErrorMessage } from '../http'
+import { buildBulkShareMessage, buildShareMessage } from './shareFormatting'
 import type {
   GenerateVoucherBatchPayload,
   Voucher,
   VoucherBatch,
+  VoucherListResponse,
   VoucherSummaryKPIs,
 } from '../../types'
 import type {
@@ -79,38 +81,15 @@ function buildQueryParams(snapshot: VouchersAdminSnapshot): VoucherListQueryPara
   return Object.keys(params).length > 0 ? params : undefined
 }
 
-function buildShareMessage(
-  planName: string,
-  routerName: string,
-  vouchers: Voucher[]
-): string {
-  const header =
-    vouchers.length === 1
-      ? `WiFi Voucher (${planName} · ${routerName}):`
-      : `WiFi Vouchers (${planName} · ${routerName}, ${vouchers.length} codes):`
-  const codes = vouchers.map((v) => v.code).join('\n')
-  return `${header}\n${codes}`
-}
-
-function buildBulkShareMessage(vouchers: Voucher[]): string {
-  if (vouchers.length === 0) {
-    return ''
+function toVouchersSnapshotPatch(
+  vouchersRes: VoucherListResponse
+): Partial<VouchersAdminSnapshot> {
+  return {
+    vouchers: vouchersRes.vouchers,
+    pagination: vouchersRes.pagination ?? EMPTY_PAGINATION,
+    summary: vouchersRes.summary ?? EMPTY_SUMMARY,
+    stockByPlan: vouchersRes.stockByPlan ?? [],
   }
-  const firstPlan = vouchers[0].plan?.name ?? 'WiFi'
-  const firstRouter = vouchers[0].router?.name ?? 'Hotspot'
-  const allSame = vouchers.every(
-    (v) =>
-      (v.plan?.name ?? 'WiFi') === firstPlan &&
-      (v.router?.name ?? 'Hotspot') === firstRouter
-  )
-  if (allSame) {
-    return buildShareMessage(firstPlan, firstRouter, vouchers)
-  }
-  const lines = vouchers.map(
-    (v) =>
-      `${v.code} (${v.plan?.name ?? 'WiFi'}${v.router?.name ? ` · ${v.router.name}` : ''})`
-  )
-  return `WiFi Vouchers (${vouchers.length} codes):\n${lines.join('\n')}`
 }
 
 export function createVouchersAdminModule(
@@ -157,7 +136,7 @@ export function createVouchersAdminModule(
   let disposed = false
   let latestVouchersRequestId = 0
 
-  function commit(patch: Partial<VouchersAdminSnapshot>) {
+  function commit(patch: Partial<VouchersAdminSnapshot>): void {
     if (disposed) {
       return
     }
@@ -213,7 +192,9 @@ export function createVouchersAdminModule(
           deps.transport.getVoucherBatches(),
           deps.transport.getPlans(),
           deps.transport.getRouters(),
-          deps.transport.getOnboardingStatus().catch(() => null),
+          deps.transport.getOnboardingStatus
+            ? deps.transport.getOnboardingStatus().catch(() => null)
+            : Promise.resolve(null),
         ])
 
       if (disposed) {
@@ -234,10 +215,7 @@ export function createVouchersAdminModule(
       }
 
       if (requestId === latestVouchersRequestId) {
-        patch.vouchers = vouchersRes.vouchers
-        patch.pagination = vouchersRes.pagination ?? EMPTY_PAGINATION
-        patch.summary = vouchersRes.summary ?? EMPTY_SUMMARY
-        patch.stockByPlan = vouchersRes.stockByPlan ?? []
+        Object.assign(patch, toVouchersSnapshotPatch(vouchersRes))
       }
 
       commit(patch)
@@ -267,10 +245,7 @@ export function createVouchersAdminModule(
         return
       }
       commit({
-        vouchers: vouchersRes.vouchers,
-        pagination: vouchersRes.pagination ?? EMPTY_PAGINATION,
-        summary: vouchersRes.summary ?? EMPTY_SUMMARY,
-        stockByPlan: vouchersRes.stockByPlan ?? [],
+        ...toVouchersSnapshotPatch(vouchersRes),
         errorMessage: null,
       })
     } catch (error: unknown) {
@@ -303,10 +278,7 @@ export function createVouchersAdminModule(
         refreshing: false,
       }
       if (requestId === latestVouchersRequestId) {
-        patch.vouchers = vouchersRes.vouchers
-        patch.pagination = vouchersRes.pagination ?? EMPTY_PAGINATION
-        patch.summary = vouchersRes.summary ?? EMPTY_SUMMARY
-        patch.stockByPlan = vouchersRes.stockByPlan ?? []
+        Object.assign(patch, toVouchersSnapshotPatch(vouchersRes))
       }
       commit(patch)
     } catch (error: unknown) {
@@ -333,6 +305,57 @@ export function createVouchersAdminModule(
         deps.notifier({ level: 'error', message: 'Clipboard access unavailable' })
       }
     }
+  }
+
+  async function executeSingleDelete(voucher: Voucher): Promise<void> {
+    await deps.transport.deleteVoucher(voucher.id)
+    if (disposed) {
+      return
+    }
+    commit({
+      selectedIds: snapshot.selectedIds.filter((id) => id !== voucher.id),
+      confirmDelete: null,
+      deleting: false,
+    })
+    deps.notifier({
+      level: 'success',
+      message: `Deleted voucher ${voucher.code}`,
+    })
+  }
+
+  async function executeBulkDelete(vouchers: Voucher[]): Promise<void> {
+    const ids = vouchers.map((v) => v.id)
+    const result = await deps.transport.bulkDeleteVouchers(ids)
+    if (disposed) {
+      return
+    }
+    commit({
+      selectedIds: [],
+      confirmDelete: null,
+      deleting: false,
+    })
+    deps.notifier({
+      level: 'success',
+      message: `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? '' : 's'}`,
+    })
+  }
+
+  async function executeBatchDelete(batch: VoucherBatch): Promise<void> {
+    const result = await deps.transport.deleteUnusedBatchVouchers(batch.id)
+    if (disposed) {
+      return
+    }
+    const shouldClearBatchFilter =
+      snapshot.batchFilterId === batch.id && result.batchDeleted
+    commit({
+      ...(shouldClearBatchFilter ? { batchFilterId: null } : {}),
+      confirmDelete: null,
+      deleting: false,
+    })
+    deps.notifier({
+      level: 'success',
+      message: `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? '' : 's'}`,
+    })
   }
 
   return {
@@ -562,54 +585,11 @@ export function createVouchersAdminModule(
       commit({ deleting: true })
       try {
         if (target.kind === 'single') {
-          await deps.transport.deleteVoucher(target.voucher.id)
-          if (disposed) {
-            return
-          }
-          commit({
-            selectedIds: snapshot.selectedIds.filter(
-              (id) => id !== target.voucher.id
-            ),
-            confirmDelete: null,
-            deleting: false,
-          })
-          deps.notifier({
-            level: 'success',
-            message: `Deleted voucher ${target.voucher.code}`,
-          })
+          await executeSingleDelete(target.voucher)
         } else if (target.kind === 'bulk') {
-          const ids = target.vouchers.map((v) => v.id)
-          const result = await deps.transport.bulkDeleteVouchers(ids)
-          if (disposed) {
-            return
-          }
-          commit({
-            selectedIds: [],
-            confirmDelete: null,
-            deleting: false,
-          })
-          deps.notifier({
-            level: 'success',
-            message: `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? '' : 's'}`,
-          })
+          await executeBulkDelete(target.vouchers)
         } else {
-          const result = await deps.transport.deleteUnusedBatchVouchers(
-            target.batch.id
-          )
-          if (disposed) {
-            return
-          }
-          const shouldClearBatchFilter =
-            snapshot.batchFilterId === target.batch.id && result.batchDeleted
-          commit({
-            ...(shouldClearBatchFilter ? { batchFilterId: null } : {}),
-            confirmDelete: null,
-            deleting: false,
-          })
-          deps.notifier({
-            level: 'success',
-            message: `Deleted ${result.deletedCount} unused voucher${result.deletedCount === 1 ? '' : 's'}`,
-          })
+          await executeBatchDelete(target.batch)
         }
         await refreshVouchersAndBatches()
       } catch (error: unknown) {
