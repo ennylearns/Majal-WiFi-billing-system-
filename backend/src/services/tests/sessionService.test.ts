@@ -91,6 +91,15 @@ describe("SessionService speed-limit parsing via public Session & Free Trial flo
       routerId: router.id,
       macAddress: "aa:bb:cc:dd:ee:01",
     });
+    fakeHotspot.seedActiveSession({
+      sessionId: "*active-trial-speed-1",
+      username: "AA:BB:CC:DD:EE:01",
+      ipAddress: "10.5.50.11",
+      macAddress: "aa:bb:cc:dd:ee:01",
+      bytesIn: 0,
+      bytesOut: 0,
+      uptime: "1m",
+    });
 
     await svc.upgradeTrialSession(trial.session.id, plan.id, "user-speed-1");
 
@@ -1266,6 +1275,15 @@ describe("SessionService - fulfillment, token generation, and MAC persistence", 
       password: "",
       profile: "trial_10m",
       disabled: false,
+    });
+    fakeHotspot.seedActiveSession({
+      sessionId: "*active-trial-mac-1",
+      username: "11:22:33:44:55:66",
+      ipAddress: "10.5.50.66",
+      macAddress: "11:22:33:44:55:66",
+      bytesIn: 0,
+      bytesOut: 0,
+      uptime: "2m",
     });
     const trialByMac = await mockPrisma.session.create({
       data: {

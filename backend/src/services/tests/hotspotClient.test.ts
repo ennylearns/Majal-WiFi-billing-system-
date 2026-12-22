@@ -513,7 +513,7 @@ describe("MikrotikHotspot - Credentials & Transport Contract", () => {
     ]);
   });
 
-  test("transferHotspotSession evicts previous user before profile/user upsert and login in one connection", async () => {
+  test("transferHotspotSession upserts profile and replacement user before evicting previous user and logging in", async () => {
     const transport = new FakeRouterOSTransport();
     const origWrite = transport.write.bind(transport);
     transport.write = async (command: string, params?: string[]) => {
@@ -571,16 +571,6 @@ describe("MikrotikHotspot - Credentials & Transport Contract", () => {
       }),
       [
         {
-          command: "/ip/hotspot/active/print",
-          params: ["?user=AA:BB:CC:DD:EE:10"],
-        },
-        { command: "/ip/hotspot/active/remove", params: ["=.id=*ACT_OLD"] },
-        {
-          command: "/ip/hotspot/user/print",
-          params: ["?name=AA:BB:CC:DD:EE:10"],
-        },
-        { command: "/ip/hotspot/user/remove", params: ["=.id=*USR_OLD"] },
-        {
           command: "/ip/hotspot/user/profile/add",
           params: [
             "=name=plan_1h",
@@ -603,6 +593,16 @@ describe("MikrotikHotspot - Credentials & Transport Contract", () => {
             "=disabled=no",
           ],
         },
+        {
+          command: "/ip/hotspot/active/print",
+          params: ["?user=AA:BB:CC:DD:EE:10"],
+        },
+        { command: "/ip/hotspot/active/remove", params: ["=.id=*ACT_OLD"] },
+        {
+          command: "/ip/hotspot/user/print",
+          params: ["?name=AA:BB:CC:DD:EE:10"],
+        },
+        { command: "/ip/hotspot/user/remove", params: ["=.id=*USR_OLD"] },
         {
           command: "/ip/hotspot/active/print",
           params: ["?user=AA:BB:CC:DD:EE:20"],
@@ -642,8 +642,6 @@ describe("MikrotikHotspot - Credentials & Transport Contract", () => {
       false
     );
     assert.deepEqual(transport.commands, [
-      { command: "/ip/hotspot/active/print", params: ["?user=tok_legacy"] },
-      { command: "/ip/hotspot/user/print", params: ["?name=tok_legacy"] },
       {
         command: "/ip/hotspot/user/print",
         params: ["?name=AA:BB:CC:DD:EE:30"],
@@ -657,6 +655,8 @@ describe("MikrotikHotspot - Credentials & Transport Contract", () => {
           "=disabled=no",
         ],
       },
+      { command: "/ip/hotspot/active/print", params: ["?user=tok_legacy"] },
+      { command: "/ip/hotspot/user/print", params: ["?name=tok_legacy"] },
       {
         command: "/ip/hotspot/active/print",
         params: ["?user=AA:BB:CC:DD:EE:30"],
@@ -671,6 +671,115 @@ describe("MikrotikHotspot - Credentials & Transport Contract", () => {
         ],
       },
     ]);
+  });
+
+  test("transferHotspotSession does not evict previousUsername when profile creation fails", async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.write = async (command: string, params?: string[]) => {
+      transport.commands.push({ command, params });
+      if (command === "/ip/hotspot/user/profile/add") {
+        throw new Error("failure: invalid rate-limit");
+      }
+      return [];
+    };
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await assert.rejects(
+      () =>
+        client.transferHotspotSession({
+          previousUsername: "AA:BB:CC:DD:EE:10",
+          username: "AA:BB:CC:DD:EE:20",
+          password: "",
+          profile: {
+            profileName: "plan_bad",
+            rateLimit: "bad",
+            sessionTimeout: "3600s",
+          },
+          ipAddress: "10.5.50.20",
+        }),
+      /invalid rate-limit/
+    );
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.equal(
+      transport.commands.some(
+        (c) =>
+          c.command === "/ip/hotspot/active/print" &&
+          c.params?.[0] === "?user=AA:BB:CC:DD:EE:10"
+      ),
+      false
+    );
+    assert.equal(
+      transport.commands.some(
+        (c) =>
+          c.command === "/ip/hotspot/user/print" &&
+          c.params?.[0] === "?name=AA:BB:CC:DD:EE:10"
+      ),
+      false
+    );
+  });
+
+  test("isAlreadyExistsError propagates unrelated failure messages containing already and ignores plain object already exists", async () => {
+    const unrelatedMessages = [
+      "failure: cannot modify profile: already in use",
+      "failure: max limit already reached",
+    ];
+    for (const message of unrelatedMessages) {
+      const transport = new FakeRouterOSTransport();
+      transport.write = async (command: string, params?: string[]) => {
+        transport.commands.push({ command, params });
+        if (command === "/ip/hotspot/user/profile/add") {
+          throw new Error(message);
+        }
+        return [];
+      };
+      const client = new MikrotikHotspot(credentials, transport);
+      await assert.rejects(
+        () =>
+          client.provisionHotspotSession({
+            profileName: "plan_test",
+            rateLimit: "5M/5M",
+            sessionTimeout: "3600s",
+            username: "AA:BB:CC:DD:EE:99",
+            password: "",
+            ipAddress: "10.5.50.99",
+          }),
+        new RegExp(message)
+      );
+      assert.equal(transport.closeCalls, 1);
+    }
+
+    const plainObjectTransport = new FakeRouterOSTransport();
+    plainObjectTransport.write = async (command: string, params?: string[]) => {
+      plainObjectTransport.commands.push({ command, params });
+      if (command === "/ip/hotspot/user/profile/add") {
+        throw { message: "failure: item already exists" };
+      }
+      return [];
+    };
+    const plainObjectClient = new MikrotikHotspot(
+      credentials,
+      plainObjectTransport
+    );
+    await assert.doesNotReject(() =>
+      plainObjectClient.provisionHotspotSession({
+        profileName: "plan_existing",
+        rateLimit: "5M/5M",
+        sessionTimeout: "3600s",
+        username: "AA:BB:CC:DD:EE:99",
+        password: "",
+        ipAddress: "10.5.50.99",
+      })
+    );
+    assert.equal(plainObjectTransport.connectCalls, 1);
+    assert.equal(plainObjectTransport.closeCalls, 1);
+    assert.equal(
+      plainObjectTransport.commands.some(
+        (c) => c.command === "/ip/hotspot/active/login"
+      ),
+      true
+    );
   });
 
   test("upgradeHotspotSession without ipAddress updates active simple queue in place on a single connection", async () => {
@@ -2100,8 +2209,8 @@ describe("FakeHotspot - MAC Login & Upsert Contract", () => {
       macAddress: "aa:bb:cc:dd:ee:70",
     });
 
-    assert.equal(fakeHotspot.connectCount, 0);
-    assert.equal(fakeHotspot.disconnectCount, 0);
+    assert.equal(fakeHotspot.connectCount, 1);
+    assert.equal(fakeHotspot.disconnectCount, 1);
     assert.equal(fakeHotspot.users.has("legacy_tok"), false);
     assert.deepEqual(fakeHotspot.profiles.get("plan_1h"), {
       name: "plan_1h",
@@ -2128,8 +2237,8 @@ describe("FakeHotspot - MAC Login & Upsert Contract", () => {
       password: "",
     });
 
-    assert.equal(fakeHotspot.connectCount, 0);
-    assert.equal(fakeHotspot.disconnectCount, 0);
+    assert.equal(fakeHotspot.connectCount, 2);
+    assert.equal(fakeHotspot.disconnectCount, 2);
     assert.equal(fakeHotspot.rateLimits.get("AA:BB:CC:DD:EE:70"), "20M/20M");
     assert.equal(
       fakeHotspot.users.get("AA:BB:CC:DD:EE:70")?.profile,
@@ -2338,5 +2447,144 @@ describe("FakeHotspot - MAC Login & Upsert Contract", () => {
       () => fakeHotspot.revokeHotspotSession("AA:BB:CC:DD:EE:20"),
       /revoke failed/
     );
+  });
+
+  test("FakeHotspot enforces connect/disconnect lifecycle and setConnectError across all 5 deepened transitions", async () => {
+    const okFake = new FakeHotspot();
+    await okFake.provisionHotspotSession({
+      profileName: "p1",
+      rateLimit: "5M/5M",
+      sessionTimeout: "3600s",
+      username: "u1",
+      password: "",
+      ipAddress: "10.5.50.1",
+    });
+    assert.equal(okFake.connectCount, 1);
+    assert.equal(okFake.disconnectCount, 1);
+    assert.equal(okFake.connected, false);
+
+    okFake.reset();
+    okFake.setConnectError(new Error("dial tcp timeout"));
+
+    const calls: Array<() => Promise<void>> = [
+      () =>
+        okFake.provisionHotspotSession({
+          profileName: "p1",
+          rateLimit: "5M/5M",
+          sessionTimeout: "3600s",
+          username: "u1",
+          password: "",
+        }),
+      () =>
+        okFake.upgradeHotspotSession({
+          profileName: "p1",
+          rateLimit: "5M/5M",
+          sessionTimeout: "3600s",
+          username: "u1",
+          password: "",
+        }),
+      () =>
+        okFake.transferHotspotSession({
+          previousUsername: "u0",
+          username: "u1",
+          password: "",
+        }),
+      () =>
+        okFake.reconnectHotspotSession({
+          username: "u1",
+          password: "",
+          ipAddress: "10.5.50.2",
+        }),
+      () => okFake.revokeHotspotSession("u1"),
+    ];
+
+    for (const call of calls) {
+      await assert.rejects(call, /dial tcp timeout/);
+    }
+    assert.equal(okFake.connectCount, 5);
+    assert.equal(okFake.disconnectCount, 0);
+  });
+
+  test("FakeHotspot does not overwrite existing profile on subsequent transitions", async () => {
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.provisionHotspotSession({
+      profileName: "plan_shared",
+      rateLimit: "5M/5M",
+      sessionTimeout: "3600s",
+      username: "u1",
+      password: "",
+    });
+    await fakeHotspot.upgradeHotspotSession({
+      profileName: "plan_shared",
+      rateLimit: "50M/50M",
+      sessionTimeout: "9999s",
+      username: "u1",
+      password: "",
+    });
+    await fakeHotspot.transferHotspotSession({
+      previousUsername: "u1",
+      username: "u2",
+      password: "",
+      profile: {
+        profileName: "plan_shared",
+        rateLimit: "100M/100M",
+        sessionTimeout: "1234s",
+      },
+    });
+    assert.deepEqual(fakeHotspot.profiles.get("plan_shared"), {
+      name: "plan_shared",
+      rateLimit: "5M/5M",
+      sessionTimeout: "3600s",
+    });
+  });
+
+  test("FakeHotspot no-IP upgradeHotspotSession sets rateLimits only when user has an active session", async () => {
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.upgradeHotspotSession({
+      profileName: "plan_10m",
+      rateLimit: "10M/10M",
+      sessionTimeout: "3600s",
+      username: "offline_user",
+      password: "",
+    });
+    assert.equal(fakeHotspot.rateLimits.has("offline_user"), false);
+
+    fakeHotspot.seedActiveSession({
+      sessionId: "*active-online",
+      username: "online_user",
+      ipAddress: "10.5.50.42",
+      macAddress: "aa:bb:cc:dd:ee:42",
+      bytesIn: 0,
+      bytesOut: 0,
+      uptime: "1m",
+    });
+    await fakeHotspot.upgradeHotspotSession({
+      profileName: "plan_20m",
+      rateLimit: "20M/20M",
+      sessionTimeout: "3600s",
+      username: "online_user",
+      password: "",
+    });
+    assert.equal(fakeHotspot.rateLimits.get("online_user"), "20M/20M");
+  });
+
+  test("FakeHotspot upsertActiveSession enforces shared-users=1 across different IPs when disconnectBeforeLogin is false", async () => {
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.reconnectHotspotSession({
+      username: "AA:BB:CC:DD:EE:55",
+      password: "",
+      ipAddress: "10.5.50.10",
+      macAddress: "aa:bb:cc:dd:ee:55",
+    });
+    await fakeHotspot.reconnectHotspotSession({
+      username: "AA:BB:CC:DD:EE:55",
+      password: "",
+      ipAddress: "10.5.50.20",
+      macAddress: "aa:bb:cc:dd:ee:55",
+      disconnectBeforeLogin: false,
+    });
+    const active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].ipAddress, "10.5.50.10");
   });
 });

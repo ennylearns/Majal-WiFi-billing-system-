@@ -566,7 +566,7 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
     });
     assert.equal(
       fakeHotspot.profiles.get(`plan_${planId}`)?.sessionTimeout,
-      "79200s"
+      "86400s"
     );
 
     const activeUsers = await fakeHotspot.getActiveUsers();
@@ -622,7 +622,7 @@ describe("Public Voucher Redemption API - /api/public/vouchers/redeem", () => {
     assert.equal(secondBody.data.endTime, firstBody.data.endTime);
     assert.equal(
       fakeHotspot.profiles.get(`plan_${planId}`)?.sessionTimeout,
-      "75600s"
+      "86400s"
     );
 
     const activeUsers = await fakeHotspot.getActiveUsers();

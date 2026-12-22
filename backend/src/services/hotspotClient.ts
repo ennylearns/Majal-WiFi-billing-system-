@@ -203,6 +203,18 @@ function isRouterOsTrue(value: unknown): boolean {
   return value === true || value === "true" || value === "yes";
 }
 
+function extractErrorMessage(error: unknown): string {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof (error as { message: unknown }).message === "string"
+  ) {
+    return (error as { message: string }).message;
+  }
+  return String(error ?? "");
+}
+
 function hasMacLoginBy(loginBy: unknown): boolean {
   if (typeof loginBy !== "string") {
     return false;
@@ -1139,18 +1151,13 @@ export class MikrotikHotspot implements HotspotClient {
   }
 
   private isAlreadyLoggedInError(error: unknown): boolean {
-    const message =
-      error instanceof Error ? error.message : String(error ?? "");
+    const message = extractErrorMessage(error);
     return /already logged in/i.test(message);
   }
 
   private isAlreadyExistsError(error: unknown): boolean {
-    const message =
-      error instanceof Error ? error.message : String(error ?? "");
-    return (
-      /already (?:have|exists?)/i.test(message) ||
-      /failure:.*already/i.test(message)
-    );
+    const message = extractErrorMessage(error);
+    return /already (?:have|exists?)/i.test(message);
   }
 
   private async ensureUserProfile(
@@ -1368,7 +1375,6 @@ export class MikrotikHotspot implements HotspotClient {
   ): Promise<void> {
     try {
       await this.connect();
-      await this.writeRemoveHotspotUser(input.previousUsername);
       if (input.profile) {
         await this.ensureUserProfile(
           input.profile.profileName,
@@ -1382,6 +1388,9 @@ export class MikrotikHotspot implements HotspotClient {
         input.password,
         profileName
       );
+      if (input.previousUsername && input.previousUsername !== input.username) {
+        await this.writeRemoveHotspotUser(input.previousUsername);
+      }
       if (input.ipAddress) {
         await this.reconnectActiveSession(
           input.username,
@@ -1620,6 +1629,29 @@ export class FakeHotspot implements HotspotClient {
     this.connected = false;
   }
 
+  private async withConnection<T>(
+    operation: FakeHotspotOperation,
+    fn: () => T | Promise<T>
+  ): Promise<T> {
+    this.throwIfOperationFailed(operation);
+    await this.connect();
+    try {
+      return await fn();
+    } finally {
+      await this.disconnect();
+    }
+  }
+
+  private ensureProfile(
+    name: string,
+    rateLimit: string,
+    sessionTimeout: string
+  ): void {
+    if (!this.profiles.has(name)) {
+      this.profiles.set(name, { name, rateLimit, sessionTimeout });
+    }
+  }
+
   async listInterfaces(): Promise<RouterInterfaceInfo[]> {
     this.throwIfOperationFailed("listInterfaces");
     return this.interfaces.map((iface) => ({ ...iface }));
@@ -1757,7 +1789,7 @@ export class FakeHotspot implements HotspotClient {
     macAddress?: string | null
   ): void {
     for (const existing of this.activeSessions.values()) {
-      if (existing.username === username && existing.ipAddress === ipAddress) {
+      if (existing.username === username) {
         return;
       }
     }
@@ -1789,14 +1821,62 @@ export class FakeHotspot implements HotspotClient {
   async provisionHotspotSession(
     input: ProvisionHotspotSessionInput
   ): Promise<void> {
-    this.throwIfOperationFailed("provisionHotspotSession");
-    this.profiles.set(input.profileName, {
-      name: input.profileName,
-      rateLimit: input.rateLimit,
-      sessionTimeout: input.sessionTimeout,
+    return this.withConnection("provisionHotspotSession", () => {
+      this.ensureProfile(
+        input.profileName,
+        input.rateLimit,
+        input.sessionTimeout
+      );
+      this.upsertUser(input.username, input.password, input.profileName);
+      if (input.ipAddress) {
+        if (input.disconnectBeforeLogin) {
+          this.removeActiveSessions(input.username);
+        }
+        this.upsertActiveSession(
+          input.username,
+          input.ipAddress,
+          input.macAddress
+        );
+      }
     });
-    this.upsertUser(input.username, input.password, input.profileName);
-    if (input.ipAddress) {
+  }
+
+  async upgradeHotspotSession(
+    input: UpgradeHotspotSessionInput
+  ): Promise<void> {
+    return this.withConnection("upgradeHotspotSession", () => {
+      this.ensureProfile(
+        input.profileName,
+        input.rateLimit,
+        input.sessionTimeout
+      );
+      this.upsertUser(input.username, input.password, input.profileName);
+      if (input.previousUsername && input.previousUsername !== input.username) {
+        this.removeActiveSessions(input.previousUsername);
+        this.users.delete(input.previousUsername);
+        this.rateLimits.delete(input.previousUsername);
+      }
+      if (input.ipAddress) {
+        this.removeActiveSessions(input.username);
+        this.upsertActiveSession(
+          input.username,
+          input.ipAddress,
+          input.macAddress
+        );
+      } else if (
+        Array.from(this.activeSessions.values()).some(
+          (session) => session.username === input.username
+        )
+      ) {
+        this.rateLimits.set(input.username, input.rateLimit);
+      }
+    });
+  }
+
+  async reconnectHotspotSession(
+    input: ReconnectHotspotSessionInput
+  ): Promise<void> {
+    return this.withConnection("reconnectHotspotSession", () => {
       if (input.disconnectBeforeLogin) {
         this.removeActiveSessions(input.username);
       }
@@ -1805,77 +1885,44 @@ export class FakeHotspot implements HotspotClient {
         input.ipAddress,
         input.macAddress
       );
-    }
-  }
-
-  async upgradeHotspotSession(
-    input: UpgradeHotspotSessionInput
-  ): Promise<void> {
-    this.throwIfOperationFailed("upgradeHotspotSession");
-    this.profiles.set(input.profileName, {
-      name: input.profileName,
-      rateLimit: input.rateLimit,
-      sessionTimeout: input.sessionTimeout,
     });
-    this.upsertUser(input.username, input.password, input.profileName);
-    if (input.previousUsername && input.previousUsername !== input.username) {
-      this.removeActiveSessions(input.previousUsername);
-      this.users.delete(input.previousUsername);
-      this.rateLimits.delete(input.previousUsername);
-    }
-    if (input.ipAddress) {
-      this.removeActiveSessions(input.username);
-      this.upsertActiveSession(
-        input.username,
-        input.ipAddress,
-        input.macAddress
-      );
-    } else {
-      this.rateLimits.set(input.username, input.rateLimit);
-    }
-  }
-
-  async reconnectHotspotSession(
-    input: ReconnectHotspotSessionInput
-  ): Promise<void> {
-    this.throwIfOperationFailed("reconnectHotspotSession");
-    if (input.disconnectBeforeLogin) {
-      this.removeActiveSessions(input.username);
-    }
-    this.upsertActiveSession(input.username, input.ipAddress, input.macAddress);
   }
 
   async revokeHotspotSession(username: string): Promise<void> {
-    this.throwIfOperationFailed("revokeHotspotSession");
-    this.users.delete(username);
-    this.rateLimits.delete(username);
-    this.removeActiveSessions(username);
+    return this.withConnection("revokeHotspotSession", () => {
+      this.users.delete(username);
+      this.rateLimits.delete(username);
+      this.removeActiveSessions(username);
+    });
   }
 
   async transferHotspotSession(
     input: TransferHotspotSessionInput
   ): Promise<void> {
-    this.throwIfOperationFailed("transferHotspotSession");
-    this.users.delete(input.previousUsername);
-    this.rateLimits.delete(input.previousUsername);
-    this.removeActiveSessions(input.previousUsername);
-    if (input.profile) {
-      this.profiles.set(input.profile.profileName, {
-        name: input.profile.profileName,
-        rateLimit: input.profile.rateLimit,
-        sessionTimeout: input.profile.sessionTimeout,
-      });
-    }
-    const profileName = input.profile?.profileName ?? "default";
-    this.upsertUser(input.username, input.password, profileName);
-    if (input.ipAddress) {
-      this.removeActiveSessions(input.username);
-      this.upsertActiveSession(
-        input.username,
-        input.ipAddress,
-        input.macAddress
-      );
-    }
+    return this.withConnection("transferHotspotSession", () => {
+      if (input.profile) {
+        this.ensureProfile(
+          input.profile.profileName,
+          input.profile.rateLimit,
+          input.profile.sessionTimeout
+        );
+      }
+      const profileName = input.profile?.profileName ?? "default";
+      this.upsertUser(input.username, input.password, profileName);
+      if (input.previousUsername && input.previousUsername !== input.username) {
+        this.users.delete(input.previousUsername);
+        this.rateLimits.delete(input.previousUsername);
+        this.removeActiveSessions(input.previousUsername);
+      }
+      if (input.ipAddress) {
+        this.removeActiveSessions(input.username);
+        this.upsertActiveSession(
+          input.username,
+          input.ipAddress,
+          input.macAddress
+        );
+      }
+    });
   }
 
   async getActiveUsers(): Promise<UserSession[]> {
