@@ -149,8 +149,18 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     const tok1 = `token_active_1_${Date.now()}`;
     const tok2 = `token_active_2_${Date.now()}`;
     const tokExp = `token_expired_${Date.now()}`;
-    await fakeHotspot.createHotspotUser('AA:BB:CC:DD:EE:01', '', 'plan_1');
-    await fakeHotspot.createHotspotUser('AA:BB:CC:DD:EE:02', '', 'plan_1');
+    fakeHotspot.users.set('AA:BB:CC:DD:EE:01', {
+      username: 'AA:BB:CC:DD:EE:01',
+      password: '',
+      profile: 'plan_1',
+      disabled: false,
+    });
+    fakeHotspot.users.set('AA:BB:CC:DD:EE:02', {
+      username: 'AA:BB:CC:DD:EE:02',
+      password: '',
+      profile: 'plan_1',
+      disabled: false,
+    });
 
     await prisma.session.create({
       data: {
@@ -489,7 +499,12 @@ describe('Admin User Action Endpoints - Integration Tests', () => {
     });
     const activeToken = `killswitch_active_${Date.now()}`;
     const expiredToken = `killswitch_expired_${Date.now()}`;
-    await fakeHotspot.createHotspotUser(activeToken, activeToken, 'plan_1');
+    fakeHotspot.users.set(activeToken, {
+      username: activeToken,
+      password: activeToken,
+      profile: 'plan_1',
+      disabled: false,
+    });
     await prisma.session.create({
       data: {
         operatorId: opId,

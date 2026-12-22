@@ -793,11 +793,12 @@ describe("UserAuthService", () => {
           password: "pw",
         },
       });
-      await fakeHotspot.createHotspotUser(
-        "active-tok-1",
-        "active-tok-1",
-        "plan_1"
-      );
+      fakeHotspot.users.set("active-tok-1", {
+        username: "active-tok-1",
+        password: "active-tok-1",
+        profile: "plan_1",
+        disabled: false,
+      });
       await prisma.session.create({
         data: {
           operatorId: "op-1",
@@ -856,11 +857,12 @@ describe("UserAuthService", () => {
           password: "pw",
         },
       });
-      await fakeHotspot.createHotspotUser(
-        "killswitch-tok-1",
-        "killswitch-tok-1",
-        "plan_1"
-      );
+      fakeHotspot.users.set("killswitch-tok-1", {
+        username: "killswitch-tok-1",
+        password: "killswitch-tok-1",
+        profile: "plan_1",
+        disabled: false,
+      });
       await prisma.session.create({
         data: {
           operatorId: "op-1",
