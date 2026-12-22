@@ -186,7 +186,7 @@ describe("SessionService.terminateSession - MikroTik timeout & resilience", () =
     const fakeHotspot = new FakeHotspot();
     const timeoutErr = new Error("RosException: Timed out after 10 seconds");
     (timeoutErr as any).errno = "SOCKTMOUT";
-    fakeHotspot.setOperationError("removeHotspotUser", timeoutErr);
+    fakeHotspot.setOperationError("revokeHotspotSession", timeoutErr);
     const hotspotFactory: HotspotClientFactory = () => fakeHotspot;
 
     const svc = new SessionService(mockPrisma, hotspotFactory);
@@ -680,7 +680,7 @@ describe("SessionService.cleanupExpiredSessions", () => {
       "plan_1"
     );
     fakeHotspot.setOperationError(
-      "removeHotspotUser",
+      "revokeHotspotSession",
       new Error("Router unreachable")
     );
 
@@ -1737,9 +1737,21 @@ describe("SessionService - fulfillment, token generation, and MAC persistence", 
     });
 
     const fakeHotspot = new FakeHotspot();
-    await fakeHotspot.createHotspotUser("AA:BB:CC:DD:EE:11", "", `plan_${plan.id}`);
-    await fakeHotspot.loginHotspotUser("AA:BB:CC:DD:EE:11", "", "10.5.50.11", "aa:bb:cc:dd:ee:11");
-    fakeHotspot.setOperationError("transferHotspotSession", new Error("WireGuard tunnel unreachable"));
+    await fakeHotspot.createHotspotUser(
+      "AA:BB:CC:DD:EE:11",
+      "",
+      `plan_${plan.id}`
+    );
+    await fakeHotspot.loginHotspotUser(
+      "AA:BB:CC:DD:EE:11",
+      "",
+      "10.5.50.11",
+      "aa:bb:cc:dd:ee:11"
+    );
+    fakeHotspot.setOperationError(
+      "transferHotspotSession",
+      new Error("WireGuard tunnel unreachable")
+    );
 
     const svc = new SessionService(mockPrisma, () => fakeHotspot);
     await assert.rejects(
@@ -1753,7 +1765,9 @@ describe("SessionService - fulfillment, token generation, and MAC persistence", 
       /WireGuard tunnel unreachable/
     );
 
-    const unchanged = await mockPrisma.session.findUnique({ where: { id: session.id } });
+    const unchanged = await mockPrisma.session.findUnique({
+      where: { id: session.id },
+    });
     assert.equal(unchanged?.macAddress, "aa:bb:cc:dd:ee:11");
     assert.equal(unchanged?.ipAddress, "10.5.50.11");
     assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:11"), true);
@@ -1793,11 +1807,23 @@ describe("SessionService - fulfillment, token generation, and MAC persistence", 
     });
 
     const fakeHotspot = new FakeHotspot();
-    await fakeHotspot.createHotspotUser("tok_planless_connect", "tok_planless_connect", "trial_10m");
-    await fakeHotspot.loginHotspotUser("tok_planless_connect", "tok_planless_connect", "10.5.50.88");
+    await fakeHotspot.createHotspotUser(
+      "tok_planless_connect",
+      "tok_planless_connect",
+      "trial_10m"
+    );
+    await fakeHotspot.loginHotspotUser(
+      "tok_planless_connect",
+      "tok_planless_connect",
+      "10.5.50.88"
+    );
 
     const svc = new SessionService(mockPrisma, () => fakeHotspot);
-    await svc.connectSession("tok_planless_connect", "10.5.50.88", "aa:bb:cc:dd:ee:88");
+    await svc.connectSession(
+      "tok_planless_connect",
+      "10.5.50.88",
+      "aa:bb:cc:dd:ee:88"
+    );
 
     assert.equal(fakeHotspot.users.has("tok_planless_connect"), false);
     assert.deepEqual(fakeHotspot.users.get("AA:BB:CC:DD:EE:88"), {
@@ -1812,7 +1838,9 @@ describe("SessionService - fulfillment, token generation, and MAC persistence", 
     assert.equal(active[0].username, "AA:BB:CC:DD:EE:88");
     assert.equal(active[0].ipAddress, "10.5.50.88");
 
-    const persisted = await mockPrisma.session.findUnique({ where: { id: created.id } });
+    const persisted = await mockPrisma.session.findUnique({
+      where: { id: created.id },
+    });
     assert.equal(persisted?.macAddress, "aa:bb:cc:dd:ee:88");
   });
 });

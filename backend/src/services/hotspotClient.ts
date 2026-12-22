@@ -143,6 +143,14 @@ export interface TransferHotspotSessionInput {
   macAddress?: string | null;
 }
 
+export interface ReconnectHotspotSessionInput {
+  username: string;
+  password: string;
+  ipAddress: string;
+  macAddress?: string | null;
+  disconnectBeforeLogin?: boolean;
+}
+
 export interface HotspotClient {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
@@ -169,6 +177,8 @@ export interface HotspotClient {
   provisionHotspotSession(input: ProvisionHotspotSessionInput): Promise<void>;
   upgradeHotspotSession(input: UpgradeHotspotSessionInput): Promise<void>;
   transferHotspotSession(input: TransferHotspotSessionInput): Promise<void>;
+  reconnectHotspotSession(input: ReconnectHotspotSessionInput): Promise<void>;
+  revokeHotspotSession(username: string): Promise<void>;
   getActiveUsers(): Promise<UserSession[]>;
   createUserProfile(
     profileName: string,
@@ -1442,6 +1452,34 @@ export class MikrotikHotspot implements HotspotClient {
     }
   }
 
+  async reconnectHotspotSession(
+    input: ReconnectHotspotSessionInput
+  ): Promise<void> {
+    try {
+      await this.connect();
+      if (input.disconnectBeforeLogin) {
+        await this.writeDisconnectHotspotUser(input.username);
+      }
+      await this.writeLoginHotspotUser(
+        input.username,
+        input.password,
+        input.ipAddress,
+        input.macAddress ?? undefined
+      );
+    } finally {
+      await this.disconnect();
+    }
+  }
+
+  async revokeHotspotSession(username: string): Promise<void> {
+    try {
+      await this.connect();
+      await this.writeRemoveHotspotUser(username);
+    } finally {
+      await this.disconnect();
+    }
+  }
+
   async removeHotspotUser(username: string): Promise<void> {
     try {
       await this.connect();
@@ -1590,6 +1628,8 @@ export type FakeHotspotOperation =
   | "provisionHotspotSession"
   | "upgradeHotspotSession"
   | "transferHotspotSession"
+  | "reconnectHotspotSession"
+  | "revokeHotspotSession"
   | "getActiveUsers"
   | "createUserProfile"
   | "updateUserProfile"
@@ -2000,6 +2040,48 @@ export class FakeHotspot implements HotspotClient {
       }
     } finally {
       await this.disconnect();
+    }
+  }
+
+  async reconnectHotspotSession(
+    input: ReconnectHotspotSessionInput
+  ): Promise<void> {
+    this.throwIfOperationFailed("reconnectHotspotSession");
+    if (input.disconnectBeforeLogin) {
+      for (const [sessionId, session] of this.activeSessions.entries()) {
+        if (session.username === input.username) {
+          this.activeSessions.delete(sessionId);
+        }
+      }
+    }
+    for (const existing of this.activeSessions.values()) {
+      if (
+        existing.username === input.username &&
+        existing.ipAddress === input.ipAddress
+      ) {
+        return;
+      }
+    }
+    const sessionId = `*active-${this.nextActiveSessionId++}`;
+    this.activeSessions.set(sessionId, {
+      sessionId,
+      username: input.username,
+      ipAddress: input.ipAddress,
+      macAddress: input.macAddress ?? "",
+      bytesIn: 0,
+      bytesOut: 0,
+      uptime: "0s",
+    });
+  }
+
+  async revokeHotspotSession(username: string): Promise<void> {
+    this.throwIfOperationFailed("revokeHotspotSession");
+    this.users.delete(username);
+    this.rateLimits.delete(username);
+    for (const [sessionId, session] of this.activeSessions.entries()) {
+      if (session.username === username) {
+        this.activeSessions.delete(sessionId);
+      }
     }
   }
 

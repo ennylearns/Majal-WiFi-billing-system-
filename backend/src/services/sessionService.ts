@@ -963,23 +963,40 @@ export class SessionService {
 
     const effectiveMac = incomingMac ?? previousMac;
     const effectiveIp = incomingIp ?? session.ipAddress ?? null;
+    const ipChanged = Boolean(
+      incomingIp && session.ipAddress && incomingIp !== session.ipAddress
+    );
 
-    if (incomingIp && session.ipAddress && incomingIp !== session.ipAddress) {
+    if (ipChanged && effectiveIp) {
+      await this.provisionHotspotForSession(hotspot, {
+        sessionToken: session.sessionToken,
+        profileName,
+        rateLimit,
+        sessionTimeout,
+        macAddress: effectiveMac,
+        ipAddress: null,
+      });
       const credentials = toHotspotUserCredentials(
         session.sessionToken,
         effectiveMac
       );
-      await hotspot.disconnectHotspotUser(credentials.username);
+      await hotspot.reconnectHotspotSession({
+        username: credentials.username,
+        password: credentials.password,
+        ipAddress: effectiveIp,
+        macAddress: effectiveMac,
+        disconnectBeforeLogin: true,
+      });
+    } else {
+      await this.provisionHotspotForSession(hotspot, {
+        sessionToken: session.sessionToken,
+        profileName,
+        rateLimit,
+        sessionTimeout,
+        macAddress: effectiveMac,
+        ipAddress: effectiveIp,
+      });
     }
-
-    await this.provisionHotspotForSession(hotspot, {
-      sessionToken: session.sessionToken,
-      profileName,
-      rateLimit,
-      sessionTimeout,
-      macAddress: effectiveMac,
-      ipAddress: effectiveIp,
-    });
 
     if (incomingIp && incomingIp !== session.ipAddress) {
       const updatedSession = await this.prisma.session.update({
@@ -1226,7 +1243,7 @@ export class SessionService {
           const hotspot = this.hotspotClientFactory(
             toHotspotCredentials(router)
           );
-          await hotspot.removeHotspotUser(hotspotUsername);
+          await hotspot.revokeHotspotSession(hotspotUsername);
         } catch (routerError) {
           console.warn(
             `⚠️ Failed to remove hotspot user ${hotspotUsername} on router ${router.host}:`,
@@ -1324,19 +1341,17 @@ export class SessionService {
             macAddress: effectiveMac,
           });
         } else {
-          if (
-            session.ipAddress &&
-            normalizedIp &&
-            session.ipAddress !== normalizedIp
-          ) {
-            await hotspot.disconnectHotspotUser(hotspotCredentials.username);
-          }
-          await hotspot.loginHotspotUser(
-            hotspotCredentials.username,
-            hotspotCredentials.password,
-            effectiveIp,
-            effectiveMac
-          );
+          await hotspot.reconnectHotspotSession({
+            username: hotspotCredentials.username,
+            password: hotspotCredentials.password,
+            ipAddress: effectiveIp,
+            macAddress: effectiveMac ?? null,
+            disconnectBeforeLogin: Boolean(
+              session.ipAddress &&
+              normalizedIp &&
+              session.ipAddress !== normalizedIp
+            ),
+          });
         }
       }
 
@@ -1418,16 +1433,15 @@ export class SessionService {
         session.macAddress ?? normalizedMac
       );
 
-      if (session.ipAddress && session.ipAddress !== normalizedIp) {
-        await hotspot.disconnectHotspotUser(hotspotCredentials.username);
-      }
-
-      await hotspot.loginHotspotUser(
-        hotspotCredentials.username,
-        hotspotCredentials.password,
-        normalizedIp,
-        normalizedMac
-      );
+      await hotspot.reconnectHotspotSession({
+        username: hotspotCredentials.username,
+        password: hotspotCredentials.password,
+        ipAddress: normalizedIp,
+        macAddress: normalizedMac,
+        disconnectBeforeLogin: Boolean(
+          session.ipAddress && session.ipAddress !== normalizedIp
+        ),
+      });
     }
 
     if (session.ipAddress !== normalizedIp) {

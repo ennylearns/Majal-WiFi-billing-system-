@@ -299,6 +299,155 @@ describe("MikrotikHotspot - Credentials & Transport Contract", () => {
     ]);
   });
 
+  test("reconnectHotspotSession logs in on a single connection without disconnecting by default", async () => {
+    const transport = new FakeRouterOSTransport();
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.reconnectHotspotSession({
+      username: "AA:BB:CC:DD:EE:01",
+      password: "",
+      ipAddress: "10.5.50.60",
+      macAddress: "aa:bb:cc:dd:ee:01",
+    });
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.deepEqual(transport.commands, [
+      {
+        command: "/ip/hotspot/active/login",
+        params: [
+          "=user=AA:BB:CC:DD:EE:01",
+          "=password=",
+          "=ip=10.5.50.60",
+          "=mac-address=aa:bb:cc:dd:ee:01",
+        ],
+      },
+    ]);
+  });
+
+  test("reconnectHotspotSession disconnects stale active entries before login on IP change and ignores already-logged-in", async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set("/ip/hotspot/active/print", [
+      { ".id": "*ACT1", user: "AA:BB:CC:DD:EE:02" },
+    ]);
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.reconnectHotspotSession({
+      username: "AA:BB:CC:DD:EE:02",
+      password: "",
+      ipAddress: "10.5.50.77",
+      disconnectBeforeLogin: true,
+    });
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.deepEqual(transport.commands, [
+      {
+        command: "/ip/hotspot/active/print",
+        params: ["?user=AA:BB:CC:DD:EE:02"],
+      },
+      { command: "/ip/hotspot/active/remove", params: ["=.id=*ACT1"] },
+      {
+        command: "/ip/hotspot/active/login",
+        params: ["=user=AA:BB:CC:DD:EE:02", "=password=", "=ip=10.5.50.77"],
+      },
+    ]);
+
+    const alreadyLoggedInTransport = new FakeRouterOSTransport();
+    const originalWrite = alreadyLoggedInTransport.write.bind(
+      alreadyLoggedInTransport
+    );
+    alreadyLoggedInTransport.write = async (command, params) => {
+      if (command === "/ip/hotspot/active/login") {
+        throw new Error("user AA:BB:CC:DD:EE:02 already logged in");
+      }
+      return originalWrite(command, params);
+    };
+    const alreadyClient = new MikrotikHotspot(
+      credentials,
+      alreadyLoggedInTransport
+    );
+
+    await assert.doesNotReject(() =>
+      alreadyClient.reconnectHotspotSession({
+        username: "AA:BB:CC:DD:EE:02",
+        password: "",
+        ipAddress: "10.5.50.77",
+        disconnectBeforeLogin: true,
+      })
+    );
+    assert.equal(alreadyLoggedInTransport.connectCalls, 1);
+    assert.equal(alreadyLoggedInTransport.closeCalls, 1);
+  });
+
+  test("reconnectHotspotSession propagates target login errors and still closes transport", async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.writeError = new Error("invalid username or password");
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await assert.rejects(
+      () =>
+        client.reconnectHotspotSession({
+          username: "AA:BB:CC:DD:EE:03",
+          password: "",
+          ipAddress: "10.5.50.88",
+        }),
+      /invalid username or password/
+    );
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+  });
+
+  test("revokeHotspotSession disconnects active entries and removes hotspot user on a single connection", async () => {
+    const transport = new FakeRouterOSTransport();
+    transport.responses.set("/ip/hotspot/active/print", [
+      { ".id": "*ACT1", user: "AA:BB:CC:DD:EE:04" },
+    ]);
+    transport.responses.set("/ip/hotspot/user/print", [
+      { ".id": "*U4", name: "AA:BB:CC:DD:EE:04" },
+    ]);
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.revokeHotspotSession("AA:BB:CC:DD:EE:04");
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.deepEqual(transport.commands, [
+      {
+        command: "/ip/hotspot/active/print",
+        params: ["?user=AA:BB:CC:DD:EE:04"],
+      },
+      { command: "/ip/hotspot/active/remove", params: ["=.id=*ACT1"] },
+      {
+        command: "/ip/hotspot/user/print",
+        params: ["?name=AA:BB:CC:DD:EE:04"],
+      },
+      { command: "/ip/hotspot/user/remove", params: ["=.id=*U4"] },
+    ]);
+  });
+
+  test("revokeHotspotSession is a silent no-op when user and active sessions are absent and propagates errors", async () => {
+    const transport = new FakeRouterOSTransport();
+    const client = new MikrotikHotspot(credentials, transport);
+
+    await client.revokeHotspotSession("ghost_user");
+
+    assert.equal(transport.connectCalls, 1);
+    assert.equal(transport.closeCalls, 1);
+    assert.deepEqual(transport.commands, [
+      { command: "/ip/hotspot/active/print", params: ["?user=ghost_user"] },
+      { command: "/ip/hotspot/user/print", params: ["?name=ghost_user"] },
+    ]);
+
+    transport.writeError = new Error("network timeout");
+    await assert.rejects(
+      () => client.revokeHotspotSession("ghost_user"),
+      /network timeout/
+    );
+    assert.equal(transport.connectCalls, 2);
+    assert.equal(transport.closeCalls, 2);
+  });
+
   test("upgradeHotspotSession with ipAddress and previousUsername runs single connection in order", async () => {
     const transport = new FakeRouterOSTransport();
     transport.write = async (command: string, params?: string[]) => {
@@ -2184,6 +2333,79 @@ describe("FakeHotspot - MAC Login & Upsert Contract", () => {
           macAddress: "aa:bb:cc:dd:ee:22",
         }),
       /Tunnel down/
+    );
+  });
+
+  test("reconnectHotspotSession replaces stale active session when disconnectBeforeLogin is true and honors setOperationError", async () => {
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.reconnectHotspotSession({
+      username: "AA:BB:CC:DD:EE:10",
+      password: "",
+      ipAddress: "10.5.50.10",
+      macAddress: "aa:bb:cc:dd:ee:10",
+    });
+    await fakeHotspot.reconnectHotspotSession({
+      username: "AA:BB:CC:DD:EE:10",
+      password: "",
+      ipAddress: "10.5.50.10",
+      macAddress: "aa:bb:cc:dd:ee:10",
+    });
+    assert.equal(fakeHotspot.activeSessions.size, 1);
+
+    await fakeHotspot.reconnectHotspotSession({
+      username: "AA:BB:CC:DD:EE:10",
+      password: "",
+      ipAddress: "10.5.50.25",
+      macAddress: "aa:bb:cc:dd:ee:10",
+      disconnectBeforeLogin: true,
+    });
+
+    const active = await fakeHotspot.getActiveUsers();
+    assert.equal(active.length, 1);
+    assert.equal(active[0].username, "AA:BB:CC:DD:EE:10");
+    assert.equal(active[0].ipAddress, "10.5.50.25");
+
+    fakeHotspot.setOperationError(
+      "reconnectHotspotSession",
+      new Error("router offline")
+    );
+    await assert.rejects(
+      () =>
+        fakeHotspot.reconnectHotspotSession({
+          username: "AA:BB:CC:DD:EE:10",
+          password: "",
+          ipAddress: "10.5.50.30",
+        }),
+      /router offline/
+    );
+  });
+
+  test("revokeHotspotSession removes active sessions, users, and rateLimits and honors setOperationError", async () => {
+    const fakeHotspot = new FakeHotspot();
+    await fakeHotspot.provisionHotspotSession({
+      profileName: "plan_1h",
+      rateLimit: "10M/10M",
+      sessionTimeout: "3600s",
+      username: "AA:BB:CC:DD:EE:20",
+      password: "",
+      ipAddress: "10.5.50.20",
+      macAddress: "aa:bb:cc:dd:ee:20",
+    });
+    fakeHotspot.rateLimits.set("AA:BB:CC:DD:EE:20", "10M/10M");
+
+    await fakeHotspot.revokeHotspotSession("AA:BB:CC:DD:EE:20");
+
+    assert.equal(fakeHotspot.users.has("AA:BB:CC:DD:EE:20"), false);
+    assert.equal(fakeHotspot.rateLimits.has("AA:BB:CC:DD:EE:20"), false);
+    assert.equal(fakeHotspot.activeSessions.size, 0);
+
+    fakeHotspot.setOperationError(
+      "revokeHotspotSession",
+      new Error("revoke failed")
+    );
+    await assert.rejects(
+      () => fakeHotspot.revokeHotspotSession("AA:BB:CC:DD:EE:20"),
+      /revoke failed/
     );
   });
 });
