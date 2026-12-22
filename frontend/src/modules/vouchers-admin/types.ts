@@ -17,6 +17,16 @@ export type VouchersAdminTab = 'all' | 'batches'
 export type VoucherStatusFilter = 'ALL' | 'UNUSED' | 'USED' | 'EXPIRED'
 export type VoucherSortOrder = 'newest' | 'oldest' | 'code_asc'
 
+export type DeleteConfirmationState =
+  | { kind: 'single'; voucher: Voucher }
+  | { kind: 'bulk'; vouchers: Voucher[] }
+  | { kind: 'batch'; batch: VoucherBatch }
+
+export interface PrintStudioState {
+  vouchers: Voucher[]
+  title?: string
+}
+
 export interface VoucherListQueryParams {
   status?: string
   planId?: string
@@ -83,6 +93,19 @@ export interface VouchersAdminSnapshot {
   refreshing: boolean
   errorMessage: string | null
   resolvedOperatorSlug: string | undefined
+  wizardOpen: boolean
+  generating: boolean
+  lastGenerated: GeneratedVoucherBatchResponse | null
+  selectedIds: string[]
+  selectedVouchers: Voucher[]
+  selectedUnusedVouchers: Voucher[]
+  selectedPrintableVouchers: Voucher[]
+  allVisibleSelected: boolean
+  confirmDelete: DeleteConfirmationState | null
+  deleting: boolean
+  qrVoucher: Voucher | null
+  printStudioState: PrintStudioState | null
+  printingBatchId: string | null
 }
 
 export interface VouchersAdminModule {
@@ -101,4 +124,27 @@ export interface VouchersAdminModule {
   clearBatchFilter(): Promise<void>
   clearAllFilters(): Promise<void>
   setPage(page: number): Promise<void>
+  openWizard(): void
+  closeWizard(): void
+  dismissLastGenerated(): void
+  generateBatch(payload: GenerateVoucherBatchPayload): Promise<void>
+  toggleSelectVoucher(voucherId: string): void
+  toggleSelectAll(): void
+  clearSelection(): void
+  copyVoucherCode(voucher: Voucher): Promise<void>
+  copyRowShareMessage(voucher: Voucher): Promise<void>
+  copyGeneratedShareMessage(): Promise<void>
+  copySelectedCodes(): Promise<void>
+  copySelectedShareMessage(): Promise<void>
+  requestDeleteVoucher(voucher: Voucher): void
+  requestBulkDelete(): void
+  requestDeleteBatchUnused(batch: VoucherBatch): void
+  cancelDelete(): void
+  confirmDeleteAction(): Promise<void>
+  openQrModal(voucher: Voucher): void
+  closeQrModal(): void
+  closePrintStudio(): void
+  openPrintGenerated(): void
+  openPrintSelected(): void
+  openPrintBatchUnused(batch: VoucherBatch): Promise<void>
 }

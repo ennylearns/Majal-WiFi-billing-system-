@@ -2,6 +2,8 @@ export { createHttpVouchersAdminTransport } from './httpTransport'
 export { createVouchersAdminModule } from './vouchersAdminModule'
 export type { VouchersAdminModuleDeps } from './vouchersAdminModule'
 export type {
+  DeleteConfirmationState,
+  PrintStudioState,
   VoucherListQueryParams,
   VoucherPagination,
   VouchersAdminClipboard,
