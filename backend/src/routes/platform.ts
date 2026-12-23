@@ -7,25 +7,16 @@ import defaultSubscriptionService, {
   OperatorNotFoundError,
   SubscriptionService,
 } from '../services/subscriptionService';
-
-const OPERATOR_SUMMARY_SELECT = {
-  id: true,
-  name: true,
-  slug: true,
-  billingExempt: true,
-  maxRouters: true,
-  subscriptionStatus: true,
-  trialEndsAt: true,
-  subscriptionExpiresAt: true,
-  graceEndsAt: true,
-  createdAt: true,
-  updatedAt: true,
-} as const;
+import defaultOperatorService, {
+  InvalidMaxRoutersError,
+  OperatorService,
+} from '../services/operatorService';
 
 export interface PlatformRouterDeps {
   prisma?: PrismaClient;
   userAuthService?: UserAuthService;
   subscriptionService?: SubscriptionService;
+  operatorService?: OperatorService;
   authenticateToken?: RequestHandler;
 }
 
@@ -37,6 +28,11 @@ export function createPlatformRouter(deps: PlatformRouterDeps = {}) {
   const subscriptionService =
     deps.subscriptionService ??
     (deps.prisma ? new SubscriptionService(prisma) : defaultSubscriptionService);
+  const operatorService =
+    deps.operatorService ??
+    (deps.prisma || deps.subscriptionService
+      ? new OperatorService(prisma, subscriptionService)
+      : defaultOperatorService);
   const authenticate = deps.authenticateToken ?? createAuthenticateToken(userAuthService);
 
   const router = express.Router();
@@ -44,57 +40,9 @@ export function createPlatformRouter(deps: PlatformRouterDeps = {}) {
   router.use(authenticate);
   router.use(requireRole(['PLATFORM_ADMIN']));
 
-  const buildOperatorSummary = async (operator: {
-    id: string;
-    name: string;
-    slug: string;
-    billingExempt: boolean;
-    maxRouters: number;
-    subscriptionStatus: string;
-    trialEndsAt: Date | null;
-    subscriptionExpiresAt: Date | null;
-    graceEndsAt: Date | null;
-    createdAt: Date;
-    updatedAt: Date;
-  }) => {
-    const [routerCount, paymentAgg] = await Promise.all([
-      prisma.router.count({ where: { operatorId: operator.id } }),
-      prisma.payment.aggregate({
-        where: { operatorId: operator.id, status: 'COMPLETED' },
-        _sum: { amount: true },
-      }),
-    ]);
-
-    const effectiveStatus = subscriptionService.evaluateStatus(operator);
-    const expiryDate = operator.subscriptionExpiresAt ?? operator.trialEndsAt ?? null;
-
-    return {
-      id: operator.id,
-      name: operator.name,
-      slug: operator.slug,
-      billingExempt: operator.billingExempt,
-      maxRouters: operator.maxRouters,
-      routerCount,
-      subscriptionStatus: effectiveStatus,
-      rawSubscriptionStatus: operator.subscriptionStatus,
-      trialEndsAt: operator.trialEndsAt,
-      subscriptionExpiresAt: operator.subscriptionExpiresAt,
-      graceEndsAt: operator.graceEndsAt,
-      expiryDate,
-      totalPaymentVolume: Number(paymentAgg._sum.amount ?? 0),
-      createdAt: operator.createdAt,
-      updatedAt: operator.updatedAt,
-    };
-  };
-
   router.get('/operators', async (_req: AuthRequest, res: Response) => {
     try {
-      const operators = await prisma.operator.findMany({
-        orderBy: { createdAt: 'asc' },
-        select: OPERATOR_SUMMARY_SELECT,
-      });
-
-      const summaries = await Promise.all(operators.map(buildOperatorSummary));
+      const summaries = await operatorService.listOperatorSummaries();
       return res.json({ success: true, data: summaries });
     } catch (error) {
       console.error('Platform list operators error:', error);
@@ -104,28 +52,14 @@ export function createPlatformRouter(deps: PlatformRouterDeps = {}) {
 
   router.patch('/operators/:id/billing-exempt', async (req: AuthRequest, res: Response) => {
     try {
-      const existing = await prisma.operator.findUnique({
-        where: { id: req.params.id },
-        select: { id: true, billingExempt: true },
-      });
-      if (!existing) {
-        return res.status(404).json({ success: false, error: 'Operator not found' });
-      }
-
-      const nextBillingExempt =
-        typeof req.body?.billingExempt === 'boolean'
-          ? req.body.billingExempt
-          : !existing.billingExempt;
-
-      const updated = await prisma.operator.update({
-        where: { id: existing.id },
-        data: { billingExempt: nextBillingExempt },
-        select: OPERATOR_SUMMARY_SELECT,
-      });
-
-      const summary = await buildOperatorSummary(updated);
+      const billingExempt =
+        typeof req.body?.billingExempt === 'boolean' ? req.body.billingExempt : undefined;
+      const summary = await operatorService.setBillingExempt(req.params.id, billingExempt);
       return res.json({ success: true, data: summary });
     } catch (error) {
+      if (error instanceof OperatorNotFoundError) {
+        return res.status(404).json({ success: false, error: error.message });
+      }
       console.error('Platform billing-exempt error:', error);
       return res.status(500).json({ success: false, error: 'Failed to update billing exemption' });
     }
@@ -141,8 +75,7 @@ export function createPlatformRouter(deps: PlatformRouterDeps = {}) {
         });
       }
 
-      const updated = await subscriptionService.grantDays(req.params.id, days);
-      const summary = await buildOperatorSummary(updated);
+      const summary = await operatorService.grantSubscriptionDays(req.params.id, days);
       return res.json({ success: true, data: summary });
     } catch (error) {
       if (error instanceof OperatorNotFoundError) {
@@ -156,30 +89,15 @@ export function createPlatformRouter(deps: PlatformRouterDeps = {}) {
   router.patch('/operators/:id/max-routers', async (req: AuthRequest, res: Response) => {
     try {
       const maxRouters = Number(req.body?.maxRouters);
-      if (!Number.isInteger(maxRouters) || maxRouters < 1 || maxRouters > 1000) {
-        return res.status(400).json({
-          success: false,
-          error: 'maxRouters must be an integer between 1 and 1000',
-        });
-      }
-
-      const existing = await prisma.operator.findUnique({
-        where: { id: req.params.id },
-        select: { id: true },
-      });
-      if (!existing) {
-        return res.status(404).json({ success: false, error: 'Operator not found' });
-      }
-
-      const updated = await prisma.operator.update({
-        where: { id: existing.id },
-        data: { maxRouters },
-        select: OPERATOR_SUMMARY_SELECT,
-      });
-
-      const summary = await buildOperatorSummary(updated);
+      const summary = await operatorService.updateMaxRouters(req.params.id, maxRouters);
       return res.json({ success: true, data: summary });
     } catch (error) {
+      if (error instanceof InvalidMaxRoutersError) {
+        return res.status(400).json({ success: false, error: error.message });
+      }
+      if (error instanceof OperatorNotFoundError) {
+        return res.status(404).json({ success: false, error: error.message });
+      }
       console.error('Platform max-routers error:', error);
       return res.status(500).json({ success: false, error: 'Failed to update router cap' });
     }
@@ -187,8 +105,7 @@ export function createPlatformRouter(deps: PlatformRouterDeps = {}) {
 
   router.post('/operators/:id/suspend', async (req: AuthRequest, res: Response) => {
     try {
-      const updated = await subscriptionService.suspendOperator(req.params.id);
-      const summary = await buildOperatorSummary(updated);
+      const summary = await operatorService.suspendOperator(req.params.id);
       return res.json({ success: true, data: summary });
     } catch (error) {
       if (error instanceof OperatorNotFoundError) {
@@ -201,8 +118,7 @@ export function createPlatformRouter(deps: PlatformRouterDeps = {}) {
 
   router.post('/operators/:id/unsuspend', async (req: AuthRequest, res: Response) => {
     try {
-      const updated = await subscriptionService.unsuspendOperator(req.params.id);
-      const summary = await buildOperatorSummary(updated);
+      const summary = await operatorService.unsuspendOperator(req.params.id);
       return res.json({ success: true, data: summary });
     } catch (error) {
       if (error instanceof OperatorNotFoundError) {
