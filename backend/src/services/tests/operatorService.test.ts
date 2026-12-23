@@ -1,6 +1,9 @@
 import { describe, test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { createMockPrisma, MockPrismaClient } from "../../test-utils/mockPrisma";
+import {
+  createMockPrisma,
+  MockPrismaClient,
+} from "../../test-utils/mockPrisma";
 import { SubscriptionService } from "../subscriptionService";
 import { FakeLogoStorage } from "../logoStorage";
 import {
@@ -512,8 +515,7 @@ describe("OperatorService", () => {
     assert.equal(listedAll.length, 2);
 
     await assert.rejects(
-      () =>
-        operatorService.updatePlan(planB.id, { name: "Hijack" }, opA.id),
+      () => operatorService.updatePlan(planB.id, { name: "Hijack" }, opA.id),
       PlanNotFoundError
     );
     await assert.rejects(
@@ -524,7 +526,11 @@ describe("OperatorService", () => {
 
     const updatedA = await operatorService.updatePlan(
       planA.id,
-      { operatorId: opB.id, name: "Plan A Updated", routerId: routerA2.id },
+      {
+        operatorId: opB.id,
+        name: "Plan A Updated",
+        routerId: routerA2.id,
+      } as any,
       opA.id
     );
     assert.equal(updatedA.name, "Plan A Updated");
@@ -603,10 +609,7 @@ describe("OperatorService", () => {
       await operatorService.resolvePublicOperatorId({ routerId: "missing-r" }),
       null
     );
-    assert.equal(
-      await operatorService.resolvePublicOperatorId({}),
-      majal.id
-    );
+    assert.equal(await operatorService.resolvePublicOperatorId({}), majal.id);
     assert.equal(
       await operatorService.resolveOperatorIdByRouterId(routerA.id),
       opA.id
@@ -879,7 +882,10 @@ describe("OperatorService", () => {
     assert.equal(toggled.billingExempt, true);
     assert.equal(toggled.subscriptionStatus, "EXEMPT");
 
-    const explicitlyUnset = await operatorService.setBillingExempt(op.id, false);
+    const explicitlyUnset = await operatorService.setBillingExempt(
+      op.id,
+      false
+    );
     assert.equal(explicitlyUnset.billingExempt, false);
 
     await assert.rejects(

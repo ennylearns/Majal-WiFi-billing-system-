@@ -191,15 +191,11 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
         data: portal,
       });
     } catch (error) {
-      if (error instanceof OperatorNotFoundError) {
-        return res
-          .status(404)
-          .json({ success: false, error: error.message });
-      }
-      if (error instanceof RouterNotFoundError) {
-        return res
-          .status(404)
-          .json({ success: false, error: error.message });
+      if (
+        error instanceof OperatorNotFoundError ||
+        error instanceof RouterNotFoundError
+      ) {
+        return res.status(404).json({ success: false, error: error.message });
       }
       return res
         .status(500)

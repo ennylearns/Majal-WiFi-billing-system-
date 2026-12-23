@@ -127,7 +127,6 @@ export interface CreatePlanInput {
 }
 
 export interface UpdatePlanInput {
-  operatorId?: string;
   name?: string;
   description?: string | null;
   price?: number;
@@ -136,7 +135,6 @@ export interface UpdatePlanInput {
   speedLimit?: string;
   routerId?: string;
   isActive?: boolean;
-  [key: string]: unknown;
 }
 
 export interface DatabaseHealthResult {
@@ -160,6 +158,26 @@ export interface PublicRouterSummary {
   id: string;
   name: string;
   location: string;
+}
+
+export interface ActiveRouterMatch extends PublicRouterSummary {
+  operatorId: string;
+  isActive: boolean;
+}
+
+export interface PublicOperatorRecord {
+  id: string;
+  name: string;
+  slug: string;
+  logoUrl: string | null;
+  supportPhone: string | null;
+  freeTrialEnabled: boolean;
+  freeTrialDurationMinutes: number;
+  billingExempt: boolean;
+  subscriptionStatus: string;
+  trialEndsAt: Date | null;
+  subscriptionExpiresAt: Date | null;
+  graceEndsAt: Date | null;
 }
 
 export interface PortalBootstrapInput {
@@ -317,7 +335,9 @@ export class OperatorService {
         },
         _sum: { amount: true },
       }),
-      this.prisma.session.count({ where: { ...tenantWhere, status: "ACTIVE" } }),
+      this.prisma.session.count({
+        where: { ...tenantWhere, status: "ACTIVE" },
+      }),
       this.prisma.session.count({ where: tenantWhere }),
     ]);
 
@@ -344,10 +364,7 @@ export class OperatorService {
     return operator;
   }
 
-  async updateSettings(
-    operatorId: string,
-    input: UpdateOperatorSettingsInput
-  ): Promise<OperatorSettings> {
+  private async assertOperatorExists(operatorId: string): Promise<void> {
     const existing = await this.prisma.operator.findUnique({
       where: { id: operatorId },
       select: { id: true },
@@ -355,6 +372,28 @@ export class OperatorService {
     if (!existing) {
       throw new OperatorNotFoundError();
     }
+  }
+
+  private async assertPlanOwnedByOperator(planId: string, operatorId?: string) {
+    const existingPlan = await this.prisma.plan.findUnique({
+      where: { id: planId },
+    });
+
+    if (
+      !existingPlan ||
+      (operatorId && existingPlan.operatorId !== operatorId)
+    ) {
+      throw new PlanNotFoundError();
+    }
+
+    return existingPlan;
+  }
+
+  async updateSettings(
+    operatorId: string,
+    input: UpdateOperatorSettingsInput
+  ): Promise<OperatorSettings> {
+    await this.assertOperatorExists(operatorId);
 
     const updateData: Prisma.OperatorUpdateInput = {};
     if (input.name !== undefined) {
@@ -400,13 +439,7 @@ export class OperatorService {
       throw new InvalidLogoError("Logo file exceeds 1MB limit");
     }
 
-    const existing = await this.prisma.operator.findUnique({
-      where: { id: operatorId },
-      select: { id: true },
-    });
-    if (!existing) {
-      throw new OperatorNotFoundError();
-    }
+    await this.assertOperatorExists(operatorId);
 
     const logoUrl = await this.logoStorage.uploadLogo({
       operatorId,
@@ -477,23 +510,14 @@ export class OperatorService {
     input: UpdatePlanInput,
     operatorId?: string
   ) {
-    const { operatorId: _ignoredOperatorId, ...updates } = input;
-    void _ignoredOperatorId;
+    const existingPlan = await this.assertPlanOwnedByOperator(
+      planId,
+      operatorId
+    );
 
-    const existingPlan = await this.prisma.plan.findUnique({
-      where: { id: planId },
-    });
-
-    if (
-      !existingPlan ||
-      (operatorId && existingPlan.operatorId !== operatorId)
-    ) {
-      throw new PlanNotFoundError();
-    }
-
-    if (updates.routerId !== undefined) {
+    if (input.routerId !== undefined) {
       const targetRouter = await this.prisma.router.findUnique({
-        where: { id: updates.routerId },
+        where: { id: input.routerId },
       });
 
       if (
@@ -504,23 +528,40 @@ export class OperatorService {
       }
     }
 
+    const data: Prisma.PlanUncheckedUpdateInput = {};
+    if (input.name !== undefined) {
+      data.name = input.name;
+    }
+    if (input.description !== undefined) {
+      data.description = input.description;
+    }
+    if (input.price !== undefined) {
+      data.price = input.price;
+    }
+    if (input.duration !== undefined) {
+      data.duration = input.duration;
+    }
+    if (input.dataLimit !== undefined) {
+      data.dataLimit = input.dataLimit;
+    }
+    if (input.speedLimit !== undefined) {
+      data.speedLimit = input.speedLimit;
+    }
+    if (input.isActive !== undefined) {
+      data.isActive = input.isActive;
+    }
+    if (input.routerId !== undefined) {
+      data.routerId = input.routerId;
+    }
+
     return this.prisma.plan.update({
       where: { id: planId },
-      data: updates as Prisma.PlanUpdateInput,
+      data,
     });
   }
 
   async deactivatePlan(planId: string, operatorId?: string): Promise<void> {
-    const existingPlan = await this.prisma.plan.findUnique({
-      where: { id: planId },
-    });
-
-    if (
-      !existingPlan ||
-      (operatorId && existingPlan.operatorId !== operatorId)
-    ) {
-      throw new PlanNotFoundError();
-    }
+    await this.assertPlanOwnedByOperator(planId, operatorId);
 
     await this.prisma.plan.update({
       where: { id: planId },
@@ -575,7 +616,7 @@ export class OperatorService {
   private async findMatchingActiveRouters(
     query: string,
     operatorId?: string
-  ): Promise<Array<{ id: string; name: string; location: string; operatorId: string; isActive: boolean }>> {
+  ): Promise<ActiveRouterMatch[]> {
     const normalizedQuery = query.trim().toLowerCase();
     if (!normalizedQuery) {
       return [];
@@ -603,9 +644,7 @@ export class OperatorService {
     );
   }
 
-  async listPublicRouters(
-    operatorId?: string
-  ): Promise<PublicRouterSummary[]> {
+  async listPublicRouters(operatorId?: string): Promise<PublicRouterSummary[]> {
     return this.prisma.router.findMany({
       where: {
         isActive: true,
@@ -659,9 +698,9 @@ export class OperatorService {
     });
   }
 
-  async getPortalBootstrap(
+  private async resolveBootstrapOperator(
     input: PortalBootstrapInput
-  ): Promise<PortalBootstrapResult> {
+  ): Promise<PublicOperatorRecord> {
     const rawSlug =
       typeof input.slug === "string" ? input.slug.trim().toLowerCase() : "";
     const rawRouterId =
@@ -671,30 +710,18 @@ export class OperatorService {
           ? input.router.trim()
           : "";
 
-    let operator: {
-      id: string;
-      name: string;
-      slug: string;
-      logoUrl: string | null;
-      supportPhone: string | null;
-      freeTrialEnabled: boolean;
-      freeTrialDurationMinutes: number;
-      billingExempt: boolean;
-      subscriptionStatus: string;
-      trialEndsAt: Date | null;
-      subscriptionExpiresAt: Date | null;
-      graceEndsAt: Date | null;
-    } | null;
-
     if (rawSlug) {
-      operator = await this.prisma.operator.findUnique({
+      const operator = await this.prisma.operator.findUnique({
         where: { slug: rawSlug },
         select: PUBLIC_OPERATOR_SELECT,
       });
       if (!operator) {
         throw new OperatorNotFoundError("Portal not found");
       }
-    } else if (rawRouterId) {
+      return operator;
+    }
+
+    if (rawRouterId) {
       let targetRouter: {
         id: string;
         operatorId: string;
@@ -713,24 +740,31 @@ export class OperatorService {
         throw new RouterNotFoundError("Router not found");
       }
 
-      operator = await this.prisma.operator.findUnique({
+      const operator = await this.prisma.operator.findUnique({
         where: { id: targetRouter.operatorId },
         select: PUBLIC_OPERATOR_SELECT,
       });
-
       if (!operator) {
         throw new OperatorNotFoundError("Portal not found");
       }
-    } else {
-      throw new OperatorNotFoundError("Portal not found");
+      return operator;
     }
+
+    throw new OperatorNotFoundError("Portal not found");
+  }
+
+  async getPortalBootstrap(
+    input: PortalBootstrapInput
+  ): Promise<PortalBootstrapResult> {
+    const operator = await this.resolveBootstrapOperator(input);
 
     const [routers, plans] = await Promise.all([
       this.listPublicRouters(operator.id),
       this.listPublicPlans({ operatorId: operator.id }),
     ]);
 
-    const subscriptionStatus = this.subscriptionService.evaluateStatus(operator);
+    const subscriptionStatus =
+      this.subscriptionService.evaluateStatus(operator);
     const serviceUnavailable = isLockedSubscriptionStatus(subscriptionStatus);
 
     return {
@@ -825,24 +859,14 @@ export class OperatorService {
     operatorId: string,
     maxRouters: number
   ): Promise<OperatorSummary> {
-    if (
-      !Number.isInteger(maxRouters) ||
-      maxRouters < 1 ||
-      maxRouters > 1000
-    ) {
+    if (!Number.isInteger(maxRouters) || maxRouters < 1 || maxRouters > 1000) {
       throw new InvalidMaxRoutersError();
     }
 
-    const existing = await this.prisma.operator.findUnique({
-      where: { id: operatorId },
-      select: { id: true },
-    });
-    if (!existing) {
-      throw new OperatorNotFoundError();
-    }
+    await this.assertOperatorExists(operatorId);
 
     const updated = await this.prisma.operator.update({
-      where: { id: existing.id },
+      where: { id: operatorId },
       data: { maxRouters },
       select: OPERATOR_SUMMARY_SELECT,
     });
@@ -869,6 +893,3 @@ export class OperatorService {
     return this.buildOperatorSummary(updated);
   }
 }
-
-export const defaultOperatorService = new OperatorService();
-export default defaultOperatorService;

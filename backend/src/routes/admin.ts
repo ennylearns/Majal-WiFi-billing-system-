@@ -400,7 +400,31 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
         const { id } = req.params;
         const operatorId = resolveScopedOperatorId(req);
 
-        const plan = await operatorService.updatePlan(id, req.body, operatorId);
+        const {
+          name,
+          description,
+          price,
+          duration,
+          dataLimit,
+          speedLimit,
+          routerId,
+          isActive,
+        } = req.body;
+
+        const plan = await operatorService.updatePlan(
+          id,
+          {
+            name,
+            description,
+            price,
+            duration,
+            dataLimit,
+            speedLimit,
+            routerId,
+            isActive,
+          },
+          operatorId
+        );
 
         res.json({ success: true, data: plan });
       } catch (error) {
