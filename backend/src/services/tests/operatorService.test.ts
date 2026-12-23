@@ -5,6 +5,7 @@ import { SubscriptionService } from "../subscriptionService";
 import { FakeLogoStorage } from "../logoStorage";
 import {
   InvalidLogoError,
+  InvalidMaxRoutersError,
   OperatorNotFoundError,
   OperatorService,
   PlanNotFoundError,
@@ -559,5 +560,378 @@ describe("OperatorService", () => {
       status: "error",
       message: "Connection refused",
     });
+  });
+
+  test("resolvePublicOperatorId resolves by operatorId, slug, routerId, or default majal", async () => {
+    const majal = await prisma.operator.create({
+      data: { name: "Majal HQ", slug: "majal" },
+    });
+    const opA = await prisma.operator.create({
+      data: { name: "Alpha WiFi", slug: "alpha-wifi" },
+    });
+    const routerA = await prisma.router.create({
+      data: {
+        operatorId: opA.id,
+        name: "Router A",
+        location: "Lagos",
+        host: "10.0.0.10",
+        username: "u",
+        password: "p",
+      },
+    });
+
+    assert.equal(
+      await operatorService.resolvePublicOperatorId({
+        operatorId: "  explicit-id  ",
+        slug: "alpha-wifi",
+      }),
+      "explicit-id"
+    );
+    assert.equal(
+      await operatorService.resolvePublicOperatorId({ slug: "alpha-wifi" }),
+      opA.id
+    );
+    assert.equal(
+      await operatorService.resolvePublicOperatorId({ slug: "missing-slug" }),
+      null
+    );
+    assert.equal(
+      await operatorService.resolvePublicOperatorId({ routerId: routerA.id }),
+      opA.id
+    );
+    assert.equal(
+      await operatorService.resolvePublicOperatorId({ routerId: "missing-r" }),
+      null
+    );
+    assert.equal(
+      await operatorService.resolvePublicOperatorId({}),
+      majal.id
+    );
+    assert.equal(
+      await operatorService.resolveOperatorIdByRouterId(routerA.id),
+      opA.id
+    );
+    assert.equal(
+      await operatorService.resolveOperatorIdByRouterId("missing-r"),
+      null
+    );
+  });
+
+  test("listPublicRouters and listPublicPlans filter by operator, exact routerId, and fuzzy router match", async () => {
+    const opA = await prisma.operator.create({
+      data: { name: "Alpha WiFi", slug: "alpha-wifi" },
+    });
+    const opB = await prisma.operator.create({
+      data: { name: "Beta WiFi", slug: "beta-wifi" },
+    });
+
+    const routerA1 = await prisma.router.create({
+      data: {
+        operatorId: opA.id,
+        name: "Lobby AP",
+        location: "Victoria Island",
+        host: "10.0.1.1",
+        username: "u",
+        password: "p",
+        isActive: true,
+      },
+    });
+    await prisma.router.create({
+      data: {
+        operatorId: opA.id,
+        name: "Offline AP",
+        location: "Ikoyi",
+        host: "10.0.1.2",
+        username: "u",
+        password: "p",
+        isActive: false,
+      },
+    });
+    const routerB1 = await prisma.router.create({
+      data: {
+        operatorId: opB.id,
+        name: "Lobby AP",
+        location: "Abuja",
+        host: "10.0.2.1",
+        username: "u",
+        password: "p",
+        isActive: true,
+      },
+    });
+
+    const planA = await prisma.plan.create({
+      data: {
+        operatorId: opA.id,
+        routerId: routerA1.id,
+        name: "Day Pass",
+        price: 500,
+        duration: 24,
+        dataLimit: "Unlimited",
+        speedLimit: "10Mbps",
+        isActive: true,
+      },
+    });
+    await prisma.plan.create({
+      data: {
+        operatorId: opA.id,
+        routerId: routerA1.id,
+        name: "Archived Pass",
+        price: 200,
+        duration: 12,
+        dataLimit: "1GB",
+        speedLimit: "5Mbps",
+        isActive: false,
+      },
+    });
+    await prisma.plan.create({
+      data: {
+        operatorId: opB.id,
+        routerId: routerB1.id,
+        name: "Beta Pass",
+        price: 800,
+        duration: 24,
+        dataLimit: "Unlimited",
+        speedLimit: "20Mbps",
+        isActive: true,
+      },
+    });
+
+    const publicRouters = await operatorService.listPublicRouters(opA.id);
+    assert.deepEqual(publicRouters, [
+      { id: routerA1.id, name: "Lobby AP", location: "Victoria Island" },
+    ]);
+
+    const exactPlans = await operatorService.listPublicPlans({
+      operatorId: opA.id,
+      routerId: routerA1.id,
+    });
+    assert.equal(exactPlans.length, 1);
+    assert.equal(exactPlans[0].id, planA.id);
+
+    const fuzzyByName = await operatorService.listPublicPlans({
+      operatorId: opA.id,
+      router: "lobby ap",
+    });
+    assert.equal(fuzzyByName.length, 1);
+    assert.equal(fuzzyByName[0].id, planA.id);
+
+    const fuzzyByLocation = await operatorService.listPublicPlans({
+      operatorId: opA.id,
+      router: "VICTORIA ISLAND",
+    });
+    assert.equal(fuzzyByLocation.length, 1);
+    assert.equal(fuzzyByLocation[0].id, planA.id);
+
+    const fuzzyMiss = await operatorService.listPublicPlans({
+      operatorId: opA.id,
+      router: "abuja",
+    });
+    assert.deepEqual(fuzzyMiss, []);
+  });
+
+  test("getPortalBootstrap resolves by slug or fuzzy router, evaluates soft lock, and throws typed not-found errors", async () => {
+    const expiredDate = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    const op = await prisma.operator.create({
+      data: {
+        name: "Locked Cafe",
+        slug: "locked-cafe",
+        supportPhone: "+2348099999999",
+        logoUrl: "https://cdn.example.com/logo.png",
+        freeTrialEnabled: true,
+        freeTrialDurationMinutes: 15,
+        billingExempt: false,
+        subscriptionStatus: "SOFT_LOCKED",
+        subscriptionExpiresAt: expiredDate,
+        graceEndsAt: expiredDate,
+      },
+    });
+    const activeRouter = await prisma.router.create({
+      data: {
+        operatorId: op.id,
+        name: "Main Hall",
+        location: "Lekki Phase 1",
+        host: "10.0.3.1",
+        username: "u",
+        password: "p",
+        isActive: true,
+      },
+    });
+    const inactiveRouter = await prisma.router.create({
+      data: {
+        operatorId: op.id,
+        name: "Old Router",
+        location: "Yaba",
+        host: "10.0.3.2",
+        username: "u",
+        password: "p",
+        isActive: false,
+      },
+    });
+    const plan = await prisma.plan.create({
+      data: {
+        operatorId: op.id,
+        routerId: activeRouter.id,
+        name: "Hourly",
+        price: 300,
+        duration: 1,
+        dataLimit: "Unlimited",
+        speedLimit: "10Mbps",
+        isActive: true,
+      },
+    });
+
+    const bySlug = await operatorService.getPortalBootstrap({
+      slug: "  LOCKED-CAFE  ",
+    });
+    assert.equal(bySlug.operator.id, op.id);
+    assert.equal(bySlug.operator.name, "Locked Cafe");
+    assert.equal(bySlug.operator.subscriptionStatus, "SOFT_LOCKED");
+    assert.equal(bySlug.operator.serviceUnavailable, true);
+    assert.deepEqual(bySlug.routers, [
+      { id: activeRouter.id, name: "Main Hall", location: "Lekki Phase 1" },
+    ]);
+    assert.equal(bySlug.plans.length, 1);
+    assert.equal(bySlug.plans[0].id, plan.id);
+
+    const byFuzzyRouter = await operatorService.getPortalBootstrap({
+      router: "lekki phase 1",
+    });
+    assert.equal(byFuzzyRouter.operator.id, op.id);
+
+    await assert.rejects(
+      () => operatorService.getPortalBootstrap({ slug: "does-not-exist" }),
+      OperatorNotFoundError
+    );
+    await assert.rejects(
+      () => operatorService.getPortalBootstrap({ routerId: inactiveRouter.id }),
+      RouterNotFoundError
+    );
+    await assert.rejects(
+      () => operatorService.getPortalBootstrap({ routerId: "missing-router" }),
+      RouterNotFoundError
+    );
+  });
+
+  test("platform operator summaries and mutations aggregate volume, validate maxRouters, toggle exempt, and wrap subscription actions", async () => {
+    const op = await prisma.operator.create({
+      data: {
+        name: "Gamma WiFi",
+        slug: "gamma-wifi",
+        billingExempt: false,
+        maxRouters: 3,
+      },
+    });
+    const user = await prisma.user.create({
+      data: {
+        operatorId: op.id,
+        phone: "+2348012345678",
+        role: "CUSTOMER",
+      },
+    });
+    const router = await prisma.router.create({
+      data: {
+        operatorId: op.id,
+        name: "Gamma AP",
+        location: "Kano",
+        host: "10.0.4.1",
+        username: "u",
+        password: "p",
+      },
+    });
+    const plan = await prisma.plan.create({
+      data: {
+        operatorId: op.id,
+        routerId: router.id,
+        name: "Weekly",
+        price: 1500,
+        duration: 168,
+        dataLimit: "Unlimited",
+        speedLimit: "20Mbps",
+      },
+    });
+    await prisma.payment.create({
+      data: {
+        operatorId: op.id,
+        userId: user.id,
+        planId: plan.id,
+        amount: 1500,
+        status: "COMPLETED",
+      },
+    });
+    await prisma.payment.create({
+      data: {
+        operatorId: op.id,
+        userId: user.id,
+        planId: plan.id,
+        amount: 999,
+        status: "PENDING",
+      },
+    });
+
+    const summaries = await operatorService.listOperatorSummaries();
+    assert.equal(summaries.length, 1);
+    assert.equal(summaries[0].id, op.id);
+    assert.equal(summaries[0].routerCount, 1);
+    assert.equal(summaries[0].totalPaymentVolume, 1500);
+    assert.equal(summaries[0].rawSubscriptionStatus, op.subscriptionStatus);
+
+    const toggled = await operatorService.setBillingExempt(op.id);
+    assert.equal(toggled.billingExempt, true);
+    assert.equal(toggled.subscriptionStatus, "EXEMPT");
+
+    const explicitlyUnset = await operatorService.setBillingExempt(op.id, false);
+    assert.equal(explicitlyUnset.billingExempt, false);
+
+    await assert.rejects(
+      () => operatorService.setBillingExempt("missing-op", true),
+      OperatorNotFoundError
+    );
+
+    await assert.rejects(
+      () => operatorService.updateMaxRouters(op.id, 0),
+      InvalidMaxRoutersError
+    );
+    await assert.rejects(
+      () => operatorService.updateMaxRouters(op.id, 1001),
+      InvalidMaxRoutersError
+    );
+    await assert.rejects(
+      () => operatorService.updateMaxRouters(op.id, 2.5),
+      InvalidMaxRoutersError
+    );
+    await assert.rejects(
+      () => operatorService.updateMaxRouters("missing-op", 5),
+      OperatorNotFoundError
+    );
+
+    const capped = await operatorService.updateMaxRouters(op.id, 12);
+    assert.equal(capped.maxRouters, 12);
+
+    const granted = await operatorService.grantSubscriptionDays(op.id, 14);
+    assert.equal(granted.subscriptionStatus, "ACTIVE");
+    assert.equal(granted.routerCount, 1);
+    assert.equal(granted.totalPaymentVolume, 1500);
+    assert.ok(granted.expiryDate);
+
+    const suspended = await operatorService.suspendOperator(op.id);
+    assert.equal(suspended.subscriptionStatus, "SUSPENDED");
+    assert.equal(suspended.rawSubscriptionStatus, "SUSPENDED");
+
+    const unsuspended = await operatorService.unsuspendOperator(op.id);
+    assert.equal(unsuspended.subscriptionStatus, "ACTIVE");
+    assert.equal(unsuspended.rawSubscriptionStatus, "ACTIVE");
+
+    await assert.rejects(
+      () => operatorService.grantSubscriptionDays("missing-op", 10),
+      OperatorNotFoundError
+    );
+    await assert.rejects(
+      () => operatorService.suspendOperator("missing-op"),
+      OperatorNotFoundError
+    );
+    await assert.rejects(
+      () => operatorService.unsuspendOperator("missing-op"),
+      OperatorNotFoundError
+    );
   });
 });

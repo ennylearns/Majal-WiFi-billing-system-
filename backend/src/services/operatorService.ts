@@ -6,6 +6,8 @@ import defaultLogoStorage, {
   normalizeLogoMimeType,
 } from "./logoStorage";
 import defaultSubscriptionService, {
+  EffectiveSubscriptionStatus,
+  isLockedSubscriptionStatus,
   OperatorNotFoundError,
   SubscriptionService,
 } from "./subscriptionService";
@@ -27,6 +29,13 @@ export class InvalidLogoError extends Error {
   }
 }
 
+export class InvalidMaxRoutersError extends Error {
+  constructor(message = "maxRouters must be an integer between 1 and 1000") {
+    super(message);
+    this.name = "InvalidMaxRoutersError";
+  }
+}
+
 export const OPERATOR_SETTINGS_SELECT = {
   id: true,
   name: true,
@@ -35,6 +44,35 @@ export const OPERATOR_SETTINGS_SELECT = {
   logoUrl: true,
   freeTrialEnabled: true,
   freeTrialDurationMinutes: true,
+} as const;
+
+export const PUBLIC_OPERATOR_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  logoUrl: true,
+  supportPhone: true,
+  freeTrialEnabled: true,
+  freeTrialDurationMinutes: true,
+  billingExempt: true,
+  subscriptionStatus: true,
+  trialEndsAt: true,
+  subscriptionExpiresAt: true,
+  graceEndsAt: true,
+} as const;
+
+export const OPERATOR_SUMMARY_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  billingExempt: true,
+  maxRouters: true,
+  subscriptionStatus: true,
+  trialEndsAt: true,
+  subscriptionExpiresAt: true,
+  graceEndsAt: true,
+  createdAt: true,
+  updatedAt: true,
 } as const;
 
 export interface OnboardingChecklist {
@@ -104,6 +142,68 @@ export interface UpdatePlanInput {
 export interface DatabaseHealthResult {
   status: "ok" | "error";
   message: string;
+}
+
+export interface PublicOperatorLookupInput {
+  operatorId?: string;
+  slug?: string;
+  routerId?: string;
+}
+
+export interface ListPublicPlansInput {
+  operatorId?: string;
+  routerId?: string;
+  router?: string;
+}
+
+export interface PublicRouterSummary {
+  id: string;
+  name: string;
+  location: string;
+}
+
+export interface PortalBootstrapInput {
+  slug?: string;
+  routerId?: string;
+  router?: string;
+}
+
+export interface PortalBootstrapResult {
+  operator: {
+    id: string;
+    name: string;
+    slug: string;
+    logoUrl: string | null;
+    supportPhone: string | null;
+    freeTrialEnabled: boolean;
+    freeTrialDurationMinutes: number;
+    subscriptionStatus: EffectiveSubscriptionStatus;
+    serviceUnavailable: boolean;
+  };
+  routers: PublicRouterSummary[];
+  plans: Awaited<ReturnType<OperatorService["listPublicPlans"]>>;
+}
+
+export interface OperatorSummaryRecord {
+  id: string;
+  name: string;
+  slug: string;
+  billingExempt: boolean;
+  maxRouters: number;
+  subscriptionStatus: string;
+  trialEndsAt: Date | null;
+  subscriptionExpiresAt: Date | null;
+  graceEndsAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface OperatorSummary extends OperatorSummaryRecord {
+  routerCount: number;
+  subscriptionStatus: EffectiveSubscriptionStatus;
+  rawSubscriptionStatus: string;
+  expiryDate: Date | null;
+  totalPaymentVolume: number;
 }
 
 export class OperatorService {
@@ -426,6 +526,347 @@ export class OperatorService {
       where: { id: planId },
       data: { isActive: false },
     });
+  }
+
+  async resolveOperatorIdByRouterId(routerId: string): Promise<string | null> {
+    const trimmedRouterId = routerId.trim();
+    if (!trimmedRouterId) {
+      return null;
+    }
+
+    const targetRouter = await this.prisma.router.findUnique({
+      where: { id: trimmedRouterId },
+      select: { operatorId: true },
+    });
+    return targetRouter ? targetRouter.operatorId : null;
+  }
+
+  async resolvePublicOperatorId(
+    input: PublicOperatorLookupInput
+  ): Promise<string | null> {
+    const operatorId =
+      typeof input.operatorId === "string" ? input.operatorId.trim() : "";
+    if (operatorId) {
+      return operatorId;
+    }
+
+    const slug = typeof input.slug === "string" ? input.slug.trim() : "";
+    if (slug) {
+      const operator = await this.prisma.operator.findUnique({
+        where: { slug },
+        select: { id: true },
+      });
+      return operator ? operator.id : null;
+    }
+
+    const routerId =
+      typeof input.routerId === "string" ? input.routerId.trim() : "";
+    if (routerId) {
+      return this.resolveOperatorIdByRouterId(routerId);
+    }
+
+    const defaultOperator = await this.prisma.operator.findUnique({
+      where: { slug: "majal" },
+      select: { id: true },
+    });
+    return defaultOperator ? defaultOperator.id : null;
+  }
+
+  private async findMatchingActiveRouters(
+    query: string,
+    operatorId?: string
+  ): Promise<Array<{ id: string; name: string; location: string; operatorId: string; isActive: boolean }>> {
+    const normalizedQuery = query.trim().toLowerCase();
+    if (!normalizedQuery) {
+      return [];
+    }
+
+    const activeRouters = await this.prisma.router.findMany({
+      where: {
+        isActive: true,
+        ...(operatorId ? { operatorId } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        location: true,
+        operatorId: true,
+        isActive: true,
+      },
+    });
+
+    return activeRouters.filter(
+      (router) =>
+        router.id.toLowerCase() === normalizedQuery ||
+        router.name.toLowerCase() === normalizedQuery ||
+        router.location.toLowerCase() === normalizedQuery
+    );
+  }
+
+  async listPublicRouters(
+    operatorId?: string
+  ): Promise<PublicRouterSummary[]> {
+    return this.prisma.router.findMany({
+      where: {
+        isActive: true,
+        ...(operatorId ? { operatorId } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        location: true,
+      },
+      orderBy: { name: "asc" },
+    });
+  }
+
+  async listPublicPlans(input: ListPublicPlansInput) {
+    const where: Prisma.PlanWhereInput = {
+      isActive: true,
+      ...(input.operatorId ? { operatorId: input.operatorId } : {}),
+    };
+
+    const exactRouterId =
+      typeof input.routerId === "string" ? input.routerId.trim() : "";
+    const fuzzyRouter =
+      typeof input.router === "string" ? input.router.trim() : "";
+
+    if (exactRouterId) {
+      where.routerId = exactRouterId;
+    } else if (fuzzyRouter) {
+      const matched = await this.findMatchingActiveRouters(
+        fuzzyRouter,
+        input.operatorId
+      );
+      if (matched.length === 0) {
+        return [];
+      }
+      where.routerId = { in: matched.map((router) => router.id) };
+    }
+
+    return this.prisma.plan.findMany({
+      where,
+      orderBy: { price: "asc" },
+      include: {
+        router: {
+          select: {
+            id: true,
+            name: true,
+            location: true,
+          },
+        },
+      },
+    });
+  }
+
+  async getPortalBootstrap(
+    input: PortalBootstrapInput
+  ): Promise<PortalBootstrapResult> {
+    const rawSlug =
+      typeof input.slug === "string" ? input.slug.trim().toLowerCase() : "";
+    const rawRouterId =
+      typeof input.routerId === "string" && input.routerId.trim() !== ""
+        ? input.routerId.trim()
+        : typeof input.router === "string"
+          ? input.router.trim()
+          : "";
+
+    let operator: {
+      id: string;
+      name: string;
+      slug: string;
+      logoUrl: string | null;
+      supportPhone: string | null;
+      freeTrialEnabled: boolean;
+      freeTrialDurationMinutes: number;
+      billingExempt: boolean;
+      subscriptionStatus: string;
+      trialEndsAt: Date | null;
+      subscriptionExpiresAt: Date | null;
+      graceEndsAt: Date | null;
+    } | null;
+
+    if (rawSlug) {
+      operator = await this.prisma.operator.findUnique({
+        where: { slug: rawSlug },
+        select: PUBLIC_OPERATOR_SELECT,
+      });
+      if (!operator) {
+        throw new OperatorNotFoundError("Portal not found");
+      }
+    } else if (rawRouterId) {
+      let targetRouter: {
+        id: string;
+        operatorId: string;
+        isActive: boolean;
+      } | null = await this.prisma.router.findUnique({
+        where: { id: rawRouterId },
+        select: { id: true, operatorId: true, isActive: true },
+      });
+
+      if (!targetRouter) {
+        const matched = await this.findMatchingActiveRouters(rawRouterId);
+        targetRouter = matched[0] ?? null;
+      }
+
+      if (!targetRouter || !targetRouter.isActive) {
+        throw new RouterNotFoundError("Router not found");
+      }
+
+      operator = await this.prisma.operator.findUnique({
+        where: { id: targetRouter.operatorId },
+        select: PUBLIC_OPERATOR_SELECT,
+      });
+
+      if (!operator) {
+        throw new OperatorNotFoundError("Portal not found");
+      }
+    } else {
+      throw new OperatorNotFoundError("Portal not found");
+    }
+
+    const [routers, plans] = await Promise.all([
+      this.listPublicRouters(operator.id),
+      this.listPublicPlans({ operatorId: operator.id }),
+    ]);
+
+    const subscriptionStatus = this.subscriptionService.evaluateStatus(operator);
+    const serviceUnavailable = isLockedSubscriptionStatus(subscriptionStatus);
+
+    return {
+      operator: {
+        id: operator.id,
+        name: operator.name,
+        slug: operator.slug,
+        logoUrl: operator.logoUrl,
+        supportPhone: operator.supportPhone,
+        freeTrialEnabled: operator.freeTrialEnabled,
+        freeTrialDurationMinutes: operator.freeTrialDurationMinutes,
+        subscriptionStatus,
+        serviceUnavailable,
+      },
+      routers,
+      plans,
+    };
+  }
+
+  private async buildOperatorSummary(
+    operator: OperatorSummaryRecord
+  ): Promise<OperatorSummary> {
+    const [routerCount, paymentAgg] = await Promise.all([
+      this.prisma.router.count({ where: { operatorId: operator.id } }),
+      this.prisma.payment.aggregate({
+        where: { operatorId: operator.id, status: "COMPLETED" },
+        _sum: { amount: true },
+      }),
+    ]);
+
+    const effectiveStatus = this.subscriptionService.evaluateStatus(operator);
+    const expiryDate =
+      operator.subscriptionExpiresAt ?? operator.trialEndsAt ?? null;
+
+    return {
+      id: operator.id,
+      name: operator.name,
+      slug: operator.slug,
+      billingExempt: operator.billingExempt,
+      maxRouters: operator.maxRouters,
+      routerCount,
+      subscriptionStatus: effectiveStatus,
+      rawSubscriptionStatus: operator.subscriptionStatus,
+      trialEndsAt: operator.trialEndsAt,
+      subscriptionExpiresAt: operator.subscriptionExpiresAt,
+      graceEndsAt: operator.graceEndsAt,
+      expiryDate,
+      totalPaymentVolume: Number(paymentAgg._sum.amount ?? 0),
+      createdAt: operator.createdAt,
+      updatedAt: operator.updatedAt,
+    };
+  }
+
+  async listOperatorSummaries(): Promise<OperatorSummary[]> {
+    const operators = await this.prisma.operator.findMany({
+      orderBy: { createdAt: "asc" },
+      select: OPERATOR_SUMMARY_SELECT,
+    });
+
+    return Promise.all(
+      operators.map((operator) => this.buildOperatorSummary(operator))
+    );
+  }
+
+  async setBillingExempt(
+    operatorId: string,
+    billingExempt?: boolean
+  ): Promise<OperatorSummary> {
+    const existing = await this.prisma.operator.findUnique({
+      where: { id: operatorId },
+      select: { id: true, billingExempt: true },
+    });
+    if (!existing) {
+      throw new OperatorNotFoundError();
+    }
+
+    const nextBillingExempt =
+      typeof billingExempt === "boolean"
+        ? billingExempt
+        : !existing.billingExempt;
+
+    const updated = await this.prisma.operator.update({
+      where: { id: existing.id },
+      data: { billingExempt: nextBillingExempt },
+      select: OPERATOR_SUMMARY_SELECT,
+    });
+
+    return this.buildOperatorSummary(updated);
+  }
+
+  async updateMaxRouters(
+    operatorId: string,
+    maxRouters: number
+  ): Promise<OperatorSummary> {
+    if (
+      !Number.isInteger(maxRouters) ||
+      maxRouters < 1 ||
+      maxRouters > 1000
+    ) {
+      throw new InvalidMaxRoutersError();
+    }
+
+    const existing = await this.prisma.operator.findUnique({
+      where: { id: operatorId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new OperatorNotFoundError();
+    }
+
+    const updated = await this.prisma.operator.update({
+      where: { id: existing.id },
+      data: { maxRouters },
+      select: OPERATOR_SUMMARY_SELECT,
+    });
+
+    return this.buildOperatorSummary(updated);
+  }
+
+  async grantSubscriptionDays(
+    operatorId: string,
+    days: number
+  ): Promise<OperatorSummary> {
+    const updated = await this.subscriptionService.grantDays(operatorId, days);
+    return this.buildOperatorSummary(updated);
+  }
+
+  async suspendOperator(operatorId: string): Promise<OperatorSummary> {
+    const updated = await this.subscriptionService.suspendOperator(operatorId);
+    return this.buildOperatorSummary(updated);
+  }
+
+  async unsuspendOperator(operatorId: string): Promise<OperatorSummary> {
+    const updated =
+      await this.subscriptionService.unsuspendOperator(operatorId);
+    return this.buildOperatorSummary(updated);
   }
 }
 

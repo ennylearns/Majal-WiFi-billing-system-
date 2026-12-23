@@ -13,9 +13,12 @@ import defaultSessionService, {
 import defaultPaymentsRouter, { createPaymentsRouter } from "./payments";
 import { PaymentService } from "../services/paymentService";
 import defaultSubscriptionService, {
-  isLockedSubscriptionStatus,
+  OperatorNotFoundError,
   SubscriptionService,
 } from "../services/subscriptionService";
+import defaultOperatorService, {
+  OperatorService,
+} from "../services/operatorService";
 import defaultRouterService, {
   ProvisioningTokenError,
   RouterInactiveError,
@@ -39,6 +42,7 @@ export interface PublicRouterDeps {
   paymentsRouter?: express.Router;
   routerService?: RouterService;
   subscriptionService?: SubscriptionService;
+  operatorService?: OperatorService;
   voucherService?: VoucherService;
   now?: () => Date;
   voucherRedeemRateLimitStore?: Map<string, number[]>;
@@ -54,6 +58,11 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
     (deps.prisma
       ? new SubscriptionService(prisma)
       : defaultSubscriptionService);
+  const operatorService =
+    deps.operatorService ??
+    (deps.prisma || deps.subscriptionService
+      ? new OperatorService(prisma, subscriptionService)
+      : defaultOperatorService);
   const routerService =
     deps.routerService ??
     (deps.prisma
@@ -153,40 +162,15 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
   const resolvePublicOperatorId = async (
     req: Request
   ): Promise<string | null> => {
-    const slug =
-      typeof req.query.slug === "string" ? req.query.slug.trim() : "";
-    const operatorId =
-      typeof req.query.operatorId === "string"
-        ? req.query.operatorId.trim()
-        : "";
-    const routerId =
-      typeof req.query.routerId === "string" ? req.query.routerId.trim() : "";
-
-    if (operatorId) {
-      return operatorId;
-    }
-
-    if (slug) {
-      const operator = await prisma.operator.findUnique({
-        where: { slug },
-        select: { id: true },
-      });
-      return operator ? operator.id : null;
-    }
-
-    if (routerId) {
-      const targetRouter = await prisma.router.findUnique({
-        where: { id: routerId },
-        select: { operatorId: true },
-      });
-      return targetRouter ? targetRouter.operatorId : null;
-    }
-
-    const defaultOperator = await prisma.operator.findUnique({
-      where: { slug: "majal" },
-      select: { id: true },
+    return operatorService.resolvePublicOperatorId({
+      operatorId:
+        typeof req.query.operatorId === "string"
+          ? req.query.operatorId
+          : undefined,
+      slug: typeof req.query.slug === "string" ? req.query.slug : undefined,
+      routerId:
+        typeof req.query.routerId === "string" ? req.query.routerId : undefined,
     });
-    return defaultOperator ? defaultOperator.id : null;
   };
 
   router.get("/routers", async (req: Request, res: Response) => {
@@ -196,18 +180,7 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
         return res.json({ success: true, data: [] });
       }
 
-      const routers = await prisma.router.findMany({
-        where: {
-          isActive: true,
-          ...(operatorId ? { operatorId } : {}),
-        },
-        select: {
-          id: true,
-          name: true,
-          location: true,
-        },
-        orderBy: { name: "asc" },
-      });
+      const routers = await operatorService.listPublicRouters(operatorId);
 
       res.json({ success: true, data: routers });
     } catch (error) {
@@ -225,49 +198,10 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
         return res.json({ success: true, data: [] });
       }
 
-      const where: any = {
-        isActive: true,
-        ...(operatorId ? { operatorId } : {}),
-      };
-
-      if (typeof routerId === "string" && routerId.trim() !== "") {
-        where.routerId = routerId.trim();
-      } else if (typeof routerQuery === "string" && routerQuery.trim() !== "") {
-        const q = routerQuery.trim().toLowerCase();
-        const activeRouters = await prisma.router.findMany({
-          where: {
-            isActive: true,
-            ...(operatorId ? { operatorId } : {}),
-          },
-          select: { id: true, name: true, location: true },
-        });
-
-        const matched = activeRouters.filter(
-          (r) =>
-            r.id.toLowerCase() === q ||
-            r.name.toLowerCase() === q ||
-            r.location.toLowerCase() === q
-        );
-
-        if (matched.length === 0) {
-          return res.json({ success: true, data: [] });
-        }
-
-        where.routerId = { in: matched.map((r) => r.id) };
-      }
-
-      const plans = await prisma.plan.findMany({
-        where,
-        orderBy: { price: "asc" },
-        include: {
-          router: {
-            select: {
-              id: true,
-              name: true,
-              location: true,
-            },
-          },
-        },
+      const plans = await operatorService.listPublicPlans({
+        operatorId,
+        routerId: typeof routerId === "string" ? routerId : undefined,
+        router: typeof routerQuery === "string" ? routerQuery : undefined,
       });
 
       res.json({ success: true, data: plans });
@@ -276,33 +210,13 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
     }
   });
 
-  const PUBLIC_OPERATOR_SELECT = {
-    id: true,
-    name: true,
-    slug: true,
-    logoUrl: true,
-    supportPhone: true,
-    freeTrialEnabled: true,
-    freeTrialDurationMinutes: true,
-    billingExempt: true,
-    subscriptionStatus: true,
-    trialEndsAt: true,
-    subscriptionExpiresAt: true,
-    graceEndsAt: true,
-  };
-
-  async function handlePortalBootstrap(
-    req: Request,
-    res: Response,
-    prisma: PrismaClient,
-    subscriptionService: SubscriptionService
-  ) {
+  async function handlePortalBootstrap(req: Request, res: Response) {
     try {
       const rawSlug =
         typeof req.params.slug === "string"
-          ? req.params.slug.trim().toLowerCase()
+          ? req.params.slug.trim()
           : typeof req.query.slug === "string"
-            ? req.query.slug.trim().toLowerCase()
+            ? req.query.slug.trim()
             : "";
       const rawRouterId =
         typeof req.query.routerId === "string"
@@ -318,102 +232,26 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
         });
       }
 
-      let operator = null;
-
-      if (rawSlug) {
-        operator = await prisma.operator.findUnique({
-          where: { slug: rawSlug },
-          select: PUBLIC_OPERATOR_SELECT,
-        });
-        if (!operator) {
-          return res
-            .status(404)
-            .json({ success: false, error: "Portal not found" });
-        }
-      } else if (rawRouterId) {
-        let targetRouter = await prisma.router.findUnique({
-          where: { id: rawRouterId },
-          select: { id: true, operatorId: true, isActive: true },
-        });
-
-        if (!targetRouter) {
-          const activeRouters = await prisma.router.findMany({
-            where: { isActive: true },
-            select: {
-              id: true,
-              name: true,
-              location: true,
-              operatorId: true,
-              isActive: true,
-            },
-          });
-          const q = rawRouterId.toLowerCase();
-          targetRouter =
-            activeRouters.find(
-              (r) =>
-                r.id.toLowerCase() === q ||
-                r.name.toLowerCase() === q ||
-                r.location.toLowerCase() === q
-            ) ?? null;
-        }
-
-        if (!targetRouter || !targetRouter.isActive) {
-          return res
-            .status(404)
-            .json({ success: false, error: "Router not found" });
-        }
-
-        operator = await prisma.operator.findUnique({
-          where: { id: targetRouter.operatorId },
-          select: PUBLIC_OPERATOR_SELECT,
-        });
-
-        if (!operator) {
-          return res
-            .status(404)
-            .json({ success: false, error: "Portal not found" });
-        }
-      }
-
-      const [routers, plans] = await Promise.all([
-        prisma.router.findMany({
-          where: { isActive: true, operatorId: operator!.id },
-          select: { id: true, name: true, location: true },
-          orderBy: { name: "asc" },
-        }),
-        prisma.plan.findMany({
-          where: { isActive: true, operatorId: operator!.id },
-          orderBy: { price: "asc" },
-          include: {
-            router: {
-              select: { id: true, name: true, location: true },
-            },
-          },
-        }),
-      ]);
-
-      const evaluatedStatus = subscriptionService.evaluateStatus(operator!);
-      const serviceUnavailable = isLockedSubscriptionStatus(evaluatedStatus);
+      const portal = await operatorService.getPortalBootstrap({
+        slug: rawSlug || undefined,
+        routerId: rawRouterId || undefined,
+      });
 
       return res.json({
         success: true,
-        data: {
-          operator: {
-            id: operator!.id,
-            name: operator!.name,
-            slug: operator!.slug,
-            logoUrl: operator!.logoUrl,
-            supportPhone: operator!.supportPhone,
-            freeTrialEnabled: operator!.freeTrialEnabled,
-            freeTrialDurationMinutes: operator!.freeTrialDurationMinutes,
-            subscriptionStatus: evaluatedStatus,
-            serviceUnavailable,
-          },
-          routers,
-          plans,
-        },
+        data: portal,
       });
     } catch (error) {
+      if (error instanceof OperatorNotFoundError) {
+        return res
+          .status(404)
+          .json({ success: false, error: error.message });
+      }
+      if (error instanceof RouterNotFoundError) {
+        return res
+          .status(404)
+          .json({ success: false, error: error.message });
+      }
       return res
         .status(500)
         .json({ success: false, error: "Failed to load portal" });
@@ -421,11 +259,11 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
   }
 
   router.get("/portal", async (req: Request, res: Response) => {
-    return handlePortalBootstrap(req, res, prisma, subscriptionService);
+    return handlePortalBootstrap(req, res);
   });
 
   router.get("/portal/:slug", async (req: Request, res: Response) => {
-    return handlePortalBootstrap(req, res, prisma, subscriptionService);
+    return handlePortalBootstrap(req, res);
   });
 
   router.post(
@@ -538,11 +376,9 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
       const routerId =
         typeof req.query.routerId === "string" ? req.query.routerId.trim() : "";
       if (!operatorId && routerId) {
-        const targetRouter = await prisma.router.findUnique({
-          where: { id: routerId },
-          select: { operatorId: true },
-        });
-        operatorId = targetRouter?.operatorId;
+        const routerOperatorId =
+          await operatorService.resolveOperatorIdByRouterId(routerId);
+        operatorId = routerOperatorId ?? undefined;
       }
 
       const status = await sessionService.getTrialStatus(rawMac, operatorId);
