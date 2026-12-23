@@ -1,28 +1,24 @@
 import express, { Response, RequestHandler } from "express";
 import { PrismaClient } from "@prisma/client";
-import { prisma as defaultPrisma } from "../database/db";
 import {
   createAuthenticateToken,
   requireRole,
   AuthRequest,
 } from "../middleware/auth";
 import { body, validationResult } from "express-validator";
-import defaultSessionService, {
+import {
   SessionNotFoundError,
   SessionService,
 } from "../services/sessionService";
-import defaultRouterService, {
+import {
   HotspotValidationError,
   RouterLimitReachedError,
   RouterNotFoundError,
   RouterService,
 } from "../services/routerService";
-import defaultPaymentService, {
-  PaymentService,
-} from "../services/paymentService";
-import wireguardService from "../services/wireguardService";
+import { PaymentService } from "../services/paymentService";
 import { WireguardClient } from "../services/wireguardClient";
-import defaultUserAuthService, {
+import {
   UserAuthService,
   UserNotFoundError,
 } from "../services/userAuthService";
@@ -30,21 +26,19 @@ import {
   GatewayNotConfiguredError,
   GatewayResolver,
 } from "../services/gatewayResolver";
-import defaultLogoStorage, { LogoStorage } from "../services/logoStorage";
-import defaultSubscriptionService, {
+import { LogoStorage } from "../services/logoStorage";
+import {
   isLockedSubscriptionStatus,
   OperatorNotFoundError,
   SubscriptionService,
 } from "../services/subscriptionService";
-import defaultOperatorService, {
+import {
   InvalidLogoError,
   OperatorService,
   PlanNotFoundError,
 } from "../services/operatorService";
-import defaultVoucherService, {
-  VoucherError,
-  VoucherService,
-} from "../services/voucherService";
+import { VoucherError, VoucherService } from "../services/voucherService";
+import { createBackendServices } from "../composition";
 
 export interface AdminRouterDeps {
   prisma?: PrismaClient;
@@ -63,51 +57,18 @@ export interface AdminRouterDeps {
 }
 
 export function createAdminRouter(deps: AdminRouterDeps = {}) {
-  const prisma = deps.prisma ?? defaultPrisma;
-  const sessionService =
-    deps.sessionService ??
-    (deps.prisma ? new SessionService(prisma) : defaultSessionService);
-  const wireguard = deps.wireguard ?? wireguardService;
-  const routerService =
-    deps.routerService ??
-    (deps.prisma || deps.wireguard
-      ? new RouterService(prisma, wireguard)
-      : defaultRouterService);
-  const subscriptionService =
-    deps.subscriptionService ??
-    (deps.prisma
-      ? new SubscriptionService(prisma)
-      : defaultSubscriptionService);
-  const gatewayResolver = deps.gatewayResolver;
-  const paymentService =
-    deps.paymentService ??
-    (deps.prisma ||
-    deps.sessionService ||
-    deps.gatewayResolver ||
-    deps.subscriptionService
-      ? new PaymentService(
-          prisma,
-          undefined,
-          sessionService,
-          gatewayResolver,
-          subscriptionService
-        )
-      : defaultPaymentService);
-  const bachsConfigured = deps.bachsConfigured ?? false;
-  const userAuthService =
-    deps.userAuthService ??
-    (deps.prisma || deps.sessionService
-      ? new UserAuthService(prisma, sessionService)
-      : defaultUserAuthService);
-  const logoStorage = deps.logoStorage ?? defaultLogoStorage;
-  const operatorService =
-    deps.operatorService ??
-    (deps.prisma || deps.subscriptionService || deps.logoStorage
-      ? new OperatorService(prisma, subscriptionService, logoStorage)
-      : defaultOperatorService);
-  const voucherService =
-    deps.voucherService ??
-    (deps.prisma ? new VoucherService(prisma) : defaultVoucherService);
+  const {
+    sessionService,
+    wireguard,
+    routerService,
+    subscriptionService,
+    gatewayResolver,
+    paymentService,
+    bachsConfigured,
+    userAuthService,
+    operatorService,
+    voucherService,
+  } = createBackendServices(deps);
   const authenticate =
     deps.authenticateToken ?? createAuthenticateToken(userAuthService);
 
@@ -1482,5 +1443,3 @@ function checkBachsHealth(bachsConfigured: boolean) {
   }
   return { status: "error" as const, message: "BACHS_API_KEY is not set" };
 }
-
-export default createAdminRouter();

@@ -1,16 +1,16 @@
 import express, { RequestHandler, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
-import { prisma as defaultPrisma } from '../database/db';
 import { AuthRequest, createAuthenticateToken, requireRole } from '../middleware/auth';
-import defaultUserAuthService, { UserAuthService } from '../services/userAuthService';
-import defaultSubscriptionService, {
+import { UserAuthService } from '../services/userAuthService';
+import {
   OperatorNotFoundError,
   SubscriptionService,
 } from '../services/subscriptionService';
-import defaultOperatorService, {
+import {
   InvalidMaxRoutersError,
   OperatorService,
 } from '../services/operatorService';
+import { createBackendServices } from '../composition';
 
 export interface PlatformRouterDeps {
   prisma?: PrismaClient;
@@ -21,18 +21,7 @@ export interface PlatformRouterDeps {
 }
 
 export function createPlatformRouter(deps: PlatformRouterDeps = {}) {
-  const prisma = deps.prisma ?? defaultPrisma;
-  const userAuthService =
-    deps.userAuthService ??
-    (deps.prisma ? new UserAuthService(prisma) : defaultUserAuthService);
-  const subscriptionService =
-    deps.subscriptionService ??
-    (deps.prisma ? new SubscriptionService(prisma) : defaultSubscriptionService);
-  const operatorService =
-    deps.operatorService ??
-    (deps.prisma || deps.subscriptionService
-      ? new OperatorService(prisma, subscriptionService)
-      : defaultOperatorService);
+  const { userAuthService, operatorService } = createBackendServices(deps);
   const authenticate = deps.authenticateToken ?? createAuthenticateToken(userAuthService);
 
   const router = express.Router();
@@ -131,5 +120,3 @@ export function createPlatformRouter(deps: PlatformRouterDeps = {}) {
 
   return router;
 }
-
-export default createPlatformRouter();

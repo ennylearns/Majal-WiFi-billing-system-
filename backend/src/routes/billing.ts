@@ -1,16 +1,17 @@
 import express, { Request, Response } from 'express';
-import defaultSubscriptionService, {
+import {
   InvalidSubscriptionWebhookError,
   SubscriptionPaymentNotFoundError,
   SubscriptionService,
 } from '../services/subscriptionService';
+import { createBackendServices } from '../composition';
 
 export interface BillingRouterDeps {
   subscriptionService?: SubscriptionService;
 }
 
 export function createBillingRouter(deps: BillingRouterDeps = {}) {
-  const subscriptionService = deps.subscriptionService ?? defaultSubscriptionService;
+  const { subscriptionService } = createBackendServices(deps);
   const router = express.Router();
 
   router.post('/webhook/bachs', async (req: Request, res: Response) => {
@@ -37,5 +38,3 @@ export function createBillingRouter(deps: BillingRouterDeps = {}) {
 
   return router;
 }
-
-export default createBillingRouter();
