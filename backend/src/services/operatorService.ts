@@ -1,0 +1,433 @@
+import { Prisma, PrismaClient } from "@prisma/client";
+import { prisma as defaultPrisma } from "../database/db";
+import defaultLogoStorage, {
+  LogoStorage,
+  MAX_LOGO_SIZE_BYTES,
+  normalizeLogoMimeType,
+} from "./logoStorage";
+import defaultSubscriptionService, {
+  OperatorNotFoundError,
+  SubscriptionService,
+} from "./subscriptionService";
+import { RouterNotFoundError } from "./routerService";
+
+export { OperatorNotFoundError, RouterNotFoundError };
+
+export class PlanNotFoundError extends Error {
+  constructor(message = "Plan not found") {
+    super(message);
+    this.name = "PlanNotFoundError";
+  }
+}
+
+export class InvalidLogoError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidLogoError";
+  }
+}
+
+export const OPERATOR_SETTINGS_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  supportPhone: true,
+  logoUrl: true,
+  freeTrialEnabled: true,
+  freeTrialDurationMinutes: true,
+} as const;
+
+export interface OnboardingChecklist {
+  gatewayConfigured: boolean;
+  routerProvisioned: boolean;
+  planCreated: boolean;
+  completed: boolean;
+  operatorSlug?: string;
+}
+
+export interface DashboardStats {
+  totalUsers: number;
+  activeUsers: number;
+  totalRevenue: number;
+  todayRevenue: number;
+  activeSessions: number;
+  totalSessions: number;
+}
+
+export interface OperatorSettings {
+  id: string;
+  name: string;
+  slug: string;
+  supportPhone: string | null;
+  logoUrl: string | null;
+  freeTrialEnabled: boolean;
+  freeTrialDurationMinutes: number;
+}
+
+export interface UpdateOperatorSettingsInput {
+  name?: string;
+  supportPhone?: string | null;
+  freeTrialEnabled?: boolean;
+  freeTrialDurationMinutes?: number;
+}
+
+export interface UploadOperatorLogoInput {
+  mimeType: string;
+  buffer: Buffer;
+  filename?: string;
+}
+
+export interface CreatePlanInput {
+  operatorId: string;
+  name: string;
+  description?: string | null;
+  price: number;
+  duration: number;
+  dataLimit: string;
+  speedLimit: string;
+  routerId: string;
+}
+
+export interface UpdatePlanInput {
+  operatorId?: string;
+  name?: string;
+  description?: string | null;
+  price?: number;
+  duration?: number;
+  dataLimit?: string;
+  speedLimit?: string;
+  routerId?: string;
+  isActive?: boolean;
+  [key: string]: unknown;
+}
+
+export interface DatabaseHealthResult {
+  status: "ok" | "error";
+  message: string;
+}
+
+export class OperatorService {
+  private readonly prisma: PrismaClient;
+  private readonly subscriptionService: SubscriptionService;
+  private readonly logoStorage: LogoStorage;
+
+  constructor(
+    prismaClient: PrismaClient = defaultPrisma,
+    subscriptionService: SubscriptionService = defaultSubscriptionService,
+    logoStorage: LogoStorage = defaultLogoStorage
+  ) {
+    this.prisma = prismaClient;
+    this.subscriptionService = subscriptionService;
+    this.logoStorage = logoStorage;
+  }
+
+  async checkDatabaseHealth(): Promise<DatabaseHealthResult> {
+    try {
+      await this.prisma.$queryRaw`SELECT 1`;
+      return { status: "ok", message: "Connected" };
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : "Database connection error";
+      return {
+        status: "error",
+        message,
+      };
+    }
+  }
+
+  async getOnboardingChecklist(
+    operatorId?: string
+  ): Promise<OnboardingChecklist> {
+    if (!operatorId) {
+      return {
+        gatewayConfigured: true,
+        routerProvisioned: true,
+        planCreated: true,
+        completed: true,
+      };
+    }
+
+    const [operator, provisionedRouterCount, activePlanCount] =
+      await Promise.all([
+        this.prisma.operator.findUnique({
+          where: { id: operatorId },
+          select: {
+            slug: true,
+            activePaymentProvider: true,
+            encryptedPaymentConfig: true,
+          },
+        }),
+        this.prisma.router.count({
+          where: {
+            operatorId,
+            isActive: true,
+            configuredAt: { not: null },
+          },
+        }),
+        this.prisma.plan.count({
+          where: {
+            operatorId,
+            isActive: true,
+          },
+        }),
+      ]);
+
+    const gatewayConfigured = Boolean(
+      operator?.activePaymentProvider && operator?.encryptedPaymentConfig
+    );
+    const routerProvisioned = provisionedRouterCount > 0;
+    const planCreated = activePlanCount > 0;
+
+    return {
+      gatewayConfigured,
+      routerProvisioned,
+      planCreated,
+      completed: gatewayConfigured && routerProvisioned && planCreated,
+      ...(operator?.slug ? { operatorSlug: operator.slug } : {}),
+    };
+  }
+
+  async getDashboardStats(operatorId?: string): Promise<DashboardStats> {
+    const tenantWhere = operatorId ? { operatorId } : {};
+    const startOfToday = new Date(new Date().setHours(0, 0, 0, 0));
+
+    const [
+      totalUsers,
+      activeUsers,
+      totalRevenue,
+      todayRevenue,
+      activeSessions,
+      totalSessions,
+    ] = await Promise.all([
+      this.prisma.user.count({ where: { ...tenantWhere, role: "CUSTOMER" } }),
+      this.prisma.user.count({
+        where: { ...tenantWhere, role: "CUSTOMER", isActive: true },
+      }),
+      this.prisma.payment.aggregate({
+        where: { ...tenantWhere, status: "COMPLETED" },
+        _sum: { amount: true },
+      }),
+      this.prisma.payment.aggregate({
+        where: {
+          ...tenantWhere,
+          status: "COMPLETED",
+          createdAt: { gte: startOfToday },
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.session.count({ where: { ...tenantWhere, status: "ACTIVE" } }),
+      this.prisma.session.count({ where: tenantWhere }),
+    ]);
+
+    return {
+      totalUsers,
+      activeUsers,
+      totalRevenue: totalRevenue._sum.amount || 0,
+      todayRevenue: todayRevenue._sum.amount || 0,
+      activeSessions,
+      totalSessions,
+    };
+  }
+
+  async getSettings(operatorId: string): Promise<OperatorSettings> {
+    const operator = await this.prisma.operator.findUnique({
+      where: { id: operatorId },
+      select: OPERATOR_SETTINGS_SELECT,
+    });
+
+    if (!operator) {
+      throw new OperatorNotFoundError();
+    }
+
+    return operator;
+  }
+
+  async updateSettings(
+    operatorId: string,
+    input: UpdateOperatorSettingsInput
+  ): Promise<OperatorSettings> {
+    const existing = await this.prisma.operator.findUnique({
+      where: { id: operatorId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new OperatorNotFoundError();
+    }
+
+    const updateData: Prisma.OperatorUpdateInput = {};
+    if (input.name !== undefined) {
+      updateData.name = String(input.name).trim();
+    }
+    if (input.supportPhone !== undefined) {
+      const trimmed =
+        input.supportPhone === null ? "" : String(input.supportPhone).trim();
+      updateData.supportPhone = trimmed === "" ? null : trimmed;
+    }
+    if (input.freeTrialEnabled !== undefined) {
+      updateData.freeTrialEnabled = Boolean(input.freeTrialEnabled);
+    }
+    if (input.freeTrialDurationMinutes !== undefined) {
+      updateData.freeTrialDurationMinutes = Number(
+        input.freeTrialDurationMinutes
+      );
+    }
+
+    return this.prisma.operator.update({
+      where: { id: operatorId },
+      data: updateData,
+      select: OPERATOR_SETTINGS_SELECT,
+    });
+  }
+
+  async uploadLogo(
+    operatorId: string,
+    input: UploadOperatorLogoInput
+  ): Promise<{ logoUrl: string | null; operator: OperatorSettings }> {
+    if (!input.buffer || input.buffer.length === 0) {
+      throw new InvalidLogoError("Logo file is required");
+    }
+
+    const normalizedMime = normalizeLogoMimeType(input.mimeType);
+    if (!normalizedMime) {
+      throw new InvalidLogoError(
+        "Unsupported logo format. Allowed: PNG, JPG, WebP, SVG"
+      );
+    }
+
+    if (input.buffer.length > MAX_LOGO_SIZE_BYTES) {
+      throw new InvalidLogoError("Logo file exceeds 1MB limit");
+    }
+
+    const existing = await this.prisma.operator.findUnique({
+      where: { id: operatorId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new OperatorNotFoundError();
+    }
+
+    const logoUrl = await this.logoStorage.uploadLogo({
+      operatorId,
+      mimeType: normalizedMime,
+      buffer: input.buffer,
+      filename: input.filename,
+    });
+
+    const updated = await this.prisma.operator.update({
+      where: { id: operatorId },
+      data: { logoUrl },
+      select: OPERATOR_SETTINGS_SELECT,
+    });
+
+    return {
+      logoUrl: updated.logoUrl,
+      operator: updated,
+    };
+  }
+
+  async listPlans(operatorId?: string) {
+    return this.prisma.plan.findMany({
+      where: operatorId ? { operatorId } : undefined,
+      orderBy: { createdAt: "desc" },
+      include: {
+        router: {
+          select: {
+            id: true,
+            name: true,
+            location: true,
+          },
+        },
+        _count: {
+          select: {
+            sessions: true,
+            payments: true,
+          },
+        },
+      },
+    });
+  }
+
+  async createPlan(input: CreatePlanInput) {
+    const targetRouter = await this.prisma.router.findUnique({
+      where: { id: input.routerId },
+    });
+
+    if (!targetRouter || targetRouter.operatorId !== input.operatorId) {
+      throw new RouterNotFoundError();
+    }
+
+    return this.prisma.plan.create({
+      data: {
+        operatorId: input.operatorId,
+        name: input.name,
+        description: input.description,
+        price: input.price,
+        duration: input.duration,
+        dataLimit: input.dataLimit,
+        speedLimit: input.speedLimit,
+        routerId: input.routerId,
+      },
+    });
+  }
+
+  async updatePlan(
+    planId: string,
+    input: UpdatePlanInput,
+    operatorId?: string
+  ) {
+    const { operatorId: _ignoredOperatorId, ...updates } = input;
+    void _ignoredOperatorId;
+
+    const existingPlan = await this.prisma.plan.findUnique({
+      where: { id: planId },
+    });
+
+    if (
+      !existingPlan ||
+      (operatorId && existingPlan.operatorId !== operatorId)
+    ) {
+      throw new PlanNotFoundError();
+    }
+
+    if (updates.routerId !== undefined) {
+      const targetRouter = await this.prisma.router.findUnique({
+        where: { id: updates.routerId },
+      });
+
+      if (
+        !targetRouter ||
+        targetRouter.operatorId !== existingPlan.operatorId
+      ) {
+        throw new RouterNotFoundError();
+      }
+    }
+
+    return this.prisma.plan.update({
+      where: { id: planId },
+      data: updates as Prisma.PlanUpdateInput,
+    });
+  }
+
+  async deactivatePlan(planId: string, operatorId?: string): Promise<void> {
+    const existingPlan = await this.prisma.plan.findUnique({
+      where: { id: planId },
+    });
+
+    if (
+      !existingPlan ||
+      (operatorId && existingPlan.operatorId !== operatorId)
+    ) {
+      throw new PlanNotFoundError();
+    }
+
+    await this.prisma.plan.update({
+      where: { id: planId },
+      data: { isActive: false },
+    });
+  }
+}
+
+export const defaultOperatorService = new OperatorService();
+export default defaultOperatorService;
