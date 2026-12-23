@@ -30,16 +30,17 @@ import {
   GatewayNotConfiguredError,
   GatewayResolver,
 } from "../services/gatewayResolver";
-import defaultLogoStorage, {
-  LogoStorage,
-  MAX_LOGO_SIZE_BYTES,
-  normalizeLogoMimeType,
-} from "../services/logoStorage";
+import defaultLogoStorage, { LogoStorage } from "../services/logoStorage";
 import defaultSubscriptionService, {
   isLockedSubscriptionStatus,
   OperatorNotFoundError,
   SubscriptionService,
 } from "../services/subscriptionService";
+import defaultOperatorService, {
+  InvalidLogoError,
+  OperatorService,
+  PlanNotFoundError,
+} from "../services/operatorService";
 import defaultVoucherService, {
   VoucherError,
   VoucherService,
@@ -56,6 +57,7 @@ export interface AdminRouterDeps {
   gatewayResolver?: GatewayResolver;
   logoStorage?: LogoStorage;
   subscriptionService?: SubscriptionService;
+  operatorService?: OperatorService;
   voucherService?: VoucherService;
   authenticateToken?: RequestHandler;
 }
@@ -98,6 +100,11 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
       ? new UserAuthService(prisma, sessionService)
       : defaultUserAuthService);
   const logoStorage = deps.logoStorage ?? defaultLogoStorage;
+  const operatorService =
+    deps.operatorService ??
+    (deps.prisma || deps.subscriptionService || deps.logoStorage
+      ? new OperatorService(prisma, subscriptionService, logoStorage)
+      : defaultOperatorService);
   const voucherService =
     deps.voucherService ??
     (deps.prisma ? new VoucherService(prisma) : defaultVoucherService);
@@ -176,7 +183,7 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
   router.get("/health", async (_req: AuthRequest, res: Response) => {
     try {
       const [postgres, wireguardHealth] = await Promise.all([
-        checkPostgresHealth(prisma),
+        operatorService.checkDatabaseHealth(),
         checkWireguardHealth(wireguard),
       ]);
       const bachs = checkBachsHealth(bachsConfigured);
@@ -203,58 +210,11 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
   router.get("/onboarding", async (req: AuthRequest, res: Response) => {
     try {
       const operatorId = resolveScopedOperatorId(req);
-      if (!operatorId) {
-        return res.json({
-          success: true,
-          data: {
-            gatewayConfigured: true,
-            routerProvisioned: true,
-            planCreated: true,
-            completed: true,
-          },
-        });
-      }
-
-      const [operator, provisionedRouterCount, activePlanCount] =
-        await Promise.all([
-          prisma.operator.findUnique({
-            where: { id: operatorId },
-            select: {
-              slug: true,
-              activePaymentProvider: true,
-              encryptedPaymentConfig: true,
-            },
-          }),
-          prisma.router.count({
-            where: {
-              operatorId,
-              isActive: true,
-              configuredAt: { not: null },
-            },
-          }),
-          prisma.plan.count({
-            where: {
-              operatorId,
-              isActive: true,
-            },
-          }),
-        ]);
-
-      const gatewayConfigured = Boolean(
-        operator?.activePaymentProvider && operator?.encryptedPaymentConfig
-      );
-      const routerProvisioned = provisionedRouterCount > 0;
-      const planCreated = activePlanCount > 0;
+      const data = await operatorService.getOnboardingChecklist(operatorId);
 
       res.json({
         success: true,
-        data: {
-          gatewayConfigured,
-          routerProvisioned,
-          planCreated,
-          completed: gatewayConfigured && routerProvisioned && planCreated,
-          ...(operator?.slug ? { operatorSlug: operator.slug } : {}),
-        },
+        data,
       });
     } catch (error: any) {
       res.status(500).json({
@@ -267,48 +227,11 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
   router.get("/dashboard", async (req: AuthRequest, res: Response) => {
     try {
       const operatorId = resolveScopedOperatorId(req);
-      const tenantWhere = operatorId ? { operatorId } : {};
-
-      const [
-        totalUsers,
-        activeUsers,
-        totalRevenue,
-        todayRevenue,
-        activeSessions,
-        totalSessions,
-      ] = await Promise.all([
-        prisma.user.count({ where: { ...tenantWhere, role: "CUSTOMER" } }),
-        prisma.user.count({
-          where: { ...tenantWhere, role: "CUSTOMER", isActive: true },
-        }),
-        prisma.payment.aggregate({
-          where: { ...tenantWhere, status: "COMPLETED" },
-          _sum: { amount: true },
-        }),
-        prisma.payment.aggregate({
-          where: {
-            ...tenantWhere,
-            status: "COMPLETED",
-            createdAt: {
-              gte: new Date(new Date().setHours(0, 0, 0, 0)),
-            },
-          },
-          _sum: { amount: true },
-        }),
-        prisma.session.count({ where: { ...tenantWhere, status: "ACTIVE" } }),
-        prisma.session.count({ where: tenantWhere }),
-      ]);
+      const data = await operatorService.getDashboardStats(operatorId);
 
       res.json({
         success: true,
-        data: {
-          totalUsers,
-          activeUsers,
-          totalRevenue: totalRevenue._sum.amount || 0,
-          todayRevenue: todayRevenue._sum.amount || 0,
-          activeSessions,
-          totalSessions,
-        },
+        data,
       });
     } catch (error) {
       res
@@ -424,25 +347,7 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
   router.get("/plans", async (req: AuthRequest, res: Response) => {
     try {
       const operatorId = resolveScopedOperatorId(req);
-      const plans = await prisma.plan.findMany({
-        where: operatorId ? { operatorId } : undefined,
-        orderBy: { createdAt: "desc" },
-        include: {
-          router: {
-            select: {
-              id: true,
-              name: true,
-              location: true,
-            },
-          },
-          _count: {
-            select: {
-              sessions: true,
-              payments: true,
-            },
-          },
-        },
-      });
+      const plans = await operatorService.listPlans(operatorId);
 
       res.json({ success: true, data: plans });
     } catch (error) {
@@ -486,31 +391,24 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
           routerId,
         } = req.body;
 
-        const targetRouter = await prisma.router.findUnique({
-          where: { id: routerId },
-        });
-
-        if (!targetRouter || targetRouter.operatorId !== operatorId) {
-          return res
-            .status(400)
-            .json({ success: false, error: "Router not found" });
-        }
-
-        const plan = await prisma.plan.create({
-          data: {
-            operatorId,
-            name,
-            description,
-            price,
-            duration,
-            dataLimit,
-            speedLimit,
-            routerId,
-          },
+        const plan = await operatorService.createPlan({
+          operatorId,
+          name,
+          description,
+          price,
+          duration,
+          dataLimit,
+          speedLimit,
+          routerId,
         });
 
         res.status(201).json({ success: true, data: plan });
       } catch (error) {
+        if (error instanceof RouterNotFoundError) {
+          return res
+            .status(400)
+            .json({ success: false, error: "Router not found" });
+        }
         res
           .status(500)
           .json({ success: false, error: "Failed to create plan" });
@@ -540,43 +438,21 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
 
         const { id } = req.params;
         const operatorId = resolveScopedOperatorId(req);
-        const { operatorId: _ignoredOperatorId, ...updates } = req.body;
 
-        const existingPlan = await prisma.plan.findUnique({
-          where: { id },
-        });
+        const plan = await operatorService.updatePlan(id, req.body, operatorId);
 
-        if (
-          !existingPlan ||
-          (operatorId && existingPlan.operatorId !== operatorId)
-        ) {
+        res.json({ success: true, data: plan });
+      } catch (error) {
+        if (error instanceof PlanNotFoundError) {
           return res
             .status(404)
             .json({ success: false, error: "Plan not found" });
         }
-
-        if (updates.routerId !== undefined) {
-          const targetRouter = await prisma.router.findUnique({
-            where: { id: updates.routerId },
-          });
-
-          if (
-            !targetRouter ||
-            targetRouter.operatorId !== existingPlan.operatorId
-          ) {
-            return res
-              .status(400)
-              .json({ success: false, error: "Router not found" });
-          }
+        if (error instanceof RouterNotFoundError) {
+          return res
+            .status(400)
+            .json({ success: false, error: "Router not found" });
         }
-
-        const plan = await prisma.plan.update({
-          where: { id },
-          data: updates,
-        });
-
-        res.json({ success: true, data: plan });
-      } catch (error) {
         res
           .status(500)
           .json({ success: false, error: "Failed to update plan" });
@@ -589,26 +465,15 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
       const { id } = req.params;
       const operatorId = resolveScopedOperatorId(req);
 
-      const existingPlan = await prisma.plan.findUnique({
-        where: { id },
-      });
+      await operatorService.deactivatePlan(id, operatorId);
 
-      if (
-        !existingPlan ||
-        (operatorId && existingPlan.operatorId !== operatorId)
-      ) {
+      res.json({ success: true, message: "Plan deactivated successfully" });
+    } catch (error) {
+      if (error instanceof PlanNotFoundError) {
         return res
           .status(404)
           .json({ success: false, error: "Plan not found" });
       }
-
-      await prisma.plan.update({
-        where: { id },
-        data: { isActive: false },
-      });
-
-      res.json({ success: true, message: "Plan deactivated successfully" });
-    } catch (error) {
       res.status(500).json({ success: false, error: "Failed to delete plan" });
     }
   });
@@ -1036,16 +901,6 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
     }
   );
 
-  const OPERATOR_SETTINGS_SELECT = {
-    id: true,
-    name: true,
-    slug: true,
-    supportPhone: true,
-    logoUrl: true,
-    freeTrialEnabled: true,
-    freeTrialDurationMinutes: true,
-  };
-
   function extractLogoUpload(req: AuthRequest): {
     mimeType: string;
     buffer: Buffer;
@@ -1100,19 +955,15 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
           .json({ success: false, error: "Operator context required" });
       }
 
-      const operator = await prisma.operator.findUnique({
-        where: { id: operatorId },
-        select: OPERATOR_SETTINGS_SELECT,
-      });
+      const operator = await operatorService.getSettings(operatorId);
 
-      if (!operator) {
+      return res.json({ success: true, data: operator });
+    } catch (error) {
+      if (error instanceof OperatorNotFoundError) {
         return res
           .status(404)
           .json({ success: false, error: "Operator not found" });
       }
-
-      return res.json({ success: true, data: operator });
-    } catch (error) {
       return res
         .status(500)
         .json({ success: false, error: "Failed to load operator settings" });
@@ -1161,34 +1012,20 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
             .json({ success: false, error: "Operator context required" });
         }
 
-        const updateData: Record<string, unknown> = {};
-        if (req.body.name !== undefined) {
-          updateData.name = String(req.body.name).trim();
-        }
-        if (req.body.supportPhone !== undefined) {
-          const trimmed =
-            req.body.supportPhone === null
-              ? ""
-              : String(req.body.supportPhone).trim();
-          updateData.supportPhone = trimmed === "" ? null : trimmed;
-        }
-        if (req.body.freeTrialEnabled !== undefined) {
-          updateData.freeTrialEnabled = Boolean(req.body.freeTrialEnabled);
-        }
-        if (req.body.freeTrialDurationMinutes !== undefined) {
-          updateData.freeTrialDurationMinutes = Number(
-            req.body.freeTrialDurationMinutes
-          );
-        }
-
-        const updated = await prisma.operator.update({
-          where: { id: operatorId },
-          data: updateData,
-          select: OPERATOR_SETTINGS_SELECT,
+        const updated = await operatorService.updateSettings(operatorId, {
+          name: req.body.name,
+          supportPhone: req.body.supportPhone,
+          freeTrialEnabled: req.body.freeTrialEnabled,
+          freeTrialDurationMinutes: req.body.freeTrialDurationMinutes,
         });
 
         return res.json({ success: true, data: updated });
       } catch (error) {
+        if (error instanceof OperatorNotFoundError) {
+          return res
+            .status(404)
+            .json({ success: false, error: "Operator not found" });
+        }
         return res.status(500).json({
           success: false,
           error: "Failed to update operator settings",
@@ -1207,48 +1044,30 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
       }
 
       const extracted = extractLogoUpload(req);
-      if (!extracted || extracted.buffer.length === 0) {
+      if (!extracted) {
         return res
           .status(400)
           .json({ success: false, error: "Logo file is required" });
       }
 
-      const normalizedMime = normalizeLogoMimeType(extracted.mimeType);
-      if (!normalizedMime) {
-        return res.status(400).json({
-          success: false,
-          error: "Unsupported logo format. Allowed: PNG, JPG, WebP, SVG",
-        });
-      }
-
-      if (extracted.buffer.length > MAX_LOGO_SIZE_BYTES) {
-        return res.status(400).json({
-          success: false,
-          error: "Logo file exceeds 1MB limit",
-        });
-      }
-
-      const logoUrl = await logoStorage.uploadLogo({
-        operatorId,
-        mimeType: normalizedMime,
-        buffer: extracted.buffer,
-        filename: extracted.filename,
-      });
-
-      const updated = await prisma.operator.update({
-        where: { id: operatorId },
-        data: { logoUrl },
-        select: OPERATOR_SETTINGS_SELECT,
-      });
+      const data = await operatorService.uploadLogo(operatorId, extracted);
 
       return res.json({
         success: true,
-        data: {
-          logoUrl: updated.logoUrl,
-          operator: updated,
-        },
+        data,
       });
     } catch (error) {
+      if (error instanceof InvalidLogoError) {
+        return res.status(400).json({
+          success: false,
+          error: error.message,
+        });
+      }
+      if (error instanceof OperatorNotFoundError) {
+        return res
+          .status(404)
+          .json({ success: false, error: "Operator not found" });
+      }
       return res
         .status(500)
         .json({ success: false, error: "Failed to upload operator logo" });
@@ -1635,18 +1454,6 @@ export function createAdminRouter(deps: AdminRouterDeps = {}) {
   });
 
   return router;
-}
-
-async function checkPostgresHealth(prisma: PrismaClient) {
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-    return { status: "ok" as const, message: "Connected" };
-  } catch (error: any) {
-    return {
-      status: "error" as const,
-      message: error?.message || "Database connection error",
-    };
-  }
 }
 
 async function checkWireguardHealth(wireguard: WireguardClient) {
