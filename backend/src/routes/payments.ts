@@ -1,7 +1,7 @@
 import express, { Request, Response } from "express";
 import { PrismaClient } from "@prisma/client";
 import { body, validationResult } from "express-validator";
-import defaultPaymentService, {
+import {
   CrossOperatorWebhookError,
   OperatorSubscriptionLockedError,
   PaymentService,
@@ -11,6 +11,7 @@ import {
   GatewayProviderMismatchError,
 } from "../services/gatewayResolver";
 import { isValidMac } from "../services/sessionService";
+import { createBackendServices } from "../composition";
 
 export interface PaymentsRouterDeps {
   paymentService?: PaymentService;
@@ -20,17 +21,10 @@ export interface PaymentsRouterDeps {
 export function createPaymentsRouter(
   depsOrService?: PaymentService | PaymentsRouterDeps
 ) {
-  let paymentService = defaultPaymentService;
-
-  if (depsOrService instanceof PaymentService) {
-    paymentService = depsOrService;
-  } else if (depsOrService && typeof depsOrService === "object") {
-    paymentService =
-      depsOrService.paymentService ??
-      (depsOrService.prisma
-        ? new PaymentService(depsOrService.prisma)
-        : defaultPaymentService);
-  }
+  const paymentService =
+    depsOrService instanceof PaymentService
+      ? depsOrService
+      : createBackendServices(depsOrService).paymentService;
 
   const router = express.Router();
 
@@ -199,5 +193,3 @@ export function createPaymentsRouter(
 
   return router;
 }
-
-export default createPaymentsRouter();

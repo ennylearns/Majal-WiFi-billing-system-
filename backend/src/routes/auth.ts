@@ -2,12 +2,13 @@ import express, { Request, Response, RequestHandler } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { body, validationResult } from 'express-validator';
 import { createAuthenticateToken, AuthRequest } from '../middleware/auth';
-import defaultUserAuthService, {
+import {
   DuplicateEmailError,
   InvalidCredentialsError,
   InvalidResetTokenError,
   UserAuthService,
 } from '../services/userAuthService';
+import { createBackendServices } from '../composition';
 
 export interface AuthRouterDeps {
   userAuthService?: UserAuthService;
@@ -16,9 +17,7 @@ export interface AuthRouterDeps {
 }
 
 export function createAuthRouter(deps: AuthRouterDeps = {}) {
-  const userAuthService =
-    deps.userAuthService ??
-    (deps.prisma ? new UserAuthService(deps.prisma) : defaultUserAuthService);
+  const { userAuthService } = createBackendServices(deps);
   const authenticate = deps.authenticateToken ?? createAuthenticateToken(userAuthService);
 
   const router = express.Router();
@@ -151,5 +150,3 @@ export function createAuthRouter(deps: AuthRouterDeps = {}) {
 
   return router;
 }
-
-export default createAuthRouter();

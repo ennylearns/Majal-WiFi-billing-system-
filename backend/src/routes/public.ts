@@ -1,36 +1,30 @@
 import express, { Request, Response } from "express";
 import { PrismaClient } from "@prisma/client";
-import { prisma as defaultPrisma } from "../database/db";
 import { body, validationResult } from "express-validator";
-import defaultSessionService, {
+import {
   FreeTrialDisabledError,
   OperatorSubscriptionLockedError,
   SessionService,
   TrialCooldownError,
   TrialStartInProgressError,
   isValidMac,
+  normalizeValidMac,
 } from "../services/sessionService";
-import defaultPaymentsRouter, { createPaymentsRouter } from "./payments";
+import { createPaymentsRouter } from "./payments";
 import { PaymentService } from "../services/paymentService";
-import defaultSubscriptionService, {
+import {
   OperatorNotFoundError,
   SubscriptionService,
 } from "../services/subscriptionService";
-import defaultOperatorService, {
-  OperatorService,
-} from "../services/operatorService";
-import defaultRouterService, {
+import { OperatorService } from "../services/operatorService";
+import {
   ProvisioningTokenError,
   RouterInactiveError,
   RouterNotFoundError,
   RouterService,
-  resolveProvisioningConfigFromEnv,
 } from "../services/routerService";
-import defaultVoucherService, {
-  VoucherError,
-  VoucherService,
-} from "../services/voucherService";
-import { normalizeValidMac } from "../services/sessionService";
+import { VoucherError, VoucherService } from "../services/voucherService";
+import { createBackendServices } from "../composition";
 
 const VOUCHER_REDEEM_WINDOW_MS = 60 * 1000;
 const VOUCHER_REDEEM_MAX_ATTEMPTS = 10;
@@ -49,61 +43,16 @@ export interface PublicRouterDeps {
 }
 
 export function createPublicRouter(deps: PublicRouterDeps = {}) {
-  const prisma = deps.prisma ?? defaultPrisma;
-  const sessionService =
-    deps.sessionService ??
-    (deps.prisma ? new SessionService(prisma) : defaultSessionService);
-  const subscriptionService =
-    deps.subscriptionService ??
-    (deps.prisma
-      ? new SubscriptionService(prisma)
-      : defaultSubscriptionService);
-  const operatorService =
-    deps.operatorService ??
-    (deps.prisma || deps.subscriptionService
-      ? new OperatorService(prisma, subscriptionService)
-      : defaultOperatorService);
-  const routerService =
-    deps.routerService ??
-    (deps.prisma
-      ? new RouterService(
-          prisma,
-          undefined,
-          undefined,
-          undefined,
-          resolveProvisioningConfigFromEnv()
-        )
-      : defaultRouterService);
+  const {
+    sessionService,
+    operatorService,
+    routerService,
+    paymentService,
+    voucherService,
+  } = createBackendServices(deps);
   const paymentsRouter =
-    deps.paymentsRouter ??
-    (deps.paymentService ||
-    deps.prisma ||
-    deps.sessionService ||
-    deps.subscriptionService
-      ? createPaymentsRouter({
-          paymentService:
-            deps.paymentService ??
-            new PaymentService(
-              prisma,
-              undefined,
-              sessionService,
-              undefined,
-              subscriptionService
-            ),
-          prisma,
-        })
-      : defaultPaymentsRouter);
-
+    deps.paymentsRouter ?? createPaymentsRouter({ paymentService });
   const now = deps.now ?? (() => new Date());
-  const voucherService =
-    deps.voucherService ??
-    (deps.prisma || deps.sessionService || deps.subscriptionService || deps.now
-      ? new VoucherService(prisma, {
-          now,
-          sessionService,
-          subscriptionService,
-        })
-      : defaultVoucherService);
 
   const voucherRedeemAttempts =
     deps.voucherRedeemRateLimitStore ?? new Map<string, number[]>();
@@ -587,5 +536,3 @@ export function createPublicRouter(deps: PublicRouterDeps = {}) {
 
   return router;
 }
-
-export default createPublicRouter();
